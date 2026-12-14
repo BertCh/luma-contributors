@@ -7,7 +7,7 @@ import {
   createTransientView,
   GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {submitGraph} from '../../../../examples/deck/spatial-analysis-shared/graph-buffers';
 import {addRegistrationFeatureValidity} from '../../../../examples/deck/spatial-analysis-showcase/image-registration/provided-features';

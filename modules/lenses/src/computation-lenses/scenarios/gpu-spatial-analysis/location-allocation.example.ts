@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert, Buffer, type Device} from '@luma.gl/core';
+import {assert, Buffer, type Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPULocationAllocation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 /** Uploaded demand-by-facility kilometre costs and the population weight of each demand tract. */

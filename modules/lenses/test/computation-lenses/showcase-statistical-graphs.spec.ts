@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, GPUReduction} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {GPU_PLANAR_SPATIAL_CONTEXT} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUSpatialScanStatistic,

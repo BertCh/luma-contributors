@@ -3,7 +3,7 @@
 
 import {expect, test, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {LensCommandGraph} from '../../src/computation-lenses/lens-view-snapshot';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/gpu-contributor-test-utils';
 import {getLensScenario} from '../../src/computation-lenses/registry-implementation';

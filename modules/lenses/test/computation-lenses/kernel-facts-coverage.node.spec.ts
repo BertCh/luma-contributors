@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/gpu-contributor-test-utils';
 import {
   GPUPointCloudFeatures,

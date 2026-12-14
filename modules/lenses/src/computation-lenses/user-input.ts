@@ -4,7 +4,7 @@
 
 import {validateCapacity, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {EMBEDDED_DATASET_LOADERS} from './embedded-dataset-loaders.js';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {LensScenarioDescriptor, LensScenarioResult, LensDatasetResolver} from './types';
 
 /**
@@ -95,6 +95,7 @@ export async function runLensScenarioWithUserInput(
   input: LensUserInput,
   options: {signal?: AbortSignal} = {}
 ): Promise<{record: LensScenarioResult; accessedRoles: string[]}> {
+  options.signal?.throwIfAborted();
   if (getLensUserInputDatasetId(descriptor) !== input.datasetId)
     // The scenario does not read this embedded dataset, so a mapping cannot apply.
     throw new Error('Scenario cannot run on user data for this dataset');
@@ -107,46 +108,43 @@ export async function runLensScenarioWithUserInput(
       `columns.${role} length received ${values.length}; must equal rowCount ${input.rowCount}`
     );
   }
-  const run = async () => {
-    const active: ActiveInput = {
-      input: {
-        ...input,
-        columns: Object.fromEntries(
-          Object.entries(input.columns).map(([role, values]) => [role, Array.from(values)])
-        )
-      },
-      accessedRoles: new Set(),
-      resolved: false
-    };
-    for (const binding of descriptor.inputBindings ?? []) {
-      if (binding.required && !Object.hasOwn(active.input.columns, binding.role)) {
-        const error = new LensUserInputRoleError(binding.role);
-        (error as LensUserInputRoleError & {accessedRoles: string[]}).accessedRoles = [
-          binding.role
-        ];
-        throw error;
-      }
-    }
-
-    try {
-      const loaded = await descriptor.load();
-      const record = await loaded.run(device, {
-        ...options,
-        datasetResolver: dataset => resolveMappedDataset(dataset, active)
-      });
-      validateRequirement(
-        contributorId,
-        active.resolved,
-        'datasetResolver was ignored; forward options.datasetResolver to the dataset loader to run mapped input'
-      );
-      return {record, accessedRoles: [...active.accessedRoles]};
-    } catch (error) {
-      if (error instanceof Error)
-        (error as Error & {accessedRoles?: string[]}).accessedRoles = [...active.accessedRoles];
+  const active: ActiveInput = {
+    input: {
+      ...input,
+      columns: Object.fromEntries(
+        Object.entries(input.columns).map(([role, values]) => [role, Array.from(values)])
+      )
+    },
+    accessedRoles: new Set(),
+    resolved: false
+  };
+  for (const binding of descriptor.inputBindings ?? []) {
+    if (binding.required && !Object.hasOwn(active.input.columns, binding.role)) {
+      const error = new LensUserInputRoleError(binding.role);
+      (error as LensUserInputRoleError & {accessedRoles: string[]}).accessedRoles = [binding.role];
       throw error;
     }
-  };
-  return run();
+  }
+
+  try {
+    // Listing roles only needs the dataset loaders. Load the scenario runtime when executing.
+    const {runLensScenario} = await import('./run-lens-scenario.js');
+    options.signal?.throwIfAborted();
+    const record = await runLensScenario(descriptor, device, {
+      ...options,
+      datasetResolver: dataset => resolveMappedDataset(dataset, active)
+    });
+    validateRequirement(
+      contributorId,
+      active.resolved,
+      'datasetResolver was ignored; forward options.datasetResolver to the dataset loader to run mapped input'
+    );
+    return {record, accessedRoles: [...active.accessedRoles]};
+  } catch (error) {
+    if (error instanceof Error && error !== options.signal?.reason)
+      (error as Error & {accessedRoles?: string[]}).accessedRoles = [...active.accessedRoles];
+    throw error;
+  }
 }
 
 const EMBEDDED_DATASETS = {

@@ -12,12 +12,8 @@ import {
 } from 'typescript';
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  createTransientView,
-  GPUCompaction,
-  GPUElementwise
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import {GPUPointCloudVoxelDownsample} from '@luma.gl/graph/gpu-pointcloud';
 import * as pointcloud from '../../../analysis/src/pointcloud-analysis/operations/index';
 import {GPUPolygonRasterization} from '../../../analysis/src/raster-analysis/polygon-rasterization/gpu-polygon-rasterization';
@@ -98,8 +94,7 @@ it('B2 the whole displayed LiDAR chain declares on one graph with distinct seed/
     ...groundSupport,
     makeGPURasterBand,
     GPUPointCloudVoxelDownsample,
-    GPUCompaction,
-    GPUElementwise,
+    GPUVisibilityWorkflow,
     positions,
     grid: {origin: [-1, -1], cellSize: 1, width: 2, height: 2},
     neighborhoodGrid: {origin: [-5, -5, -5], cellSize: 2.5, dimensions: [4, 4, 4]}
@@ -157,8 +152,6 @@ it('B2 the whole displayed LiDAR chain declares on one graph with distinct seed/
     },
     representatives,
     voxelCounts,
-    ones: words('ones', voxelCount),
-    occupiedFlags: words('occupied', voxelCount),
     compactIndices: words('compact', voxelCount),
     drawCount: words('draw-count', 1)
   });

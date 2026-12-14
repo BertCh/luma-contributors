@@ -5,7 +5,7 @@
 import {parse} from '@loaders.gl/core';
 import {convertGeoArrowVectorCellToGeoJSON} from '@loaders.gl/core/geoarrow';
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphBufferHandle} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphBufferHandle as GraphBufferHandle} from '@luma.gl/graph/api';
 import {GeoParquetLoader} from '@loaders.gl/tables/parquet';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPU_PREDICTION_RECONCILIATION_CHANGE} from '@luma-contributors/analysis/gpu-spatial-analysis';

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {toRadians} from '@math.gl/core/matrix';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import type {GPUComputationRecordWithSidecars} from '@luma-contributors/analysis/computation-record';
 import {loadChicagoTracts, type ChicagoTracts} from './spatial-lens-data';
 

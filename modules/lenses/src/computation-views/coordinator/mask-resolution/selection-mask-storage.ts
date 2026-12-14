@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import {getViewElementOffset, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {getViewElementOffset, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 function getDefaultBuffer(view: GraphDataView) {
   const imported = view.buffer.defaultBuffer;

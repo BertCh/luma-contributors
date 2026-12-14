@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {afterEach, beforeEach, expect, expectTypeOf, test, vi} from 'vitest';
 import {GraphRunner, type LookOptions} from '../../../../website/src/gpu/demos/kit';
 import {

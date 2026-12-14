@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {getInt64TimeWords} from '@luma-contributors/analysis/dataframe-analysis';
 import {

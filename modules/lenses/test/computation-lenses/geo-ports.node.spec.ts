@@ -3,7 +3,7 @@
 
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../analysis/test/utils/gpu-contributor-test-utils';
 import {
   LensCommandGraph,
@@ -115,7 +115,7 @@ it('typechecks the displayed geometry validity and lon-lat preparation examples'
   );
   expect(selected).toHaveLength(2);
   const prelude = `import type {Device} from '@luma.gl/core';
-    import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+    import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
     import type {GPULonLatPolygonPreparationOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';
     declare const device: Device;
     declare const positions: GraphDataView<'float32x2'>;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test, vi} from 'vitest';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import dbscanScene from '../../../../website/src/gpu/demos/dbscan';
 import {GraphRunner} from '../../../../website/src/gpu/demos/kit';
 import {DBSCAN_PARAMETERS, readParameterValues} from '../../../../website/src/gpu/demos/parameters';

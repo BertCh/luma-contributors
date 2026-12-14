@@ -5,7 +5,7 @@
 import {clamp} from '@math.gl/core/matrix';
 import {createCaptureValueInterpreter} from './capture-missing-values';
 import {renderRasterImage, getRasterSamplingNote} from '../encoding/raster-image';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import type {LensRecord, ViewContext, ViewRegistration} from '../registry/view-registration';
 import type {MarkProvenance} from '../types';

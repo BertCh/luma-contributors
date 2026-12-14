@@ -5,7 +5,7 @@ import {expect, it} from 'vitest';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import {networkCoarseningScenario} from '../../../src/computation-lenses/scenarios/gpu-network/network-coarsening.lens';
 import {runExample} from '../../../src/computation-lenses/scenarios/gpu-network/network-coarsening.example';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 
 it('allocates and returns the candidate-loss status used by the capture guard', async () => {

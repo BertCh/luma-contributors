@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {fromRecordedLensFile} from '../../computation-lenses/registry';
 import {getLensScenario} from '../../computation-lenses/registry-implementation';
 import type {LensRecord} from '../registry/view-registration';

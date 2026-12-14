@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EMBEDDED_DATASET_LOADERS} from '../../embedded-dataset-loaders.js';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import type {GPULocalFrame} from '@luma-contributors/analysis/analysis-core';
 import {createS2ChicagoFrame, projectS2Positions} from './s2-lens-run';
 

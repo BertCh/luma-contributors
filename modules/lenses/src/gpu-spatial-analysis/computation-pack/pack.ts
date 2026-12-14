@@ -14,7 +14,7 @@ import type {
 } from '../../computation-views/registry/view-registration';
 import type {OperatorDescriptor, VariableKind} from '../../computation-views/types';
 import {getSpatialGuards} from './guards';
-import {KEPLER_ANALYSIS_OPERATORS} from './operators/kepler-analysis';
+import {SPATIAL_RECIPE_OPERATORS} from './operators/spatial-recipes';
 import {EXPANSION_OPERATORS} from './operators/expansion';
 import {COVERAGE_TRANCHE_ONE_OPERATORS} from './operators/coverage-tranche-one';
 import {INTERPOLATION_EXPANSION_OPERATORS} from './operators/interpolation-expansion';
@@ -49,7 +49,7 @@ export const SPATIAL_COMPUTATION_PACK_ID = 'gpu-spatial-analysis';
 
 /** Every family table, in docs page order. Each family file is owned by one stream. */
 export const SPATIAL_FAMILY_OPERATORS: readonly SpatialFamilyOperators[] = [
-  KEPLER_ANALYSIS_OPERATORS,
+  SPATIAL_RECIPE_OPERATORS,
   INTERPOLATION_EXPANSION_OPERATORS,
   GLOBAL_COORDINATE_OPERATORS,
   POINT_PROCESS_OPERATORS,

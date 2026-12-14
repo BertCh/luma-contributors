@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, test, vi} from 'vitest';
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
+import {expect, test} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPairGather,
   GPUSpatialJoinCandidates,
@@ -99,8 +100,8 @@ for (const [name, example] of [
     };
     // The fixture publishes pairs directly. Keep the examples' actual membership kernel and
     // GPUHistogram; omit their upstream joins/gather so they cannot overwrite our count/rows.
-    const originalAdd = graph.add;
-    const add = vi.spyOn(graph, 'add').mockImplementation(node => {
+    const originalAdd = graph.add.bind(graph);
+    const add = spyOnGraphEntries(graph).mockImplementation(node => {
       if (
         node instanceof GPUSpatialPredicateJoin ||
         node instanceof GPUPairGather ||
@@ -108,7 +109,7 @@ for (const [name, example] of [
         node instanceof GPUSpatialJoinCandidates
       )
         return;
-      originalAdd.call(graph, node);
+      originalAdd(node);
     });
     let compiled: ReturnType<typeof graph.compile> | undefined;
     try {

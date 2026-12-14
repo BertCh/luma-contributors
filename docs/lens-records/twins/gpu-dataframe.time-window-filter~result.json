@@ -4,9 +4,9 @@
   "rung": "result",
   "size": "full",
   "example": {
-    "code": "const {high, low} = splitTimestamps(observations.timestamp); // double-single seconds\nconst timestamps = importColumn('timestamps', high);\nconst day = 86_400;\nconst window = new GPUParameterBuffer(device, {\n  id: 'time-window',\n  format: 'float32',\n  length: GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,\n  values: getGPUTimeWindowFilterParameterValues({start: 151 * day, end: 243 * day})\n});\nconst output = {\n  rows: createOutput('rows', timestamps.length),\n  status: {count: createOutput('count', 1), overflow: createOutput('overflow', 1)},\n  outputMask: createOutput('outputMask', timestamps.length) // 1 inside the window\n};\ngraph.add(\n  new GPUTimeWindowFilter({\n    timestamps,\n    timestampsLow: importColumn('timestampsLow', low),\n    window: window.importToGraph(graph),\n    output\n  })\n);\nconst {rows, status, outputMask} = output;",
+    "code": "const {high, low} = splitTimestamps(observations.timestamp); // double-single seconds\nconst timestamps = importColumn('timestamps', high);\nconst day = 86_400;\nconst window = new GPUParameterBuffer(device, {\n  id: 'time-window',\n  format: 'float32',\n  length: GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,\n  values: getGPUTimeWindowFilterParameterValues({start: 151 * day, end: 243 * day})\n});\nresources.push(window);\nconst output = {\n  rows: createOutput('rows', timestamps.length),\n  status: {count: createOutput('count', 1), overflow: createOutput('overflow', 1)},\n  outputMask: createOutput('outputMask', timestamps.length) // 1 inside the window\n};\ngraph.add(\n  new GPUTimeWindowFilter({\n    timestamps,\n    timestampsLow: importColumn('timestampsLow', low),\n    window: window.importToGraph(graph),\n    output\n  })\n);\nconst {rows, status, outputMask} = output;",
     "language": "ts",
-    "lineCount": 23
+    "lineCount": 24
   },
   "scenarioId": "gpu-dataframe.time-window-filter",
   "viewId": "gpu-core-array-result",

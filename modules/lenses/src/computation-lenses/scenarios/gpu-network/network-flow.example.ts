@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUNetworkFlow, type GPUNetworkFlowProps} from '@luma-contributors/analysis/gpu-network';
 
 /** Adds the documented contributor; the lens owns compilation, execution and capture. */

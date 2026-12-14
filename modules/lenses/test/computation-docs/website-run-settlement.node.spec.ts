@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {gzipSync} from 'node:zlib';
 import {afterAll, afterEach, expect, test, vi} from 'vitest';
 import {renderRun} from '../../../../website/scripts/snapshot-runs.mjs';

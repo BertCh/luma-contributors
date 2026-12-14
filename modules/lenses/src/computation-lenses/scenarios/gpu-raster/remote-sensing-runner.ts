@@ -7,7 +7,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {GPUComputationAttributes} from '@luma-contributors/analysis/computation-record';
 import {getRasterOperatorEntries} from '../../../gpu-raster/computation-pack/pack';
 import '../../../gpu-raster/computation-pack/index';

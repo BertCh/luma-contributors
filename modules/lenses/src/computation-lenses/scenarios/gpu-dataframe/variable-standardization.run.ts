@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LensScenarioRunOptions} from '../../types';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {runExample} from './variable-standardization.example';
 import {
   createDataFrameChoice,

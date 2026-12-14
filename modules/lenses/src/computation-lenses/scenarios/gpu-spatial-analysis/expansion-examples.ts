@@ -24,8 +24,8 @@ import {runExample as runAddInterpolationDiagnosticsRecipe} from './interpolatio
 import {runExample as runAddDrainageNetworkRecipe} from './drainage-network-recipe.example';
 import {runExample as runAddLocalVariabilityRecipe} from './local-variability-recipe.example';
 import {runExample as runAddCellFlowTopologyRecipe} from './cell-flow-topology-recipe.example';
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getGPUChangeDetectionParameterValues} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUTerrainFlowParameterValues} from '@luma-contributors/analysis/gpu-terrain';

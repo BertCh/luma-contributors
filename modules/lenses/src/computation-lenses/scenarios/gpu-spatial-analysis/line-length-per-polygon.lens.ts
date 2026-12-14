@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EMBEDDED_DATASET_LOADERS} from '../../embedded-dataset-loaders.js';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import {defineLensScenario, FORMULA_LENS_RUNGS} from '../../define-lens-scenarios';
 
 const SCENARIO_ID = 'gpu-spatial-analysis.line-length-per-polygon';

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert, Buffer, type Device} from '@luma.gl/core';
+import {assert, Buffer, type Device} from '@luma.gl/core/api';
 import {
   createGPUComputationCaptures,
   describeGPUCommandGraph,
@@ -20,10 +20,10 @@ import {
   type CompiledGPUCommandGraph,
   type GPUCommandGraphComputeNode,
   type GPUCommandGraphCopyNode,
-  type GraphBufferDescriptor,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferDescriptor,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {NETWORK_FORMULA_REFS} from '../../../gpu-network/computation-pack/network-formulas';
 import {
   assembleNetworkLensRecord,
@@ -149,7 +149,7 @@ class ElementLensGraph extends GPUCommandGraph {
     recordWGSLKernelNodes(this);
   }
 
-  override createTransientBuffer(descriptor: GraphBufferDescriptor): GraphBufferHandle {
+  override createTransientBuffer(descriptor: GPUGraphBufferDescriptor): GraphBufferHandle {
     const handle = super.createTransientBuffer(
       this.observed.has(descriptor.id)
         ? {...descriptor, usage: descriptor.usage | Buffer.COPY_SRC}

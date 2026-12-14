@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getInterpretedCaptureValue, isUnknownCaptureValue} from './capture-missing-values';
-import {assert} from '@luma.gl/core';
+import {createCaptureValueInterpreter} from './capture-missing-values';
+import {assert} from '@luma.gl/core/api';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import type {LensRecord, ViewContext, ViewRegistration} from '../registry/view-registration';
 import {h, viewNodeToDom, type ViewElementNode} from '../view-node';
@@ -195,62 +195,54 @@ export function buildCompareViewModel(context: ViewContext): CompareViewModel {
   // Two references are required by satisfies.
   assert(references);
   const {first, second, labelA, labelB} = references;
-  const firstKey = Math.max(getCaptureFirstKey(first), getCaptureFirstKey(second));
+  const firstStart = getCaptureFirstKey(first);
+  const secondStart = getCaptureFirstKey(second);
+  const firstKey = Math.max(firstStart, secondStart);
   const count = Math.max(
     0,
-    Math.min(
-      getCaptureFirstKey(first) + getCaptureRowCount(first),
-      getCaptureFirstKey(second) + getCaptureRowCount(second)
-    ) - firstKey
+    Math.min(firstStart + getCaptureRowCount(first), secondStart + getCaptureRowCount(second)) -
+      firstKey
   );
-  const recordFor = (capture: GPUComputationCapture) =>
-    capture === second && context.compare ? context.compare.record : context.record;
-  const readValue = (capture: GPUComputationCapture, key: number) =>
-    getInterpretedCaptureValue(recordFor(capture), capture, getCaptureValue(capture, key)!, key);
-  const delta = Array.from(
-    {length: count},
-    (_, index) => readValue(second, firstKey + index) - readValue(first, firstKey + index)
+  // A capture may be shared between records with distinct validity or producer evidence.
+  const firstInterpreter = createCaptureValueInterpreter(context.record, first);
+  const secondInterpreter = createCaptureValueInterpreter(
+    context.compare?.record ?? context.record,
+    second
   );
+  const components = first.components ?? 1;
+  const delta = new Array<number>(count);
   let equalCount = 0;
   let unknownCount = 0;
   let maxAbsDelta = 0;
   for (let index = 0; index < count; index++) {
     const key = firstKey + index;
-    const components = first.components ?? 1;
+    const firstOffset = (key - firstStart) * components;
+    const secondOffset = (key - secondStart) * components;
     let equal = true;
-    const unknown = Array.from(
-      {length: components},
-      (_, component) =>
-        isUnknownCaptureValue(
-          recordFor(first),
-          first,
-          Number(first.values[(key - getCaptureFirstKey(first)) * components + component]),
-          key
-        ) ||
-        isUnknownCaptureValue(
-          recordFor(second),
-          second,
-          Number(second.values[(key - getCaptureFirstKey(second)) * components + component]),
-          key
-        )
-    ).some(Boolean);
+    let unknown = false;
+    let rowMaximum = 0;
+    for (let component = 0; component < components; component++) {
+      const firstValue = Number(first.values[firstOffset + component]);
+      const secondValue = Number(second.values[secondOffset + component]);
+      if (
+        firstInterpreter.isUnknown(firstValue, key) ||
+        secondInterpreter.isUnknown(secondValue, key)
+      ) {
+        unknown = true;
+        break;
+      }
+      if (!Object.is(firstValue, secondValue) && firstValue !== secondValue) equal = false;
+      const componentDelta = secondValue - firstValue;
+      if (component === 0) delta[index] = componentDelta;
+      if (!Number.isNaN(componentDelta))
+        rowMaximum = Math.max(rowMaximum, Math.abs(componentDelta));
+    }
     if (unknown) {
       unknownCount++;
       delta[index] = NaN;
       continue;
     }
-    for (let component = 0; component < components; component++) {
-      const firstValue = Number(
-        first.values[(key - getCaptureFirstKey(first)) * components + component]
-      );
-      const secondValue = Number(
-        second.values[(key - getCaptureFirstKey(second)) * components + component]
-      );
-      if (!Object.is(firstValue, secondValue) && firstValue !== secondValue) equal = false;
-      const componentDelta = secondValue - firstValue;
-      if (!Number.isNaN(componentDelta))
-        maxAbsDelta = Math.max(maxAbsDelta, Math.abs(componentDelta));
-    }
+    maxAbsDelta = Math.max(maxAbsDelta, rowMaximum);
     if (equal) equalCount++;
   }
   return {
@@ -314,21 +306,19 @@ export function renderCompareView(model: CompareViewModel, context: ViewContext)
             scale: deltaReference ? registry.get(deltaReference) : undefined
           }
         ]
-      : [references.first, references.second].map((capture, index) => ({
-          values: Array.from({length: model.count}, (_, index) =>
-            getInterpretedCaptureValue(
-              capture === references.second && context.compare
-                ? context.compare.record
-                : context.record,
-              capture,
-              getCaptureValue(capture, model.firstKey + index)!,
-              model.firstKey + index
-            )
-          ),
-          provenance: getCaptureProvenance(capture),
-          label: `${index === 0 ? model.labelA : model.labelB}${componentLabel}`,
-          scale: sharedScale
-        }));
+      : [references.first, references.second].map((capture, index) => {
+          const record = index === 1 && context.compare ? context.compare.record : context.record;
+          const {interpret} = createCaptureValueInterpreter(record, capture);
+          return {
+            values: Array.from({length: model.count}, (_, row) => {
+              const key = model.firstKey + row;
+              return interpret(getCaptureValue(capture, key)!, key);
+            }),
+            provenance: getCaptureProvenance(capture),
+            label: `${index === 0 ? model.labelA : model.labelB}${componentLabel}`,
+            scale: sharedScale
+          };
+        });
   return h(
     'section',
     {class: 'lens-view lens-compare-view'},

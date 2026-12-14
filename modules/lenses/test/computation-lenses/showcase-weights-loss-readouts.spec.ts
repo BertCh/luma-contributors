@@ -21,7 +21,7 @@ import {
   createStatBuffers
 } from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/weights/b4-hotspot-stats';
 import {createAnalysisSpace} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/weights/b4-space';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../../examples/deck/spatial-analysis-showcase/src/engine/graph-buffers';
 
 it('scene algebra status follows a truncated higher-order writer and an independent fitting block writer', async () => {

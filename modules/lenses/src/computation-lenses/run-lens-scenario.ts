@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {toRecordedLensFile} from './registry';
 import {getLensScenarioPresentation} from './scenario-presentations';
-import type {LensScenarioDescriptor, LensScenarioResult, RecordedLensFile} from './types';
+import type {
+  LensScenarioDescriptor,
+  LensScenarioResult,
+  LensScenarioRunOptions,
+  RecordedLensFile
+} from './types';
 
 /** Describes the adapter a record was captured on, for the recorded envelope. */
 export function getLensAdapterLabel(device: Device): string {
@@ -13,15 +18,19 @@ export function getLensAdapterLabel(device: Device): string {
   return `${renderer || vendor || type}${gpuBackend ? ` (${gpuBackend})` : ''}`;
 }
 
-/** Loads and runs one scenario. The single entry point for specs, capture and hosts. */
+/** Skip stale loads and wait for any submitted work to clean up before discarding stale results. */
 export async function runLensScenario(
   scenario: Pick<LensScenarioDescriptor, 'load'>,
   device: Device,
-  options?: {signal?: AbortSignal}
+  options?: LensScenarioRunOptions
 ): Promise<LensScenarioResult> {
-  options?.signal?.throwIfAborted();
+  const signal = options?.signal;
+  signal?.throwIfAborted();
   const loaded = await scenario.load();
-  return loaded.run(device, options);
+  signal?.throwIfAborted();
+  const result = await loaded.run(device, options);
+  signal?.throwIfAborted();
+  return result;
 }
 
 /**

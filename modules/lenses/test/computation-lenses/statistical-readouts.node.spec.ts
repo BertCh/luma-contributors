@@ -16,7 +16,6 @@ import {
 } from '../../../../examples/deck/spatial-analysis-explorer/modes/regression-result-readouts';
 import {PAIR_STATISTICS_OPERATORS} from '../../src/gpu-dataframe/computation-pack/operators/pair-statistics';
 import {GROUPS_JOINS_OPERATORS} from '../../src/gpu-dataframe/computation-pack/operators/groups-joins';
-import {getQuantileLisaPValueLabel} from '../../../../examples/deck/kepler-compute/src/analysis-quantile-lisa-inference';
 import {getLensScenario} from '../../src/computation-lenses/registry-implementation';
 import {declareLensScenario} from './scenario-declaration.test-utils';
 import '../../src/computation-lenses/scenarios/gpu-spatial-analysis/quantile-lisa.lens';
@@ -121,12 +120,6 @@ test('contiguity publication refuses independent final and candidate overflow an
   });
   values.weights.status.candidateOverflow[0] = 0;
   expect(decodeGPUAnalysisContiguityStatistics(values)).toEqual(expected);
-});
-
-test('numeric Quantile LISA labels identify the selected tail', () => {
-  expect(getQuantileLisaPValueLabel('greater')).toBe('Quantile LISA p-value (greater)');
-  expect(getQuantileLisaPValueLabel('two-sided')).toBe('Quantile LISA p-value (two-sided)');
-  expect(getQuantileLisaPValueLabel('geoda-legacy')).toBe('Legacy pseudo p-value (geoda-legacy)');
 });
 
 test('assembled Quantile LISA record displays the configured alternative', async () => {

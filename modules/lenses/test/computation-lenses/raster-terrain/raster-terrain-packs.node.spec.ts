@@ -46,7 +46,7 @@ const PACKS = [
   },
   {
     entry: 'gpu-raster',
-    barrel: 'modules/analysis/src/gpu-raster/index.ts',
+    barrel: 'modules/analysis/src/raster-analysis/index.ts',
     entries: getRasterOperatorEntries,
     pack: getRasterViewPack
   }
@@ -110,6 +110,7 @@ function collectEntryProblems(name: string, entry: RasterOperatorEntry): string[
 for (const {entry, barrel, entries, pack} of PACKS) {
   describe(`${entry} computation pack`, () => {
     it('declares sound operators, guards, variable kinds and source-bound formulas', () => {
+      expect(existsSync(join(REPOSITORY_ROOT, barrel)), barrel).toBe(true);
       const problems = Object.entries(entries()).flatMap(([name, operator]) =>
         collectEntryProblems(name, operator)
       );
@@ -144,7 +145,10 @@ for (const {entry, barrel, entries, pack} of PACKS) {
       () => {
         const {contributors} = listEntryElements(barrel);
         const missing = contributors.filter(name => !entries()[name]);
-        expect(missing).toEqual([]);
+        expect(
+          missing,
+          `${entry} missing operators (${missing.length}): ${missing.join(', ')}`
+        ).toEqual([]);
       },
       120_000
     );

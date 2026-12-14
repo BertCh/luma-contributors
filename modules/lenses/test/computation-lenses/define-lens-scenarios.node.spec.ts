@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 import {
   DEFAULT_LENS_RUNGS,
   createLensScenarioDescriptor
 } from '../../src/computation-lenses/define-lens-scenarios';
-import {runLensScenario} from '../../src/computation-lenses/run-lens-scenario';
+import {runLensScenario} from '@luma-contributors/lenses/computation-lenses';
 
 test('defineLensScenario derives entry, audience, rungs and defaultRung from a data row', () => {
   const descriptor = createLensScenarioDescriptor({
@@ -39,4 +39,31 @@ test('runLensScenario honours an aborted signal before loading', async () => {
     )
   ).rejects.toBeTruthy();
   expect(loaded).toBe(false);
+});
+
+test('cancelling a pending import skips execution even for a scenario that ignores options', async () => {
+  const controller = new AbortController();
+  const run = vi.fn(async () => ({}) as never);
+  const pending = runLensScenario({load: async () => ({run})}, {} as never, {
+    signal: controller.signal
+  });
+  controller.abort(new Error('selection changed'));
+  await expect(pending).rejects.toBe(controller.signal.reason);
+  expect(run).not.toHaveBeenCalled();
+});
+
+test('cancellation during execution discards a completed record after scenario cleanup', async () => {
+  const controller = new AbortController();
+  const reason = new Error('selection changed');
+  let released = false;
+  const run = async () => {
+    controller.abort(reason);
+    await Promise.resolve();
+    released = true;
+    return {} as never;
+  };
+  await expect(
+    runLensScenario({load: async () => ({run})}, {} as never, {signal: controller.signal})
+  ).rejects.toBe(reason);
+  expect(released).toBe(true);
 });

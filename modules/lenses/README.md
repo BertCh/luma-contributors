@@ -30,7 +30,7 @@ valid rows publish only the count-reported prefix. Row-domain annotations live o
 
 - `.`: `DecodedLensFile`, `RecordedLensFile`, `captureLensScenarioRecord`, `fromRecordedLensFile`, `registerLensScenario`, `registerLensScenarios`, `toRecordedLensFile`.
 
-- `./computation-lenses`: `DecodedLensFile`, `LensScenarioDescriptor`, `LensScenarioResult`, `LensUserInputRoleError`, `RecordedLensFile`, `applyLensUserInput`, `captureLensScenarioRecord`, `fromRecordedLensFile`, `getLensScenario`, `getLensUserInputDatasetId`, `listLensScenarios`, `listLensUserInputRoles`, `registerLensScenario`, `registerLensScenarios`, `runLensScenarioWithUserInput`, `toRecordedLensFile`.
+- `./computation-lenses`: `DecodedLensFile`, `LensScenarioDescriptor`, `LensScenarioResult`, `LensUserInputRoleError`, `RecordedLensFile`, `applyLensUserInput`, `captureLensScenarioRecord`, `fromRecordedLensFile`, `getLensScenario`, `getLensUserInputDatasetId`, `listLensScenarios`, `listLensUserInputRoles`, `registerLensScenario`, `registerLensScenarios`, `runLensScenario`, `runLensScenarioWithUserInput`, `toRecordedLensFile`.
 
 - `./computation-views`: `LadderCoordinator`, `LensController`, `LensControllerOptions`, `buildDecodedLensTwin`, `buildLensTwin`, `createDefaultViewRegistry`, `defineLadderLensElement`, `mountLadderLens`.
   Resident selections add `GPUCrossfilterMaskBackend`, `GPUCrossfilterMaskBackendProps`,
@@ -67,8 +67,8 @@ The package depends on `@luma-contributors/analysis` (the computation-record typ
 `@luma-contributors/analysis/computation-record`), `@math.gl/core` and `@math.gl/geospatial`.
 Its luma.gl peers are `@luma.gl/core`, `@luma.gl/graph` and `@luma.gl/shaders`, accessed through
 published public entry points. `apache-arrow` is also a required peer. The [alpha package contract](../../dev-docs/release-package.md#tested-dependencies-and-accepted-peers)
-records the integration target (`10.0.0`) separately from the accepted
-peer range (`~10.0.0`) and completed checks. Run
+records the integration target (`10.0.4`) separately from the accepted
+peer range (`~10.0.4`) and completed checks. Run
 `yarn check-upstream-first` and `yarn verify-package-exports` to verify these boundaries.
 
 ## Conventions
@@ -129,6 +129,10 @@ The local scenario explicitly selects `output-cells` for its result headline; sa
 certificates remain captured for inspection. An explicitly supplied `presentation: {}` selects
 the last output and survives serialization; omitting presentation permits a scenario default.
 
+- Call `runLensScenario(descriptor, device, {signal})` from the `./computation-lenses` entry.
+  Cancellation during loading skips execution. If a run has started, the runner waits for
+  cleanup and withholds a cancelled result. Scenarios can also check the signal before submitting
+  commands. The same rules apply to mapped data and recording.
 - Scenario modules register themselves on import (`registerLensScenario`, `registerLensScenarios`),
   so `package.json` lists them in `sideEffects`. Import `computation-lenses/scenarios/index` for
   the full registry, including the core array-result view registration. Both source and built

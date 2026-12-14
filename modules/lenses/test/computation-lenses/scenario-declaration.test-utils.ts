@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {vi} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import * as records from '@luma-contributors/analysis/computation-record';
 import type {LensScenarioDescriptor} from '../../src/computation-lenses/types';

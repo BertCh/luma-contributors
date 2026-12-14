@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import type {LensRecord, ViewContext, ViewRegistration} from '../registry/view-registration';
 import type {OperatorDescriptor, OperatorReduction} from '../types';
 import {h, viewNodeToDom, type ViewElementNode} from '../view-node';

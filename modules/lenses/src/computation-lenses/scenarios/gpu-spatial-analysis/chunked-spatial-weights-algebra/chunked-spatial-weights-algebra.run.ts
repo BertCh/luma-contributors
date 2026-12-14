@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import {createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {createTransientView, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import type {GPUComputationKeySpace} from '@luma-contributors/analysis/computation-record';
 import type {GPUSpatialWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';

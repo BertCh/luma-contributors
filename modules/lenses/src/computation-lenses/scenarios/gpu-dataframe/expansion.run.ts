@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {runExample as runCross} from './cross-variogram.example';
 import {runExample as runSpaceTime} from './space-time-variogram.example';
 import {runExample as runMarked} from './marked-point-statistics.example';

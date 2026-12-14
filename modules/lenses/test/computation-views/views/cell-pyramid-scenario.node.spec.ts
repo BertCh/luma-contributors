@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readFileSync} from 'node:fs';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/gpu-contributor-test-utils';
 import {GPUCellPyramid} from '../../../../analysis/src/gpu-spatial-analysis/cell-aggregation/index';

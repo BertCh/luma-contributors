@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
 import {GPUHDBSCAN} from '../../../../analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan';

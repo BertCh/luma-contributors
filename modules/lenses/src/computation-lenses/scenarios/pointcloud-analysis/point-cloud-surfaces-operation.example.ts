@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraph} from '@luma.gl/graph/api';
 import {
   GPUPointCloudSurfacesOperation,
   type PointCloudSurfacesOperationProps

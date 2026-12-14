@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  type GraphDataView,
-  GraphVectorView,
-  GPUReduction,
+  getViewElementOffset,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import type {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
-import type {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
-import type {GPUCrossfilterMask} from '@luma.gl/graph/gpu-crossfilter';
+import type {
+  GPUCrossfilter,
+  GPUCrossfilterMask,
+  GPUCrossfilterView
+} from '@luma.gl/graph/gpu-crossfilter';
 import type {KeySpaceId, SelectionClause} from '../types';
 import type {GPUSelectionBackend, GPUSelectionMaskHandle} from './gpu-selection-backend';
 import {getSelectionTransferBindings} from './mask-resolution/selection-transfer-bindings';
@@ -47,8 +52,9 @@ export type GPUCrossfilterSelectionBackendProps = {
  * Call destroy() before destroying the caller-owned crossfilter and imported buffers.
  *
  * A source maps to dimensions[source]. For excludeSource, register a crossfilter view with that
- * dimension and includeOwnSelection: false (the default). Its getViewMask() is the effective
- * mask; undefined means all rows. Without exclusion, the crossfilter.mask is used. Spaces with
+ * dimension and includeOwnSelection: false (implicit for histogram and group views). Its
+ * getViewMask() is the effective mask; undefined means all rows. Without exclusion, the
+ * crossfilter.mask is used. Spaces with
  * no dimensions are relation targets and use their unique incoming relation output. One
  * crossfilter shares one row topology; distinct target topologies belong to transfer outputs.
  *
@@ -190,7 +196,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
       const view =
         dimension &&
         this.props.crossfilter.views.find(
-          candidate => candidate.dimension === dimension && candidate.includeOwnSelection !== true
+          candidate => candidate.dimension === dimension && excludesOwnSelection(candidate)
         );
       if (!view)
         throw new Error(`No self-excluding crossfilter view for ${excludeSource} in ${keySpace}`);
@@ -241,7 +247,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
       view =>
         view.dimension !== undefined &&
         dimensionIds.has(view.dimension) &&
-        view.includeOwnSelection !== true &&
+        excludesOwnSelection(view) &&
         this.props.crossfilter.getViewMask(view.id) === undefined
     );
   }
@@ -339,7 +345,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
       if (this.needsAllRows(keySpace, isCrossfilterMask)) this.getAllRows(keySpace);
       return new GPUReduction({
         id: reductionId,
-        input: isCrossfilterMask ? mask : this.getAllRows(keySpace),
+        input: isCrossfilterMask ? getCountInput(graph, mask) : this.getAllRows(keySpace),
         mask: isCrossfilterMask ? undefined : mask,
         output: graph.createDataView(packed.buffer, {
           format: 'uint32',
@@ -376,12 +382,54 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
     if (this.submittedGeneration === this.generation) return;
     const device = this.props.crossfilter.graph.device;
     const encoder = device.createCommandEncoder();
-    this.compiled!.encode(encoder, {parameters: undefined});
-    device.submit(encoder.finish());
+    let commands: ReturnType<typeof encoder.finish>;
+    try {
+      this.compiled!.encode(encoder, {parameters: undefined});
+      commands = encoder.finish();
+    } catch (error) {
+      encoder.destroy();
+      throw error;
+    }
+    device.submit(commands);
     this.submittedGeneration = this.generation;
   }
 
   private assertAvailable(): void {
     if (this.destroyed) throw new Error('GPU selection backend has been destroyed');
   }
+}
+
+/** Mask and visibility views include their own dimension by default in luma.gl 10.0.4. */
+function excludesOwnSelection(view: GPUCrossfilterView): boolean {
+  if (view.includeOwnSelection !== undefined) return !view.includeOwnSelection;
+  return view.kind === 'histogram' || view.kind === 'group';
+}
+
+/**
+ * Only the count reduction can ignore logical chunk boundaries. Borrow a single storage
+ * binding for adjacent mask chunks so GPUReduction does not need per-chunk partials and a
+ * merge. Returned selection handles and downstream transfers still use the original vector.
+ */
+function getCountInput(graph: GPUCommandGraph, mask: GPUCrossfilterMask): GPUCrossfilterMask {
+  if (!(mask instanceof GraphVectorView) || mask.length === 0 || mask.data.length < 2) return mask;
+  const first = mask.data[0];
+  const wordBytes = Uint32Array.BYTES_PER_ELEMENT;
+  let nextOffset = first.byteOffset;
+  for (const chunk of mask.data) {
+    if (
+      chunk.buffer !== first.buffer ||
+      chunk.byteOffset !== nextOffset ||
+      chunk.byteStride !== wordBytes ||
+      chunk.rowByteLength !== wordBytes
+    )
+      return mask;
+    nextOffset += chunk.length * wordBytes;
+  }
+  const bindingBytes = (getViewElementOffset(first) + mask.length) * wordBytes;
+  if (bindingBytes > graph.device.limits.maxStorageBufferBindingSize) return mask;
+  return graph.createDataView(first.buffer, {
+    format: 'uint32',
+    byteOffset: first.byteOffset,
+    length: mask.length
+  });
 }

@@ -4,7 +4,7 @@
 
 import {expect, test} from 'vitest';
 import {validateGPUComputationRecord} from '@luma-contributors/analysis/computation-record';
-import {GPUCommandGraph, type GPUCommandGraphComputeNode} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {describeExpansion} from '../../src/computation-lenses/scenarios/gpu-network/expansion.lens';
 import {buildExpansion} from '../../src/computation-lenses/scenarios/gpu-dataframe/expansion.run';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';

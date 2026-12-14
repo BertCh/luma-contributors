@@ -14,7 +14,7 @@ export type {
 export {fromRecordedLensFile, registerLensScenario, toRecordedLensFile} from './registry';
 export {getLensScenario, listLensScenarios} from './registry-implementation';
 export {registerLensScenarios} from './define-lens-scenarios';
-export {captureLensScenarioRecord} from './run-lens-scenario';
+export {captureLensScenarioRecord, runLensScenario} from './run-lens-scenario';
 
 export {
   LensUserInputRoleError,

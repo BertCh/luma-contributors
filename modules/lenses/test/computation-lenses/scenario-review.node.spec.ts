@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {readFileSync} from 'node:fs';
 import {expect, test} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {createGPUComputationRecord} from '@luma-contributors/analysis/computation-record';
-import {
-  GPUCommandGraph,
-  createGPUCopyCommandNode,
-  createTransientView
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   fromRecordedLensFile,
   toRecordedLensFile,
@@ -109,13 +106,12 @@ test('R3 gate rejects a compiled graph omitted from the assembled record', async
         return {
           run: async device => {
             const omitted = new GPUCommandGraph(device, {id: 'omitted-observation'});
-            omitted.add(
-              createGPUCopyCommandNode({
-                id: 'omitted-copy',
-                resources: [],
-                compile: () => ({encode() {}})
-              })
-            );
+            omitted.add({
+              type: 'copy',
+              id: 'omitted-copy',
+              resources: [],
+              compile: () => ({encode() {}})
+            } satisfies GPUCommandGraphCopyNode);
             omitted.compile();
             return loaded.run(device);
           }

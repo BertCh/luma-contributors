@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {convertGeoArrowVectorCellToGeoJSON} from '@loaders.gl/core/geoarrow';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {
   makeTypologyFixtureTable,

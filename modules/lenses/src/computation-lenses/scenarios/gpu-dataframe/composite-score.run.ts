@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LensScenarioRunOptions} from '../../types';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import {
   GPU_COMPOSITE_SCORE_AGGREGATION,

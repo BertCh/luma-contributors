@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {isGraphDataView, validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 
 /** GPUTransferMask clears its target, then scatters from its source and relation views. */
 export function getSelectionTransferBindings(id: string, nodes: readonly GPUCommandNode[]) {

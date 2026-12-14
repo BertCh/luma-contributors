@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {defineLensScenario, DEFAULT_LENS_RUNGS} from '../../define-lens-scenarios';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 
 const SCENARIO_ID = 'gpu-spatial-analysis.shared-paths';
 

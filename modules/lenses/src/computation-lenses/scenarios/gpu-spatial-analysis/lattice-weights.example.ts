@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert, Buffer, type Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {assert, Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPULatticeWeights,
   GPUSpatialWeightsSummary

@@ -121,10 +121,10 @@ test('MGWR metadata exposes both bandwidth criteria and searches', async () => {
 });
 
 test('quantile LISA is classified as a statistic after its move out of recipes', async () => {
-  const {KEPLER_ANALYSIS_OPERATORS} = await import(
-    '../../../src/gpu-spatial-analysis/computation-pack/operators/kepler-analysis'
+  const {SPATIAL_RECIPE_OPERATORS} = await import(
+    '../../../src/gpu-spatial-analysis/computation-pack/operators/spatial-recipes'
   );
-  expect(KEPLER_ANALYSIS_OPERATORS['GPUQuantileLISA'].family).toBe('statistics');
+  expect(SPATIAL_RECIPE_OPERATORS['GPUQuantileLISA'].family).toBe('statistics');
 });
 
 test('IV covariance coverage includes the landed robust methods and covariance certificate', async () => {

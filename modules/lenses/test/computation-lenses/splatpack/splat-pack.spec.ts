@@ -4,7 +4,10 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   GPUSplatCollisionQuery,
   GPUSplatRelight,

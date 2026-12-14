@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import {GPUCommandOperation, GPUGraph, GPUGraphCompiler, gpuGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {gpuCommand, GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/api';
 import {recordWGSLKernelNodes} from '@luma-contributors/analysis/analysis-core';
 import {
   getRasterMetadataFromPointCloudGrid,
@@ -154,24 +154,22 @@ export async function buildPointCloudSurfaceGraph(
     [SURFACE_OPERATION_PROPS.classifications]: classifications
   };
   for (const [name, {format, vector}] of Object.entries(inputs)) {
-    program.addInput(name, gpuGraph.vector(format, {length: vector.length}));
+    program.addInput(name, {type: 'vector', format, length: vector.length});
   }
   for (const [name, {format, vector}] of Object.entries(outputs)) {
-    program.vector(name, format, {length: vector.length, external: true});
+    program.compiler.vector(name, format, {length: vector.length, external: true});
   }
   if (observe) {
     // The compiler owns the command graph. Enable recording before it declares the surface nodes.
-    program.add(
-      new GPUCommandOperation<undefined>({
-        id: 'record-surface-kernels',
-        ports: {},
-        contract: {values: []},
-        createNodes: ({graph}) => {
-          recordWGSLKernelNodes(graph);
-          return [];
-        }
-      })
-    );
+    program.add(gpuCommand, {
+      id: 'record-surface-kernels',
+      ports: {},
+      contract: {values: []},
+      createNodes: ({graph}) => {
+        recordWGSLKernelNodes(graph);
+        return [];
+      }
+    });
   }
   const operation = await runExample(program, SURFACE_OPERATION_PROPS);
   session.own(operation);

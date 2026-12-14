@@ -22,11 +22,11 @@ afterEach(() => {
 
 it('declares all loaders.gl runtime packages used by the showcase directly', () => {
   expect(showcasePackage.dependencies).toMatchObject({
-    '@loaders.gl/core': '5.0.3',
-    '@loaders.gl/ogc': '5.0.3',
-    '@loaders.gl/pointclouds': '5.0.3',
-    '@loaders.gl/raster': '5.0.3',
-    '@loaders.gl/tables': '5.0.3'
+    '@loaders.gl/core': '5.0.7',
+    '@loaders.gl/ogc': '5.0.7',
+    '@loaders.gl/pointclouds': '5.0.7',
+    '@loaders.gl/raster': '5.0.7',
+    '@loaders.gl/tables': '5.0.7'
   });
 });
 

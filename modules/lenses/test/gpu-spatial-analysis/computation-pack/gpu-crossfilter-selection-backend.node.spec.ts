@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   describeGPUCommandGraph,
   GPUComputationRecorder,
@@ -44,7 +44,10 @@ function makeFixture(keyCount = 8) {
       {id: 'brush', kind: 'range', input: input.view},
       {id: 'range', kind: 'range', input: input.view}
     ],
-    views: [{id: 'exclude-map', kind: 'mask', dimension: 'brush', output: output.view}],
+    views: [
+      {id: 'include-map', kind: 'mask', dimension: 'brush', output: output.view},
+      {id: 'exclude-map', kind: 'mask', dimension: 'brush', includeOwnSelection: false}
+    ],
     getDimensionMask: vi.fn(() => input.view),
     getViewMask: vi.fn(() => undefined),
     setRange: vi.fn(),
@@ -105,6 +108,7 @@ describe('GPUCrossfilterSelectionBackend', () => {
       expect(fixture.submit).toHaveBeenCalledTimes(1);
       expect(backend.getMask('row', {excludeSource: 'map'}).keyCount).toBe(8);
       expect(crossfilter.getViewMask).toHaveBeenCalledWith('exclude-map');
+      expect(crossfilter.getViewMask).not.toHaveBeenCalledWith('include-map');
       backend.setClause({
         source: 'chart',
         keySpace: 'row',
@@ -119,6 +123,27 @@ describe('GPUCrossfilterSelectionBackend', () => {
       expect(crossfilter.clear).toHaveBeenCalledWith('range');
       expect(backend.getMask('row').generation).toBe(4);
       expect(fixture.compile).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  test('an abandoned encoder is released and a failed selection generation can retry', () => {
+    const fixture = makeFixture();
+    const {backend, compiled, device, submit} = fixture;
+    const encoder = device.createCommandEncoder();
+    const destroy = vi.spyOn(encoder, 'destroy');
+    vi.spyOn(device, 'createCommandEncoder').mockReturnValueOnce(encoder);
+    vi.mocked(compiled.encode).mockImplementationOnce(() => {
+      throw new Error('failed selection encoding');
+    });
+    try {
+      expect(() => backend.getMask('row')).toThrow(/failed selection encoding/);
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(submit).not.toHaveBeenCalled();
+      expect(backend.getMask('row').generation).toBe(0);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(fixture.compile).toHaveBeenCalledOnce();
     } finally {
       fixture.cleanup();
     }

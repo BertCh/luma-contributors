@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // biome-ignore-all format: the shown example is hand-formatted to fit the 25-line card limit
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUScalarScale, prepareGPUScalarScaleControls} from '@luma-contributors/analysis/dataframe-analysis';
 
 /** Tract columns the lens scenario reads from `f-chicago-tracts.json`; suppressed estimates are NaN. */

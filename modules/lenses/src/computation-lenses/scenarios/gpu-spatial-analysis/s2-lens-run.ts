@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   describeGPUCommandGraph,
   createGPUComputationCaptures,
@@ -16,7 +16,7 @@ import {
   type GPUComputationKeySpace,
   type GPUComputationRelation
 } from '@luma-contributors/analysis/computation-record';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   addLensViewSnapshot,
   destroyLensResources,
@@ -25,7 +25,7 @@ import {
   readLensViewSnapshot,
   submitLensGraph
 } from '../../lens-view-snapshot';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {
   createGPULocalFrame,
   validateRequirement,

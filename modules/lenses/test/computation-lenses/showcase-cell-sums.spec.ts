@@ -3,7 +3,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellAggregation, GPUPointToCell} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {expect, test} from 'vitest';
 import {

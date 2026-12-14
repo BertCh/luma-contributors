@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test, vi} from 'vitest';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/gpu-contributor-test-utils';
 import {LensCommandGraph} from '../../../src/computation-lenses/lens-view-snapshot';
 import * as harness from '../../../src/computation-lenses/scenarios/gpu-raster/raster-lens-harness';

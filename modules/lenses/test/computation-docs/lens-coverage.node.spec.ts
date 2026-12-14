@@ -372,7 +372,61 @@ const GPU_NETWORK_PENDING: Readonly<Record<string, string>> = {
     'lenses: pack operator, formula, scenario, directives and records (GAP-03 follow-up)',
   GPURadiationFlowModel: SPATIOTEMPORAL_REVIEW_PENDING
 };
+const WEATHER_PENDING =
+  'lenses: pack operator, formula, daily reference evapotranspiration scenario comparing two weather stations, directives and records';
+const WATER_PENDING =
+  'lenses: pack operator, formula, snowmelt and root-zone water balance scenario tracking irrigation thresholds, directives and records';
+const SATELLITE_PENDING =
+  'lenses: pack operator, formula, matched thermal and vegetation observations across a dry spell, directives and records';
+const RIVER_HYDRAULICS_PENDING =
+  'lenses: pack operator, formula, sediment mobility scenario across a gravel channel, directives and records';
+const WATER_OPTICS_PENDING =
+  'lenses: pack operator, formula, shallow coast reflectance and water clarity scenario, directives and records';
+const LANDSCAPE_WINDOW_PENDING =
+  'lenses: pack operator, formula, local pattern scenario comparing forest masks at two window radii, directives and records';
+const RADAR_DEFORMATION_PENDING =
+  'lenses: pack operator, formula, paired radar passes over a subsidence field, directives and records';
 const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
+  GPURasterPhaseClosure: RADAR_DEFORMATION_PENDING,
+  GPURasterInterferometricPrecision: RADAR_DEFORMATION_PENDING,
+  GPURasterPhaseDisplacement: RADAR_DEFORMATION_PENDING,
+  GPURasterLineOfSightProjection: RADAR_DEFORMATION_PENDING,
+  GPURasterEastUpObservation: RADAR_DEFORMATION_PENDING,
+  GPURasterEastUpDecomposition: RADAR_DEFORMATION_PENDING,
+  GPURasterOpenChannelFlow: RIVER_HYDRAULICS_PENDING,
+  GPURasterManningBedShear: RIVER_HYDRAULICS_PENDING,
+  GPURasterGrainSettling: RIVER_HYDRAULICS_PENDING,
+  GPURasterGrainMobility: RIVER_HYDRAULICS_PENDING,
+  GPURasterPlaneBedLoad: RIVER_HYDRAULICS_PENDING,
+  GPURasterRouseProfile: RIVER_HYDRAULICS_PENDING,
+  GPURasterOpticalBathymetry: WATER_OPTICS_PENDING,
+  GPURasterSunGlintCorrection: WATER_OPTICS_PENDING,
+  GPURasterDepthInvariantIndex: WATER_OPTICS_PENDING,
+  GPURasterWaterTurbidity: WATER_OPTICS_PENDING,
+  GPURasterOceanChlorophyll: WATER_OPTICS_PENDING,
+  GPURasterDiffuseAttenuation: WATER_OPTICS_PENDING,
+  GPURasterForestFragmentation: LANDSCAPE_WINDOW_PENDING,
+  GPURasterLocalLacunarity: LANDSCAPE_WINDOW_PENDING,
+  GPURasterLandscapeDiversity: LANDSCAPE_WINDOW_PENDING,
+  GPURasterMapDisagreement: LANDSCAPE_WINDOW_PENDING,
+  GPURasterDailyVaporPressure: WEATHER_PENDING,
+  GPURasterDailyExtraterrestrialRadiation: WEATHER_PENDING,
+  GPURasterDailySolarRadiation: WEATHER_PENDING,
+  GPURasterDailyNetRadiation: WEATHER_PENDING,
+  GPURasterPenmanMonteith: WEATHER_PENDING,
+  GPURasterHargreaves: WEATHER_PENDING,
+  GPURasterPrecipitationPhase: WATER_PENDING,
+  GPURasterSnowBalance: WATER_PENDING,
+  GPURasterRootZoneCapacity: WATER_PENDING,
+  GPURasterCropWaterStress: WATER_PENDING,
+  GPURasterRootZoneBalance: WATER_PENDING,
+  GPURasterIrrigationDemand: WATER_PENDING,
+  GPURasterSurfaceBlackbodyRadiance: SATELLITE_PENDING,
+  GPURasterBrightnessTemperature: SATELLITE_PENDING,
+  GPURasterVegetationCondition: SATELLITE_PENDING,
+  GPURasterTemperatureCondition: SATELLITE_PENDING,
+  GPURasterVegetationHealth: SATELLITE_PENDING,
+  GPURasterThermalEvapotranspiration: SATELLITE_PENDING,
   GPUBirdsEyeViewFusion:
     'lenses: pack operator, formula, calibrated rig dropout scenario showing occupancy, camera coverage and traversal cost, directives and records (SP-MCAM-04 follow-up)',
   GPUCameraRigFrames:

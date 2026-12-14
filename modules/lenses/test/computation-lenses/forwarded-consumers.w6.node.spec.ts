@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test, vi} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPUCellCompaction,
   GPUCellSetOutline
@@ -11,7 +11,7 @@ import {getLensScenario} from '../../src/computation-lenses';
 import {declareLensScenario} from './scenario-declaration.test-utils';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/gpu-contributor-test-utils';
 import {runExample as runOutline} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/cell-set-outline.example';
-import {KEPLER_ANALYSIS_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/kepler-analysis';
+import {SPATIAL_RECIPE_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/spatial-recipes';
 import {STATISTICS_CLUSTERING_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/statistics-clustering';
 import {DYNAMICS_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/dynamics';
 import '../../src/computation-lenses/scenarios/gpu-spatial-analysis/cell-set-outline.lens';
@@ -104,7 +104,7 @@ test('W6 synthetic shared wall supplies an aggregate loss certificate without ad
 });
 
 test('W6 quantile inference metadata exposes caller-selected alternatives', () => {
-  const entry = KEPLER_ANALYSIS_OPERATORS['GPUQuantileLISA'];
+  const entry = SPATIAL_RECIPE_OPERATORS['GPUQuantileLISA'];
   expect(entry.choices.find(choice => choice.name === 'alternative')).toMatchObject({
     alternatives: ['greater', 'two-sided', 'geoda-legacy']
   });

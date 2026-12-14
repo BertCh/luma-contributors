@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {isUnknownCaptureValue} from './capture-missing-values';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import {resolveGPUComputationCaptureGraph} from '@luma-contributors/analysis/computation-record';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import type {

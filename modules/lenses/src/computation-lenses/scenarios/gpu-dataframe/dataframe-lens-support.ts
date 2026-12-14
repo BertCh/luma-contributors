@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EMBEDDED_DATASET_LOADERS} from '../../embedded-dataset-loaders.js';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGPUComputationRecord,
   getGPUComputationAdapter,
@@ -23,7 +23,7 @@ import {
   type GPUComputationCaptureGeometry,
   type GPUComputationFormulaRef
 } from '@luma-contributors/analysis/computation-record';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   addLensViewSnapshot,
   LENS_RECORD_SOURCE_TEXT,

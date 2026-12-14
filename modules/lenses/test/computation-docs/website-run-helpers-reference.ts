@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RunBuffer, RunFormat} from '../../../../website/src/gpu/runs/define-run';
 
 export const CHART_RECTANGLE = [0.125, 0.25, 0.625, 0.5] as const;

@@ -31,8 +31,8 @@ defineLensScenario({
       import('./cell-geometry.example'),
       import('./cell-display'),
       import('@luma-contributors/analysis/gpu-spatial-analysis'),
-      import('@luma.gl/graph/gpu-core'),
-      import('@luma.gl/core'),
+      import('@luma.gl/graph/api'),
+      import('@luma.gl/core/api'),
       import('./s3-lens-data').then(module => module.loadS3ChicagoPlaces())
     ]);
     // Cells of every 4th place (about 320 rows; repeated cells overdraw), without resampling.

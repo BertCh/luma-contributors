@@ -8,8 +8,8 @@ import {
   initializeGPURasterNeuralField
 } from '@luma-contributors/analysis/raster-analysis';
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {
   createGraphBufferImporter,

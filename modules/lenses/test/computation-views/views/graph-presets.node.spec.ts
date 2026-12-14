@@ -4,7 +4,7 @@
 
 import {readFileSync} from 'node:fs';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';
 import {describe, expect, test} from 'vitest';

@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
   getViewElementOffset,
-  GPUMask,
   type CompiledGPUCommandGraph,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUMask} from '@luma.gl/graph/gpu-primitives';
 import {
   GPUCrossfilterSelection,
   type GPUCrossfilterScalarFormat
@@ -97,12 +97,18 @@ export class GPUCrossfilterMaskBackend implements GPUSelectionMaskResolver {
     for (const [keySpace, keyCount] of this.keySpaces) {
       validateCapacity(CONTRIBUTOR_ID, `keySpaces[${keySpace}]`, keyCount, 0);
     }
-    // Per clause: one range, at most five mask alternatives, and two nodes per transfer.
+    // The first range can write directly unless it has caller-supplied scratch.
+    // Later slots need start, carry, and, or. Only float32 can round to an empty interval.
     this.estimatedCommandNodeCount = props.views.reduce(
       (total, view) =>
         total +
         view.clauses.reduce(
-          (viewCount, clause) => viewCount + 6 + 2 * (clause.transfers?.length ?? 0),
+          (viewCount, clause, index) =>
+            viewCount +
+            1 +
+            (index > 0 ? 4 : Number(Boolean(clause.sourceMask))) +
+            Number(clause.input?.format === 'float32') +
+            2 * (clause.transfers?.length ?? 0),
           0
         ),
       0
@@ -259,8 +265,8 @@ export class GPUCrossfilterMaskBackend implements GPUSelectionMaskResolver {
       for (const [index, clause] of view.clauses.entries()) {
         const id = getClauseNodePrefix(index);
         if ((clause.input?.length ?? 0) > 0) nodeIds.add(`${id}-range`);
-        nodeIds.add(`${id}-start`);
-        nodeIds.add(`${id}-zero`);
+        if (index > 0 || clause.sourceMask) nodeIds.add(`${id}-start`);
+        if (clause.input?.format === 'float32') nodeIds.add(`${id}-zero`);
         if (index > 0) {
           for (const action of PREFIX_ACTIONS) nodeIds.add(`${id}-${action}`);
         }
@@ -411,8 +417,17 @@ function prepareView(view: PreparedView): CompiledGPUCommandGraph {
     for (const clause of view.clauses.values()) {
       const {index, input, sourceMask, transfers} = clause;
       const id = getClauseNodePrefix(index);
+      const destination =
+        index + 1 === view.clauses.size
+          ? output
+          : createTransientView(graph, `${id}-prefix`, 'uint32', output.length);
+      // The first native range already produces canonical flags. Write the prefix (or a
+      // single-clause view's final output) directly, keeping supplied transfer scratch intact.
       const rangeMask =
-        sourceMask ?? createTransientView(graph, `${id}-range-mask`, 'uint32', input.length);
+        sourceMask ??
+        (index === 0
+          ? destination
+          : createTransientView(graph, `${id}-range-mask`, 'uint32', input.length));
       const selection = new GPUCrossfilterSelection(
         graph,
         {kind: 'range', id, input, mask: rangeMask},
@@ -430,10 +445,6 @@ function prepareView(view: PreparedView): CompiledGPUCommandGraph {
         transfer.recordAnnotations();
         mask = transfer.output;
       }
-      const destination =
-        index + 1 === view.clauses.size
-          ? output
-          : createTransientView(graph, `${id}-prefix`, 'uint32', output.length);
       // Before the first applicable slot no prefix is read. Afterwards each stage writes
       // either a conjunction, disjunction, or a copy of the previous prefix.
       const addMask = (action: MaskAction, inputs: GraphDataView<'uint32'>[]) => {
@@ -448,19 +459,21 @@ function prepareView(view: PreparedView): CompiledGPUCommandGraph {
           nodes.map(node => conditionComputeNode(node, () => view.actions[index] === action))
         );
       };
-      addMask('start', [mask]);
-      graph.add(
-        conditionComputeNode(
-          createFillNode(graph, {
-            id: `${id}-zero`,
-            operation: 'GPUCrossfilterMaskBackend',
-            view: destination,
-            type: 'u32',
-            value: '0u'
-          }),
-          () => view.actions[index] === 'zero'
-        )
-      );
+      if (mask !== destination) addMask('start', [mask]);
+      if (input.format === 'float32') {
+        graph.add(
+          conditionComputeNode(
+            createFillNode(graph, {
+              id: `${id}-zero`,
+              operation: 'GPUCrossfilterMaskBackend',
+              view: destination,
+              type: 'u32',
+              value: '0u'
+            }),
+            () => view.actions[index] === 'zero'
+          )
+        );
+      }
       if (prefix) {
         for (const action of PREFIX_ACTIONS) {
           addMask(action, action === 'carry' ? [prefix] : [prefix, mask]);

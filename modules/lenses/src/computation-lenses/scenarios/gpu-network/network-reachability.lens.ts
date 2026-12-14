@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert, type Device, type Buffer} from '@luma.gl/core';
+import {assert, type Device, type Buffer} from '@luma.gl/core/api';
 import {
   createGPUComputationCaptures,
   describeGPUCommandGraph,
@@ -10,7 +10,7 @@ import {
   type GPUComputationCapture,
   type GPUComputationRecordWithSidecars
 } from '@luma-contributors/analysis/computation-record';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {NETWORK_FORMULA_REFS} from '../../../gpu-network/computation-pack/network-formulas';
 import {runExample} from './network-reachability.example';
 import {

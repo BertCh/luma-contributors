@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test, vi} from 'vitest';
-import {GPUCommandGraph, GPUHistogram, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {runExample} from '../../../src/computation-lenses/scenarios/gpu-raster/cost-distance-path.example';

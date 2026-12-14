@@ -5,10 +5,10 @@
 import {Buffer, type CommandEncoder} from '@luma.gl/core';
 import {
   createTransientView,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   type CompiledGPUCommandGraph,
   type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
 import {expect, test, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';

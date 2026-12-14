@@ -1,8 +1,8 @@
 // luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {runExample} from './nested-interpolation-validation.example';
 import {runS2Lens, type S2CaptureSpec} from './s2-lens-run';
 export function runNestedInterpolationValidationLens(device: Device) {

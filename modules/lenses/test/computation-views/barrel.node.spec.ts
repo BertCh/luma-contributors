@@ -85,7 +85,7 @@ test('computation-views and computation-lenses import in Node without a DOM', as
   for (const name of ['registerLensScenario', 'fromRecordedLensFile', 'toRecordedLensFile']) {
     expect(typeof (lenses as Record<string, unknown>)[name], name).toBe('function');
   }
-  const root = await import('@luma.gl/graph');
+  const root = await import('@luma.gl/graph/api');
   expect('buildLensTwin' in root).toBe(false);
   expect(typeof (globalThis as {document?: unknown}).document).toBe('undefined');
 });

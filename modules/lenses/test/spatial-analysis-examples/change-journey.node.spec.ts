@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {build} from 'esbuild';
 import {expect, it, vi} from 'vitest';
 import demoSource from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/change-journey/change-journey-demo.ts?raw';

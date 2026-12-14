@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert, Buffer, type Device} from '@luma.gl/core';
+import {assert, Buffer, type Device} from '@luma.gl/core/api';
 import type {
   GPUComputationAxes,
   GPUComputationKeySpace
@@ -11,8 +11,8 @@ import {
   createTransientView,
   GPUCommandGraph,
   type GPUCommandGraphEncodeOptions,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createGPULocalFrame, createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import type {SpatialOperatorEntry} from '../../../gpu-spatial-analysis/computation-pack/types';
 import {LensCommandGraph} from '../../lens-view-snapshot';

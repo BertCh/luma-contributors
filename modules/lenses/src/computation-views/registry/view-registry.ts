@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getRecordOperator} from './record-operator';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import {LENS_RUNG_IDS} from '../types';
 import type {LensRungId} from '../types';
 import type {GuardSpec} from '../guards/guards';

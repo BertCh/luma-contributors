@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   type GPUCommandGraph,
-  type GraphDataView,
-  GPUHistogram,
+  type GPUGraphDataView as GraphDataView,
   createTransientView
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer, createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {

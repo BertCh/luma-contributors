@@ -15,7 +15,7 @@ import {
   type GPUComputationRecord
 } from '@luma-contributors/analysis/computation-record';
 import {createFillNode} from '@luma-contributors/analysis/analysis-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {requireTestDevice} from '../../../analysis/src/testing/require-test-device';
 import {
   GPUPointCloudFeatures,

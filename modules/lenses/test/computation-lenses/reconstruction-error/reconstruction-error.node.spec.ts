@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import type {GraphBufferHandle} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphBufferHandle as GraphBufferHandle} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test, vi} from 'vitest';
 import {LensCommandGraph} from '../../../src/computation-lenses/lens-view-snapshot';

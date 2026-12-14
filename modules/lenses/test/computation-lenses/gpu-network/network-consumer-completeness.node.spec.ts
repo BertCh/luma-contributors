@@ -6,7 +6,7 @@ import {transpileModule, ScriptTarget} from 'typescript';
 import {validateGPUComputationRecord} from '@luma-contributors/analysis/computation-record';
 import {extractLensExample} from '../../../src/computation-lenses/lens-example';
 import {expect, it, vi} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/gpu-contributor-test-utils';
 import {runExample as runAccessibility} from '../../../src/computation-lenses/scenarios/gpu-network/network-accessibility.example';
 import {runExample as runWeights} from '../../../src/computation-lenses/scenarios/gpu-network/network-cost-weights.example';

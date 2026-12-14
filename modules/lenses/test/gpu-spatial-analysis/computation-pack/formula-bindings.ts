@@ -4,7 +4,7 @@
 
 import {readFileSync} from 'node:fs';
 import {expect} from 'vitest';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import type {GPUComputationFormulaRef} from '@luma-contributors/analysis/computation-record';
 import {getGPUCommandNodeKernelSources} from '@luma-contributors/analysis/testing';
 import {stripWGSLComments} from '@luma-contributors/analysis/test/analysis-core/kernel-audit/kernel-audit-wgsl';

@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
 import {expect, test, vi} from 'vitest';
 import {requireTestDevice} from '../../../../analysis/src/testing/require-test-device';
@@ -40,6 +40,65 @@ async function readMaskWords(buffer: Buffer): Promise<number[]> {
   const bytes = await buffer.readAsync();
   return Array.from(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4));
 }
+
+test.each([
+  'float32',
+  'uint32'
+] as const)('one %s range writes its persistent mask directly', async format => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {graph, importValues, destroy} = createSelectionMaskTestGraph(device, 'direct-range');
+  const compile = vi.spyOn(graph, 'compile');
+  const values = format === 'float32' ? Float32Array.of(1, 2, 3) : Uint32Array.of(1, 2, 3);
+  const input = importValues('values', values, format).view;
+  const output = importValues('output', Uint32Array.of(77, 9, 9, 9, 88), 'uint32', 1, 3);
+  const backend = new GPUCrossfilterMaskBackend({
+    keySpaces: {rows: 3},
+    views: [
+      {
+        selectionId: 'filter',
+        keySpace: 'rows',
+        graph,
+        output: output.view,
+        clauses: [{source: 'map', keySpace: 'rows', field: 'value', input}]
+      }
+    ]
+  });
+  try {
+    const resolve = (predicate: SelectionClause['predicate']) =>
+      requireMask(
+        backend.resolveSelectionMask({
+          selectionId: 'filter',
+          keySpace: 'rows',
+          keyCount: 3,
+          resolution: 'intersect',
+          clauses: [
+            {clause: {source: 'map', keySpace: 'rows', label: 'range', predicate}, path: []}
+          ]
+        })
+      );
+    expect(resolve({kind: 'range', field: 'value', range: [2, 3]}).buffer).toBe(output.view);
+    expect(await readMaskWords(output.buffer)).toEqual([77, 0, 1, 1, 88]);
+    if (format === 'float32') {
+      const inexact = 1 + 2 ** -25;
+      resolve({kind: 'range', field: 'value', range: [inexact, inexact]});
+      expect(await readMaskWords(output.buffer)).toEqual([77, 0, 0, 0, 88]);
+    }
+    resolve({kind: 'all'});
+    expect(await readMaskWords(output.buffer)).toEqual([77, 1, 1, 1, 88]);
+    expect(compile).toHaveBeenCalledOnce();
+    const compiled: ReturnType<typeof graph.compile> = compile.mock.results[0].value;
+    expect(backend.estimatedCommandNodeCount).toBe(format === 'float32' ? 2 : 1);
+    expect(compiled.stats.nodeOrder).toEqual([
+      'gpu-crossfilter-mask-backend-clause-0-range',
+      ...(format === 'float32' ? ['gpu-crossfilter-mask-backend-clause-0-zero'] : [])
+    ]);
+  } finally {
+    backend.destroy();
+    destroy();
+    compile.mockRestore();
+  }
+});
 
 test('resident selection composes in the target domain and preserves independent view outputs', async () => {
   const device = await getWebGPUTestDevice();

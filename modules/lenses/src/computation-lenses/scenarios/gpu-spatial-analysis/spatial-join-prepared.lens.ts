@@ -7,7 +7,7 @@ import {defineLensScenario, DEFAULT_LENS_RUNGS} from '../../define-lens-scenario
 import {S2_DATASETS} from './s2-datasets';
 import type {S2CaptureSpec} from './s2-lens-run';
 import type {GPUComputationKeySpace} from '@luma-contributors/analysis/computation-record';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 defineLensScenario({
   id: 'gpu-spatial-analysis.spatial-join-prepared',

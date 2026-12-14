@@ -23,6 +23,7 @@
     "listLensUserInputRoles",
     "registerLensScenario",
     "registerLensScenarios",
+    "runLensScenario",
     "runLensScenarioWithUserInput",
     "toRecordedLensFile"
   ],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
@@ -188,7 +189,7 @@ test('W6 actual Voronoi capture distinguishes solver suppression from a successf
     const control = uploads.view('controlled-triangle-status', Uint32Array.of(0, 1), 'uint32');
     // Replace only the solver. The example still connects its real Delaunay ports to Voronoi.
     const addNode = graph.add.bind(graph);
-    const replaceSolver = vi.spyOn(graph, 'add').mockImplementation(node => {
+    const replaceSolver = spyOnGraphEntries(graph).mockImplementation(node => {
       if (!(node instanceof GPUDelaunayTessellation)) {
         addNode(node);
         return;

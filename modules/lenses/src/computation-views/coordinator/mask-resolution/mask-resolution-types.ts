@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUCrossfilterScalarFormat} from '@luma.gl/graph/gpu-crossfilter';
 import type {KeySpaceId, SelectionClause, SelectionResolution} from '../../types';
 import type {GPUSelectionMaskHandle} from '../gpu-selection-backend';

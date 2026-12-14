@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {runExample as runStructure} from './network-structure.example';
 import {runExample as runStrongComponents} from './network-strongly-connected-components.example';
 import {runExample as runRoutes} from './alternative-routes.example';

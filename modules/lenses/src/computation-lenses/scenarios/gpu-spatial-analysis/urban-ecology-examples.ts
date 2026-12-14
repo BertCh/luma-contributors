@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {getRasterResistanceConnectivityParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {S2Uploads, S2CaptureSpec} from './s2-lens-run';

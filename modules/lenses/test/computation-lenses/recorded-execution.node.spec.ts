@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {expect, test} from 'vitest';
-import {createGPUComputeCommandNode, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   describeGPUCommandGraph,
   GPUComputationRecorder
@@ -84,19 +85,17 @@ test('recorder module names derived from caller-chosen node IDs supply no primit
   const graph = new GPUCommandGraph(device, {id: 'caller-chosen-module-id'});
   const recorder = new GPUComputationRecorder({sourceText: true});
   try {
-    recorder.addNode(
-      graph,
-      createGPUComputeCommandNode({
-        id: 'GPUReduction',
-        compile: () => ({encode() {}}),
-        kernel: {
-          entryPoint: 'main',
-          workgroupSize: [1, 1, 1],
-          bindings: [],
-          source: '@compute @workgroup_size(1) fn main() {}'
-        }
-      })
-    );
+    recorder.addNode(graph, {
+      type: 'compute',
+      id: 'GPUReduction',
+      compile: () => ({encode() {}}),
+      kernel: {
+        entryPoint: 'main',
+        workgroupSize: [1, 1, 1],
+        bindings: [],
+        source: '@compute @workgroup_size(1) fn main() {}'
+      }
+    } satisfies GPUCommandGraphComputeNode);
     const compiled = graph.compile({kernelMetadata: 'source'});
     try {
       const description = describeGPUCommandGraph(compiled, {recorder});

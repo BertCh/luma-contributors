@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {expect, test} from 'vitest';
 import typescript from 'typescript';
 import {entries} from '../../../../website/src/catalog/entries/dataframe-pointcloud-records';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {
   GPUPointCloudSMRF,
@@ -162,7 +162,7 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
   const selected = entries.filter(entry => ids.includes(entry.id));
   expect(selected).toHaveLength(11);
   const prelude = `import type {Device} from '@luma.gl/core';
-    import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
     import type {GPUPointCloudVoxelMergeProps} from '@luma-contributors/analysis/pointcloud-analysis';
     declare const device: Device, graph: GPUCommandGraph;
     declare const positions: GraphDataView<'float32x3'>;

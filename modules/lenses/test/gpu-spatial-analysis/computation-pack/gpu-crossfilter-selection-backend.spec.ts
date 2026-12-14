@@ -4,12 +4,100 @@
 
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUData,
+  GPUGraphDataView as GraphDataView,
+  GPUVector
+} from '@luma.gl/graph/api';
 import {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
 import {requireTestDevice} from '../../../../analysis/src/testing/require-test-device';
 import {expect, test, vi} from 'vitest';
 import {GPUCrossfilterSelectionBackend} from '../../../src/computation-views/coordinator/gpu-crossfilter-selection-backend';
+
+test.each([
+  true,
+  false
+])('crossfilter counts respect source row order and physical gaps, contiguous=%s', async contiguous => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device, {id: 'chunked-selection'});
+  const compile = vi.spyOn(graph, 'compile');
+  const offsets = contiguous ? [65, 67, 69] : [65, 68, 71];
+  const words = new Uint32Array(76).fill(99);
+  words.set([2, 8], offsets[0]);
+  words.set([0, 1], offsets[1]);
+  words.set([7, 6], offsets[2]);
+  function createColumn(name: string, data: Uint32Array) {
+    const buffer = device!.createBuffer({data, usage: Buffer.STORAGE | Buffer.COPY_SRC});
+    const vector = new GPUVector({
+      name,
+      type: 'data',
+      format: 'uint32',
+      ownsData: true,
+      data: offsets.map(
+        offset =>
+          new GPUData({
+            format: 'uint32',
+            buffer,
+            bufferOwnership: 'borrow',
+            byteOffset: offset * Uint32Array.BYTES_PER_ELEMENT,
+            length: 2
+          })
+      )
+    });
+    return {buffer, vector, view: graph.importGPUVector(name, vector)};
+  }
+  const values = createColumn('values', words);
+  const expected = new Uint32Array(words.length).fill(55);
+  const selected = createColumn('selected', expected);
+  const crossfilter = new GPUCrossfilter(graph, {
+    id: 'chunked',
+    dimensions: [{kind: 'range', id: 'brush', input: values.view}],
+    outputMask: selected.view,
+    views: [{kind: 'mask', id: 'including-brush', dimension: 'brush'}]
+  });
+  crossfilter.addToGraph();
+  const backend = new GPUCrossfilterSelectionBackend({
+    crossfilter,
+    minimumKeyCount: 0,
+    keySpaces: {row: {keyCount: 6, dimensions: {map: 'brush'}}}
+  });
+  try {
+    expect(() => backend.getMask('row', {excludeSource: 'map'})).toThrow(/No self-excluding/);
+    backend.setClause({
+      source: 'map',
+      keySpace: 'row',
+      label: 'upper range',
+      predicate: {kind: 'range', field: 'value', range: [6, 8]}
+    });
+    expect(await backend.readCounts()).toEqual({row: 3});
+    expect(backend.getMask('row').buffer).toBe(selected.view);
+    expected.set([0, 1], offsets[0]);
+    expected.set([0, 0], offsets[1]);
+    expected.set([1, 1], offsets[2]);
+    const bytes = await selected.buffer.readAsync();
+    expect(new Uint32Array(bytes.buffer, bytes.byteOffset, words.length)).toEqual(expected);
+    backend.clearSource('map');
+    expect(await backend.readCounts()).toEqual({row: 6});
+    expect(compile).toHaveBeenCalledOnce();
+    const compiled: ReturnType<typeof graph.compile> = compile.mock.results[0].value;
+    const reductions = compiled.stats.nodeOrder.filter(id =>
+      id.startsWith('chunked-selection-count-row-')
+    );
+    // One level and finalize vs three chunks, merge and finalize.
+    expect(reductions).toHaveLength(contiguous ? 2 : 5);
+  } finally {
+    backend.destroy();
+    crossfilter.destroy();
+    for (const column of [selected, values]) {
+      column.vector.destroy();
+      column.buffer.destroy();
+    }
+    compile.mockRestore();
+  }
+});
 
 test('GPU range selection filters rows, transfers CSR counts and reads packed nonzero counts', async () => {
   const device = await getWebGPUTestDevice();

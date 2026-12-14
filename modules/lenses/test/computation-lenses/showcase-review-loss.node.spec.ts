@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {transpileModule, ScriptTarget} from 'typescript';
 import {expect, it} from 'vitest';
 import {getGPUPermutationParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/gpu-contributor-test-utils';
 import {
   GPUTerrainCurvature,

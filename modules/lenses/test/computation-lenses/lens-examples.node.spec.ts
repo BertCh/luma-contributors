@@ -50,7 +50,7 @@ describe('lens example mechanism', () => {
       expect(findNonPublicImports(`${kind}('@luma.gl/graph/no-such-entry');`)).toEqual([
         '@luma.gl/graph/no-such-entry'
       ]);
-      expect(findNonPublicImports(`${kind}('@luma.gl/graph/gpu-core');`)).toEqual([]);
+      expect(findNonPublicImports(`${kind}('@luma.gl/graph/api');`)).toEqual([]);
     }
     expect(
       findNonPublicImports(`
@@ -82,15 +82,15 @@ describe('lens example mechanism', () => {
     ).toEqual([]);
     expect(findNonPublicImports('import(`./private`);')).toEqual(['./private']);
     expect(
-      findNonPublicImports(`import type {Device} from '@luma.gl/core';
+      findNonPublicImports(`import type {Device} from '@luma.gl/core/api';
       import {Model} from '@luma.gl/engine';
-      import '@luma.gl/graph';
-      import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+      import {GPUCommandGraph} from '@luma.gl/graph/api';
       export {Result} from '@luma-contributors/analysis/computation-record';
       const module = import('@luma.gl/graph/gpu-raster');`)
     ).toEqual([]);
     expect(
       findNonPublicImports(`import './local';
+      import '@luma.gl/graph';
       import type {Hidden} from '@luma.gl/graph/src/private';
       export * from '@luma.gl/graph/dist/index';
       import('@luma.gl/graph/test/fixture');
@@ -100,6 +100,7 @@ describe('lens example mechanism', () => {
       const local = require('../private');`)
     ).toEqual([
       './local',
+      '@luma.gl/graph',
       '@luma.gl/graph/src/private',
       '@luma.gl/graph/dist/index',
       '@luma.gl/graph/test/fixture',
@@ -116,10 +117,10 @@ describe('lens example mechanism', () => {
   });
   test('R8 checked module specifiers must be single literals, including dynamic import and require', () => {
     for (const loader of ['import', 'require']) {
-      expect(findNonPublicImports(`${loader}('@luma.gl/graph/gpu-core');`)).toEqual([]);
-      expect(
-        findNonPublicImports(`${loader}('@luma.gl/graph/gpu-core' + '/no-such-entry');`)
-      ).toEqual(['@luma.gl/graph/gpu-core (module specifier must be a single literal)']);
+      expect(findNonPublicImports(`${loader}('@luma.gl/graph/api');`)).toEqual([]);
+      expect(findNonPublicImports(`${loader}('@luma.gl/graph/api' + '/no-such-entry');`)).toEqual([
+        '@luma.gl/graph/api (module specifier must be a single literal)'
+      ]);
       expect(findNonPublicImports(`${loader}(moduleName);`)).toEqual([
         'module specifier must be a single literal'
       ]);

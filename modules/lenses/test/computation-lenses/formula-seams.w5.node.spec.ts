@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {existsSync, readFileSync} from 'node:fs';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
 import {GPUMantelTest} from '../../../analysis/src/gpu-spatial-analysis/space-time-tests/gpu-mantel-test';

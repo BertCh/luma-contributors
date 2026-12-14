@@ -4,8 +4,8 @@
 
 import type {SpatialFamilyOperators} from '../types';
 
-/** Explicit bounded contracts for the Kepler/GeoDa analysis compositions. */
-export const KEPLER_ANALYSIS_OPERATORS: SpatialFamilyOperators = {
+/** Explicit bounded contracts for the spatial analysis compositions. */
+export const SPATIAL_RECIPE_OPERATORS: SpatialFamilyOperators = {
   GPUQuantileLISA: {
     family: 'statistics',
     descriptor: {scope: 'focal', scopeSecondary: 'global', reduction: 'count'},

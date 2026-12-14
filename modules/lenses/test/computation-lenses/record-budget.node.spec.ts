@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {gunzipSync} from 'node:zlib';
 import {expect, test} from 'vitest';
 import {Texture} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/index';
 import {

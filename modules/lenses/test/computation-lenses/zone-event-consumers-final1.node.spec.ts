@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
 import {afterEach, expect, test, vi} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {createGPUComputationRecord} from '@luma-contributors/analysis/computation-record';
@@ -28,7 +29,7 @@ function createFixture() {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph<undefined>(device);
   // This test inspects consumer bindings. Shader execution is covered by the headless spec.
-  vi.spyOn(graph, 'add').mockImplementation(() => {});
+  spyOnGraphEntries(graph).mockImplementation(() => {});
   const input: example.ZoneEventsExampleInput = {
     trackEventCapacity: 1,
     tracks: {

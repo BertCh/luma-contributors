@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LensScenarioRunOptions} from '../../types';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {GPU_CLARK_EVANS_CORRECTION} from '@luma-contributors/analysis/dataframe-analysis';
 import {runExample} from './point-pattern-indices.example';
 import {

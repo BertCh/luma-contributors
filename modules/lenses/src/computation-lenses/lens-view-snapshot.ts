@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   type CompiledGPUCommandGraph,
-  type GraphBufferDescriptor,
+  type GPUGraphBufferDescriptor,
   type GPUCommandGraphEncodeOptions,
   type GPUCommandGraphEncoding,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {
   createGPUComputationMetrics,
   getGPUCommandGraphPassIndices,
@@ -42,7 +42,7 @@ export class LensCommandGraph<Parameters = void> extends GPUCommandGraph<Paramet
     recordWGSLKernelNodes(this);
   }
 
-  override createTransientBuffer(descriptor: GraphBufferDescriptor): GraphBufferHandle {
+  override createTransientBuffer(descriptor: GPUGraphBufferDescriptor): GraphBufferHandle {
     return super.createTransientBuffer({...descriptor, usage: descriptor.usage | Buffer.COPY_SRC});
   }
 }

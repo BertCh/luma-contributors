@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {clamp} from '@math.gl/core/matrix';
-import {assert} from '@luma.gl/core';
+import {assert} from '@luma.gl/core/api';
 import type {LensRungId} from '../types';
 
 /** Position and pin in a rung by entity navigation graph. Empty entity domains use index zero. */

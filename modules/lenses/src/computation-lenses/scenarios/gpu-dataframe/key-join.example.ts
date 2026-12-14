@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUKeyLookup} from '@luma-contributors/analysis/dataframe-analysis';
 
 /** Columns the lens scenario reads from `f-chicago-nature.json` and `f-chicago-tracts.json`. */

@@ -145,7 +145,7 @@ test.each([
       const {createNullWebGPUDevice} = await import(
         '../../../../analysis/src/testing/gpu-contributor-test-utils'
       );
-      const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+      const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
       const example = await import(
         '../../../src/computation-lenses/scenarios/gpu-spatial-analysis/building-tessellation-recipe.example'
       );

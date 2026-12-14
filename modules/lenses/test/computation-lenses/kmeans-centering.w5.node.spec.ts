@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {expect, test, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUSpatialKMeans} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/gpu-contributor-test-utils';
 import {runExample} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/spatial-k-means.example';

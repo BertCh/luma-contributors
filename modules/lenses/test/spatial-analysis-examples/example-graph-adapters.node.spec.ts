@@ -3,7 +3,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {Model} from '@luma.gl/engine';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {addGraphCopy} from '../../../../examples/deck/spatial-analysis-shared/graph-buffers';
 import {

@@ -244,27 +244,6 @@ it('footprint provenance shows an edge only for complete, nonempty components', 
   expect(empty.detail).not.toContain('source-edge ID');
 });
 
-it('RT-137 catalog crossing bound closes each ring without connecting separate rings', () => {
-  const source = readClosure(
-    'modules/kepler/src/analysis/catalog-platform4-raster.ts',
-    '    let crossingCapacity = 64;',
-    '    const totals ='
-  );
-  const estimate = new Function('joinInputs', 'cellSize', `${source}; return crossingCapacity;`);
-  // Two vertical sides cross 100 rows each. Four rounding allowances plus the base 64.
-  expect(estimate({positions: [0, 0, 1, 0, 1, 100, 0, 100], ringOffsets: [0, 4]}, 1)).toBe(268);
-  // Separate 1x1 squares 1000 rows apart must not acquire artificial inter-ring edges.
-  expect(
-    estimate(
-      {
-        positions: [0, 0, 1, 0, 1, 1, 0, 1, 0, 1000, 1, 1000, 1, 1001, 0, 1001],
-        ringOffsets: [0, 4, 8]
-      },
-      1
-    )
-  ).toBe(76);
-});
-
 it('RT-137 actual showcase publisher withholds failed joins, distinguishes complete empty, and recovers', () => {
   const readouts = new Map<string, unknown>();
   // Dependencies captured by the production closure.
@@ -352,8 +331,7 @@ it('RT-137 loss bindings and copy lists include full, counts-only, explorer and 
   const paths = [
     'examples/deck/spatial-analysis-showcase/src/scenes/joins/raster-join.compute.ts',
     'examples/deck/spatial-analysis-explorer/modes/raster-join-mode.ts',
-    'modules/lenses/src/computation-lenses/scenarios/gpu-raster/raster-join.example.ts',
-    'modules/kepler/src/analysis/catalog-platform4-raster.ts'
+    'modules/lenses/src/computation-lenses/scenarios/gpu-raster/raster-join.example.ts'
   ];
   for (const path of paths) {
     const source = readFileSync(path, 'utf8');

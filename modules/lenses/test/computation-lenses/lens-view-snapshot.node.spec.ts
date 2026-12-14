@@ -3,7 +3,11 @@
 
 import {createRequire} from 'node:module';
 import {Buffer, type BufferProps, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, GraphDataView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../../analysis/src/testing/index';
 import {expect, test, vi, type MockInstance} from 'vitest';
 import {
@@ -98,8 +102,7 @@ test('a capture registered by a views getter remains visible after the outer att
 
 test('a packed CommonJS graph data view retains its offset, shape and type in a snapshot', async () => {
   const require = createRequire(import.meta.url);
-  const graphModule =
-    require('@luma.gl/graph/gpu-core') as typeof import('@luma.gl/graph/gpu-core');
+  const graphModule = require('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api');
   const device = createNullWebGPUDevice();
   const graph = new graphModule.GPUCommandGraph(device);
   const data = new Float32Array([100, 1.25, -2.5, 200]);
@@ -147,8 +150,7 @@ test('a packed CommonJS graph data view retains its offset, shape and type in a 
 
 test.each(['native', 'CommonJS'])('strided %s snapshots keep their previous error', format => {
   const require = createRequire(import.meta.url);
-  const graphModule =
-    require('@luma.gl/graph/gpu-core') as typeof import('@luma.gl/graph/gpu-core');
+  const graphModule = require('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api');
   const device = createNullWebGPUDevice();
   const graph =
     format === 'native' ? new GPUCommandGraph(device) : new graphModule.GPUCommandGraph(device);

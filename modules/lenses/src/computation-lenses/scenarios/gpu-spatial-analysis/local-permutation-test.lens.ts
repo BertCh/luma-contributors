@@ -34,10 +34,10 @@ defineLensScenario({
       import('./spatial-lens-data'),
       import('./spatial-scenario-utils'),
       import('@luma-contributors/analysis/gpu-spatial-analysis'),
-      import('@luma.gl/graph/gpu-core'),
+      import('@luma.gl/graph/api'),
       import('@luma-contributors/analysis/gpu-spatial-analysis'),
       import('../../../gpu-spatial-analysis/computation-pack/operators/statistics'),
-      import('@luma.gl/core')
+      import('@luma.gl/core/api')
     ]);
     const tracts = await loadChicagoTracts();
     return {

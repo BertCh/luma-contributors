@@ -25,6 +25,55 @@ import {
 } from '../../../src/computation-lenses/validate-lens-record';
 
 describe('CompareView', () => {
+  test('a shared raster capture uses the validity evidence of each run independently', () => {
+    const context = makeContext({bindings: {buffer: 'result'}});
+    const other = makeRecord();
+    const shared = makeCapture({
+      values: [10, 20],
+      geometry: {kind: 'raster', shape: [2, 1], validityCapture: 'validity'}
+    });
+    for (const record of [context.record, other]) {
+      record.captures!.snapshots = [
+        shared,
+        makeCapture({
+          id: 'validity',
+          name: 'validity',
+          elementType: 'u32',
+          values: record === other ? [1, 1] : [0, 1]
+        })
+      ];
+    }
+    context.compare = {record: other, label: 'A', referenceLabel: 'B'};
+    expect(buildCompareViewModel(context)).toMatchObject({
+      delta: [NaN, 0],
+      unknownCount: 1,
+      changedCount: 0,
+      equalCount: 1
+    });
+  });
+
+  test('an unknown later component excludes the whole row from delta and maximum', () => {
+    const context = makeContext();
+    context.record.graphs[0].nodes[1].op = 'GPUCatchmentAccessibility';
+    const capture = makeCapture({
+      name: 'result.reachableFacilities',
+      elementType: 'u32',
+      components: 2,
+      values: [1, 2, 3, 4]
+    });
+    context.record.captures!.snapshots = [
+      {...capture, id: 'initial', iteration: 0},
+      {...capture, values: [500, 0xffffffff, 4, 7]}
+    ];
+    expect(buildCompareViewModel(context)).toMatchObject({
+      delta: [NaN, 1],
+      maxAbsDelta: 3,
+      unknownCount: 1,
+      changedCount: 1,
+      equalCount: 0
+    });
+  });
+
   test('H4 refuses incompatible raster geometry shapes on otherwise compatible validated records', () => {
     const context = makeContext({bindings: {buffer: 'result'}});
     const other = makeRecord();

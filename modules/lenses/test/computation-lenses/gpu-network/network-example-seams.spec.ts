@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUElementwise} from '@luma.gl/graph/gpu-core';
+import {GPUElementwise} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {GPUNetworkCoarsening} from '@luma-contributors/analysis/gpu-network';
 import {requireTestDevice} from '../../../../analysis/src/testing/require-test-device';

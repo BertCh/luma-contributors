@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, test} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
 import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';
 import {makeHost} from '../fixtures/v5-host';

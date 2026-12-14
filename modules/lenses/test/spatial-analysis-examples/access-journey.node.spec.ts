@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURiverReaches, GPUTerrainEdgeCosts} from '@luma-contributors/analysis/gpu-network';
 import {createPackedGraphBuffers} from '../../../../examples/deck/spatial-analysis-showcase/src/engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../../../examples/deck/spatial-analysis-showcase/src/engine/resources';

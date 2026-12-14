@@ -9,8 +9,8 @@ import {runExample as runNetworkLouvain} from './network-louvain.example';
 import {runExample as runNetworkFacilityOptimization} from './network-facility-optimization.example';
 import {runExample as runNetworkTimeRouting} from './network-time-routing.example';
 import {runExample as runNetworkRationalAccess} from './network-rational-access.example';
-import {Buffer, type Device, type VertexFormat} from '@luma.gl/core';
-import {createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device, type VertexFormat} from '@luma.gl/core/api';
+import {createTransientView, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   recordNetworkElement,
   describeNetworkElement,

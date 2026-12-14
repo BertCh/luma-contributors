@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {runExample as runRasterTileReprojectionExample} from './raster-tile-reprojection.example';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {runExample as runRasterFillNoDataExample} from './raster-fill-no-data.example';
 import {runExample as runRasterRankFilterExample} from './raster-rank-filter.example';
 import {runExample as runRasterReprojectionExample} from './raster-reprojection.example';

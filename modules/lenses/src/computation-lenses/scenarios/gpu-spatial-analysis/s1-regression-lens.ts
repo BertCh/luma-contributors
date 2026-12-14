@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {LensRungId} from '../../../computation-views/types';
 import {defineLensScenario} from '../../define-lens-scenarios';
 // Types only: the GPU-facing model module loads when a scenario is activated.

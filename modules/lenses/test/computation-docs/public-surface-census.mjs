@@ -93,7 +93,7 @@ export function listPublicEntries(manifest = JSON.parse(readFileSync(resolve(rep
 }
 
 export function createPublicSurfaceCensus() {
-  const consumers = ['modules/kepler', 'website', 'examples', 'docs'].flatMap(directory =>
+  const consumers = ['modules/react', 'website', 'examples', 'docs'].flatMap(directory =>
     listFiles(resolve(repositoryRoot, directory)).filter(path => /\.(?:[cm]?[jt]sx?|md|mdx)$/.test(path))
   ).map(path => ({path: relative(repositoryRoot, path), text: readFileSync(path, 'utf8')}));
   const documentation = [readFileSync(resolve(repositoryRoot, 'modules/lenses/README.md'), 'utf8'),

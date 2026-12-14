@@ -24,7 +24,7 @@ export function requireCurrentLensBuild(repositoryRoot = REPOSITORY_ROOT) {
   );
   if (manifest.private !== true)
     throw new Error('Lens qualification requires lenses to remain private');
-  // Analysis is a runtime dependency of lenses; kepler is not part of this lens-local command.
+  // Analysis is a runtime dependency of lenses.
   for (const name of ['analysis', 'lenses']) {
     const directory = join(repositoryRoot, 'modules', name);
     const project = getTypeScriptProjectInputs(join(directory, 'tsconfig.json'), [

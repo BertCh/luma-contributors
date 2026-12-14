@@ -7,7 +7,7 @@ import typescript from 'typescript';
 import {expect, test, vi} from 'vitest';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import '../../src/computation-lenses/scenarios/gpu-spatial-analysis/index';
 import {getLensScenario} from '../../src/computation-lenses/registry-implementation';
 import {getSpatialOperatorEntry} from '../../src/gpu-spatial-analysis/computation-pack/pack';
