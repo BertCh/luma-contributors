@@ -1,0 +1,80 @@
+{
+  "name": "@luma-contributors/acoustics",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "description": "Physically based acoustics: signal processing, modal analysis, wave simulation, room acoustics, physical synthesis, performance scheduling and GPU synthesis on luma.gl",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/visgl/luma-contributors",
+    "directory": "modules/acoustics"
+  },
+  "license": "SEE LICENSE IN README.md",
+  "type": "module",
+  "types": "dist/index.d.ts",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./signal-processing": {
+      "types": "./dist/signal-processing/index.d.ts",
+      "import": "./dist/signal-processing/index.js",
+      "require": "./dist/signal-processing/index.cjs"
+    },
+    "./modal-analysis": {
+      "types": "./dist/modal-analysis/index.d.ts",
+      "import": "./dist/modal-analysis/index.js",
+      "require": "./dist/modal-analysis/index.cjs"
+    },
+    "./wave-simulation": {
+      "types": "./dist/wave-simulation/index.d.ts",
+      "import": "./dist/wave-simulation/index.js",
+      "require": "./dist/wave-simulation/index.cjs"
+    },
+    "./room-acoustics": {
+      "types": "./dist/room-acoustics/index.d.ts",
+      "import": "./dist/room-acoustics/index.js",
+      "require": "./dist/room-acoustics/index.cjs"
+    },
+    "./physical-synthesis": {
+      "types": "./dist/physical-synthesis/index.d.ts",
+      "import": "./dist/physical-synthesis/index.js",
+      "require": "./dist/physical-synthesis/index.cjs"
+    },
+    "./physical-synthesis/worklet": {
+      "types": "./dist/physical-synthesis/physical-synthesis-worklet.d.ts",
+      "import": "./dist/physical-synthesis/physical-synthesis-worklet.js",
+      "require": "./dist/physical-synthesis/physical-synthesis-worklet.cjs"
+    },
+    "./performance": {
+      "types": "./dist/performance/index.d.ts",
+      "import": "./dist/performance/index.js",
+      "require": "./dist/performance/index.cjs"
+    },
+    "./gpu-synthesis": {
+      "types": "./dist/gpu-synthesis/index.d.ts",
+      "import": "./dist/gpu-synthesis/index.js",
+      "require": "./dist/gpu-synthesis/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/.build-record.json",
+    "README.md"
+  ],
+  "sideEffects": [
+    "./dist/physical-synthesis/physical-synthesis-worklet.js",
+    "./dist/physical-synthesis/physical-synthesis-worklet.cjs"
+  ],
+  "dependencies": {
+    "@luma-contributors/analysis": "0.1.0-alpha.0"
+  },
+  "peerDependencies": {
+    "@luma.gl/core": "~10.0.4",
+    "@luma.gl/graph": "~10.0.4",
+    "@luma.gl/shaders": "~10.0.4"
+  }
+}
