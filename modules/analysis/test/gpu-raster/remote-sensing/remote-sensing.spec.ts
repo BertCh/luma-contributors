@@ -8,7 +8,7 @@ import {expect, it} from 'vitest';
 import {createRemoteSensingHarness} from './remote-sensing-test-utils';
 import reference from '../../oracles/fixtures/raster-remote-sensing.json';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   GPURasterConservativeRemapping,
@@ -128,23 +128,31 @@ it('RS06 composites retain original date provenance and omit QA/nonfinite values
     const harness = createRemoteSensingHarness(device);
     const result = await harness.run(
       new GPURasterTemporal({
-        cellCount: 2,
+        cellCount: 3,
         sliceCount: 5,
-        values: harness.input([9, 3, 3, 100, NaN, NaN, NaN, NaN, NaN, NaN]),
-        mask: harness.mask([1, 1, 1, 0, 1, 1, 1, 1, 1, 1]),
+        values: harness.input([9, 3, 3, 100, NaN, NaN, NaN, NaN, NaN, NaN, 10, -4, -1, -1, -4]),
+        mask: harness.mask([1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]),
         operation,
         output: {
-          values: harness.output('values', 'float32', 2),
-          validCount: harness.output('count', 'uint32', 2),
-          chosenSlice: harness.output('date', 'uint32', 2),
-          status: harness.output('status', 'uint32', 2)
+          values: harness.output('values', 'float32', 3),
+          validCount: harness.output('count', 'uint32', 3),
+          chosenSlice: harness.output('date', 'uint32', 3),
+          status: harness.output('status', 'uint32', 3)
         }
       })
     );
     expect(result['values'][0]).toBe(operation === 'mean' ? 5 : operation === 'maximum' ? 9 : 3);
     expect(result['values'][1]).toBeNaN();
-    expect(result['count']).toEqual([3, 0]);
-    expect(result['status']).toEqual([0, 1]);
+    expect(result['count']).toEqual([3, 0, 4]);
+    expect(result['status']).toEqual([0, 1, 0]);
+    expect(result['date'][1]).toBe(0xffffffff);
+    expect(result['values'][2]).toBeCloseTo(
+      operation === 'minimum' ? -4 : operation === 'maximum' ? -1 : -2.5,
+      5
+    );
+    expect(result['date'][2]).toBe(
+      operation === 'minimum' ? 1 : operation === 'maximum' ? 2 : 0xffffffff
+    );
     expect(result['date'][0]).toBe(
       operation === 'mean'
         ? 0xffffffff

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPULatticeWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-lattice-weights';
 import {createCSRStages} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights-algebra-wgsl';
 import {

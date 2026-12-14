@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {DynamicBuffer} from '@luma.gl/graph/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   BytePairTokenizer,
@@ -353,7 +353,7 @@ it.each([
     const descriptor = {byteLength: key.byteLength, usage: key.usage};
     let alias: Buffer | DynamicBuffer;
     if (kind === 'dynamic wrapper') {
-      alias = dynamic = new DynamicBuffer(device, {buffer: key, ownsBuffer: false});
+      alias = dynamic = new DynamicBuffer(device, {buffer: key});
     } else {
       alias = device.createBuffer(descriptor);
       buffers.push(alias);

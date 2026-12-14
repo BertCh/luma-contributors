@@ -2,19 +2,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRasterAlgebraInputBindings} from './raster-algebra-input';
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
+import {
+  captureRasterAlgebraStack,
+  validateRasterAlgebraInputBindings
+} from './raster-algebra-input';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCommandNodeBudget,
@@ -133,10 +138,22 @@ export class GPUWeightedOverlay implements GPUCommandNodeProducer {
   /** Compile-time table capacity per layer (0 without tables). */
   readonly maximumBreakCount: number;
 
-  constructor(props: GPUWeightedOverlayProps) {
-    this.id = props.id ?? 'weighted-overlay';
+  constructor(inputProps: GPUWeightedOverlayProps) {
+    const {id, props} = captureContributorProps(inputProps, 'weighted-overlay', {
+      stack: captureRasterAlgebraStack,
+      grid: snapshotRasterGrid,
+      layerCount: true,
+      cellCount: true,
+      noDataValue: true,
+      mask: true,
+      parameters: true,
+      remapBreaks: true,
+      remapValues: true,
+      maximumBreakCount: true,
+      output: {score: true, validity: true, scoreRange: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output, layerCount, cellCount} = props;
     validateRasterAlgebraCount(
       id,

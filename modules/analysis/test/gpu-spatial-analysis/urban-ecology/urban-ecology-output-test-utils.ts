@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RecipeTestFixture} from '../recipes/recipe-harness';
 export type Mirrored = {
   view: GraphDataView;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUSort,
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode, createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 /** Distinct owner/polygon counting uses two stable uint32 sorts, never a dense cross product. @internal */

@@ -41,7 +41,7 @@ for (const estimator of ['homoskedastic', 'kelejian-prucha'] as const)
   });
 
 it('W5-32 exact anchored shader identity retains the unrepresentable intercept numerator', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
   const {createWGSLKernelNode} = await import(
     '../../../src/analysis-core/kernels/wgsl-kernel-nodes'
@@ -87,7 +87,7 @@ it('W5-32 exact anchored shader identity retains the unrepresentable intercept n
 });
 
 it('W5-31/CCK-01 actual GPU reference and row residual kernels center contributions before sums', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
   const {GPUSpatialRegressionDiagnostics} = await import(
     '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-regression-diagnostics'
@@ -124,7 +124,7 @@ it('W5-31/CCK-01 actual GPU reference and row residual kernels center contributi
       .flatMap(node => node.resources ?? [])
       .flatMap(resource =>
         'buffer' in resource
-          ? [resource.buffer as import('@luma.gl/graph/gpu-core').GraphDataView]
+          ? [resource.buffer as import('@luma.gl/graph/api').GPUGraphDataView]
           : []
       );
     const named = (suffix: string) =>
@@ -187,7 +187,7 @@ for (const [increment, variance] of [
   });
 
 it('W5-33 actual moment kernels distinguish constant and one-ULP columns', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
   const {GPUInstrumentalVariablesCovariance} = await import(
     '../../../src/gpu-spatial-analysis/spatial-regression/gpu-instrumental-variables-covariance'
@@ -228,7 +228,7 @@ it('W5-33 actual moment kernels distinguish constant and one-ULP columns', async
         .flatMap(node => node.resources ?? [])
         .flatMap(resource =>
           'buffer' in resource
-            ? [resource.buffer as import('@luma.gl/graph/gpu-core').GraphDataView]
+            ? [resource.buffer as import('@luma.gl/graph/api').GPUGraphDataView]
             : []
         )
         .find(view => view.buffer.id.endsWith('-workspace'))!;

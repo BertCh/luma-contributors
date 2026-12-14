@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
 import {

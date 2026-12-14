@@ -13,13 +13,12 @@ import {dggs} from '@luma.gl/shaders';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,

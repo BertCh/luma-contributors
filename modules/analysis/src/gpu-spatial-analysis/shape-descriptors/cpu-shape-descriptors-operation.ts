@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -266,7 +267,7 @@ export function computeShapeDescriptorsOnCPU(
 }
 
 /** CPU twin; hull selection hints and GPU hull resource limits are unused. */
-export class CPUShapeDescriptorsOperation extends GPUCPUOperation {
+export class CPUShapeDescriptorsOperation extends CPUAnalysisOperation {
   constructor(props: ShapeDescriptorsOperationProps) {
     props = snapshotShapeDescriptorsOperation(props);
     const operation = new GPUShapeDescriptorsOperation(props);
@@ -281,12 +282,7 @@ export class CPUShapeDescriptorsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const input = readCPUPolygonRows(id, inputs, props.storage);
         validateRequirement(

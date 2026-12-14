@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it, vi} from 'vitest';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {expect, it} from 'vitest';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {COVERAGE_TERRAIN_CASES} from '../../analysis-core/kernel-audit/cases-coverage-terrain';
 import {COVERAGE_RASTER_KERNEL_CASES} from '../../analysis-core/kernel-audit/cases-coverage-raster';
 import {RTS_TIME_SERIES_AUDIT_CASES} from '../../analysis-core/kernel-audit/cases-rts-time-series';
@@ -156,7 +157,7 @@ for (const [name, requiredPorts] of Object.entries(REQUIRED_PORTS)) {
   it(`${name} rejects wrong formats and identifies missing required ports before dereferencing`, () => {
     const context = createKernelAuditContext(`ports-${name}`);
     let producer: (GPUCommandNodeProducer & {props: object}) | undefined;
-    const capture = vi.spyOn(context.graph, 'add').mockImplementation(node => {
+    const capture = spyOnGraphEntries(context.graph).mockImplementation(node => {
       if ('getCommandNodes' in node) producer = node as GPUCommandNodeProducer & {props: object};
     });
     try {
@@ -209,7 +210,7 @@ for (const [name, path, invalidValue, accepted] of [
   it(`review rejects ${name} ${path} before native dereferences or algorithm selection`, () => {
     const context = createKernelAuditContext(`review-${name}`);
     let producer: (GPUCommandNodeProducer & {props: object}) | undefined;
-    const capture = vi.spyOn(context.graph, 'add').mockImplementation(node => {
+    const capture = spyOnGraphEntries(context.graph).mockImplementation(node => {
       if ('getCommandNodes' in node) producer = node as GPUCommandNodeProducer & {props: object};
     });
     try {

@@ -12,10 +12,10 @@ import {GPURegionMask} from '../../../src/gpu-spatial-analysis/region-statistics
 import {GPUPickRegionMask} from '../../../src/gpu-spatial-analysis/region-statistics/gpu-pick-region-mask';
 import {
   GPUCommandGraph,
-  GPUGridIndex,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   createTransientView
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

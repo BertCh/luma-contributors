@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GPUHistogram,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation, GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {GPURasterOtsuThreshold} from '@luma.gl/graph/gpu-raster';
 import {GPUDenseNetwork, type GPUDenseNetworkLayout} from '../../analysis-core/dense-network/index';
 import {

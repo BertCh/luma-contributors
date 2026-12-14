@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import type {GPURasterHaloStage} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';

@@ -5,11 +5,10 @@
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUReduction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   addVisibilityGraphCSRRecipe,
   VISIBILITY_GRAPH_MAXIMUM_RAY_TOLERANCE,

@@ -6,8 +6,8 @@ import {
   GPUCommandGraph,
   type GPUCPUVector,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   CPUInequalityOperation,

@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {

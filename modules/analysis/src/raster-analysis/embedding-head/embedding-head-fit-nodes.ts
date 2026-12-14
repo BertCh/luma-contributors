@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {GPUDenseNetwork} from '../../analysis-core/dense-network/index';
 import {getDenseNetworkControlCount} from '../../analysis-core/dense-network/dense-network-parameters';
 import {GPUAdamStep} from '../../analysis-core/kernels/gpu-adam-step';

@@ -4,9 +4,9 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {makeGPURasterMetadata} from '../../src/raster-analysis/raster-grid/index';

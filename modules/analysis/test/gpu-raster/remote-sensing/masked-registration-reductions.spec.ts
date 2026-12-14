@@ -5,7 +5,7 @@
 import {expect, it} from 'vitest';
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/gpu-raster-registration';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
 import {requireTestDevice} from '../../utils/require-test-device';

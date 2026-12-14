@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPUTerrainContours,
@@ -102,7 +102,14 @@ it('rejects disjoint count and required-count views in one level buffer before g
 it('checks the selected indirect record at a nonzero view offset against physical aliases', () => {
   const device = createNullWebGPUDevice();
   const commands = new DrawCommandBuffer(device, {type: 'draw', capacity: 3});
+  const borrowed = device.createBuffer({
+    byteLength: commands.buffer.byteLength,
+    usage: commands.buffer.usage
+  });
   try {
+    const nativeHandle = {};
+    Object.defineProperty(commands.buffer, 'handle', {value: nativeHandle});
+    Object.defineProperty(borrowed, 'handle', {value: nativeHandle});
     const graph = new GPUCommandGraph(device);
     const props = createContourProps(graph);
     const draw = commands.importToGraph(graph);
@@ -113,8 +120,8 @@ it('checks the selected indirect record at a nonzero view offset against physica
     });
     const levels = [{...props.levels[0], draw: {...draw, words, capacity: 2}, drawCommandIndex: 1}];
     const alias = graph.importBuffer(
-      {id: 'draw-alias', byteLength: commands.buffer.byteLength, usage: commands.buffer.usage},
-      commands.buffer
+      {id: 'draw-alias', byteLength: borrowed.byteLength, usage: borrowed.usage},
+      borrowed
     );
     const overlapping = graph.createDataView(alias, {
       format: 'uint32',
@@ -137,6 +144,7 @@ it('checks the selected indirect record at a nonzero view offset against physica
     });
     expect(contours.getCommandNodes(graph).at(-1)?.id).toBe('terrain-contours-overflow-0');
   } finally {
+    borrowed.destroy();
     commands.destroy();
     device.destroy();
   }

@@ -4,7 +4,7 @@
 
 import {afterEach, expect, it} from 'vitest';
 import {BinaryOperator, ScalarData, WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPURasterMonocularDepth,
   GPURasterMonocularDepthOperation,

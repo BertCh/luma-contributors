@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it, vi} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {IS_FINITE_VALUE_WGSL} from '../../src/analysis-core/kernels/wgsl-common';
 import {
   GPUPointCloudSurfaces,

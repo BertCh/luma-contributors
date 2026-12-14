@@ -2,14 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {getTerrainDrainageReceiver} from '../../../src/gpu-terrain/hydrology/cpu-terrain-drainage-utils';
 import {GPUTerrainHeightAboveDrainage} from '../../../src/gpu-terrain/hydrology/gpu-terrain-height-above-drainage';
 import {GPUTerrainStreamOrder} from '../../../src/gpu-terrain/hydrology/gpu-terrain-stream-order';
 import {
   GPU_TERRAIN_WATERSHED_NONE,
   GPUTerrainWatersheds
 } from '../../../src/gpu-terrain/hydrology/gpu-terrain-watersheds';
+import {getTerrainFlowTracingWGSL} from '../../../src/gpu-terrain/hydrology/terrain-flow-tracing';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {
   makeGPURasterBand,
   makeGPURasterMetadata
@@ -64,6 +71,43 @@ it('exports stable contributor names and constants', () => {
   expect(order().id).toBe('terrain-stream-order');
   expect(GPU_TERRAIN_WATERSHED_NONE).toBe(0xffffffff);
   device.destroy();
+});
+
+it('decodes all eight D8 moves and rejects malformed or off-grid receivers on CPU and in WGSL', () => {
+  const {device, graph, view} = createFixture();
+  const missing = 0xffffffff;
+  // Start at the center of a 3x3 grid, then try a west or east exit from each side.
+  const cells = Uint32Array.of(4, 4, 4, 4, 4, 4, 4, 4, 3, 5, 4, 4, 4, 4, 4);
+  const codes = Uint32Array.of(1, 2, 4, 8, 16, 32, 64, 128, 16, 1, 0, 3, 256, 0xfffffffe, missing);
+  const expected = new Uint32Array(cells.length).fill(missing);
+  expected.set([5, 8, 7, 6, 3, 0, 1, 2]);
+  try {
+    expect(
+      cells.map((cell, index) => getTerrainDrainageReceiver(cell, codes[index], 3, 3))
+    ).toEqual(expected);
+    const inputs = view('uint32', cells.length);
+    const directions = view('uint32', cells.length);
+    const output = view('uint32', cells.length);
+    const kernel = createWGSLKernelNode(graph, {
+      id: 'd8-receiver',
+      operation: 'd8-receiver',
+      invocationCount: cells.length,
+      declarations: getTerrainFlowTracingWGSL(3, 3),
+      bindings: [
+        {name: 'cells', view: inputs, type: 'u32', access: 'read'},
+        {name: 'codes', view: directions, type: 'u32', access: 'read'},
+        {name: 'receivers', view: output, type: 'u32', access: 'read_write'}
+      ],
+      body: 'receivers[receiversOffset + index] = getFlowReceiver(cells[cellsOffset + index], codes[codesOffset + index]);'
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(inputs, cells);
+    memory.write(directions, codes);
+    executeCommandNodesOnCPU([kernel], memory);
+    expect(memory.readUint32(output)).toEqual(expected);
+  } finally {
+    device.destroy();
+  }
 });
 
 it('node ids carry the contributor prefix and grow with the iteration limit', () => {

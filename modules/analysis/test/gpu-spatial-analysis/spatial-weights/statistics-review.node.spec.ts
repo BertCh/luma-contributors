@@ -11,7 +11,7 @@ import {GPULocationChangePoints} from '../../../src/gpu-spatial-analysis/change-
 import {GPUColocationQuotient} from '../../../src/gpu-spatial-analysis/categorical-association/gpu-colocation-quotient';
 import {GPULocalCategoryDependence} from '../../../src/gpu-spatial-analysis/categorical-association/gpu-local-category-dependence';
 import {GPUNeighborhoodSummary} from '../../../src/gpu-spatial-analysis/neighborhood-summary/gpu-neighborhood-summary';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

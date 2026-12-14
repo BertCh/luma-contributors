@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
 

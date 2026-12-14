@@ -6,14 +6,14 @@ import {validateRegionalizationWeightsCompleteness} from './adjacency-loss-suppr
 import {GPU_WARD_MUTUAL_SELECTION_RADIX_BIN_COUNT} from './ward-mutual-selection';
 import {HASH_UINT32_WGSL} from '../../analysis-core/kernels/hash-uint32';
 import {clamp} from '@math.gl/core/matrix';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,

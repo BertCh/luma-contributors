@@ -105,7 +105,7 @@ for (const offsets of [[0], [0, 0]])
     ).not.toThrow();
   });
 
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {CPUTrajectoryStaypointsOperation} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/cpu-trajectory-staypoints-operation';
 import {CPUTrajectorySegmentsOperation} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/cpu-trajectory-segments-operation';
 import {CPUTrajectorySplitOperation} from '../../../src/gpu-spatial-analysis/trajectory-cleaning/cpu-trajectory-split-operation';
@@ -257,7 +257,7 @@ it('checks bridge and similarity public empty-offset cases in the movement matri
   }
 });
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPUTrajectoryStaypoints} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/gpu-trajectory-staypoints';
 import {GPUTrajectorySegments} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/gpu-trajectory-segments';

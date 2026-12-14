@@ -3,12 +3,12 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
+  type GPUCommandGraphNode as GPUCommandNode,
   type GPUCommandGraphGPUIndirectCondition,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 

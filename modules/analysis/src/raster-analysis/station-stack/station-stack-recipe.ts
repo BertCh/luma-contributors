@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
 import {addPreparedRecipe} from '../../analysis-core/graph-support/prepared-recipe';
 import {

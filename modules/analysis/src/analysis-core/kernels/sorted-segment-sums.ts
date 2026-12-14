@@ -4,16 +4,14 @@
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
-  GPUGather,
-  GPUSort,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from './analysis-dispatch';
+import {GPUGather, GPUSort, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -233,7 +231,7 @@ export function getSortedSegmentSumNodes<Parameters>(
   // than sort scratch on the radix route (pointCount > 256).
   validateMaximumCount(id, 'pointCount', pointCount, 0x80000000);
   for (const invocationCount of [pointCount, segmentCount + 1]) {
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       `${id} ${operation}`,
       Math.max(invocationCount, 1),
       getAutomaticWGSLKernelWorkgroupSize(invocationCount),
@@ -242,7 +240,7 @@ export function getSortedSegmentSumNodes<Parameters>(
   }
   if (reductions.length > 0) {
     const [invocationCount, workgroupSize] = getSegmentSumDispatchShape(segmentCount);
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       `${id} ${operation}`,
       Math.max(invocationCount, 1),
       workgroupSize,
@@ -334,8 +332,8 @@ export function getSortedSegmentSumNodes<Parameters>(
  * bitwise reproducible. Segments are workgroups of a bounded 3D dispatch, so the segment count is
  * not limited, and `end` is clamped to `input.length`. The segment count is always a build-time
  * number here; there is no indirect (GPU-only count) variant.
- * Ungated sums with packed scalar views and a separate output buffer delegate to the published
- * GPUSegmentedReduction with active offset/output prefixes. Zero segments, other reductions,
+ * Ungated reductions with packed scalar views and a separate output buffer delegate to the published
+ * GPUSegmentedReduction with active offset/output prefixes. Zero segments,
  * aliased storage, conditions, extra resources and recording graphs retain the local node and its
  * dispatch shape. Public dispatches whose padded invocation count exceeds uint32 also stay local.
  * All three direct views must be packed scalars; use the sorted-gather helper for strided input.
@@ -400,7 +398,6 @@ export function createSegmentSumNode<Parameters>(
     // Padding the logical invocation count into a 3D dispatch can exceed uint32.
     layout.x * layout.y * layout.z * SEGMENT_WORKGROUP_SIZE <= 0xffffffff &&
     !isRecordingWGSLKernelNodes(graph) &&
-    (props.reduction ?? 'sum') === 'sum' &&
     props.condition === undefined &&
     props.extraResources === undefined &&
     props.input.byteStride === 4 &&
@@ -412,7 +409,7 @@ export function createSegmentSumNode<Parameters>(
     props.output.buffer !== props.input.buffer &&
     props.output.buffer !== props.segmentOffsets.buffer
   ) {
-    // The public sum uses the same per-lane strided additions and 128..1 reduction tree.
+    // The public reducer uses the same identities, empty fill and 128..1 reduction tree.
     const [node] = new GPUSegmentedReduction({
       id: props.id,
       input: props.input,
@@ -426,7 +423,7 @@ export function createSegmentSumNode<Parameters>(
         length: props.segmentCount,
         byteOffset: props.output.byteOffset
       }),
-      operation: 'sum'
+      operation: props.reduction ?? 'sum'
     }).getCommandNodes(graph);
     return {...node, workload: {...node.workload, operation: props.operation}};
   }

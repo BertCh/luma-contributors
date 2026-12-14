@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, Texture} from '@luma.gl/core';
+import {Buffer, Texture} from '@luma.gl/core/api';
 import {
   createTransientView,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphBufferHandle,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../analysis-core/kernels/gpu-contributor-utils';
 import {GPURaster, GPURasterNeighborhood} from '@luma.gl/graph/gpu-raster';
 import {GPURasterTextureToBuffer} from '@luma.gl/graph/gpu-raster';
 import type {
@@ -295,7 +295,7 @@ export function validateRasterParameters(
   length: number,
   name: string = 'parameters'
 ): void {
-  validatePackedView(parameters, ['float32'], `${id} ${name}`);
+  validateSinglePackedView(parameters, ['float32'], `${id} ${name}`);
   if (parameters.length < length) {
     throw new Error(`${id} ${name} must contain at least ${length} values`);
   }
@@ -339,16 +339,26 @@ export function validateRasterTextureBand(
   band: GPURasterBand,
   grid: GPURasterMetadata
 ): void {
+  if (band.storage.kind === 'texture') validateRasterInputBand(id, band, grid);
+}
+
+/** Check the published band contract even when a consumer skips the conversion pass. @internal */
+export function validateRasterInputBand(
+  id: string,
+  band: GPURasterBand,
+  grid: GPURasterMetadata,
+  name = 'input'
+): void {
   if (band.storage.kind === 'texture') {
     validateRequirement(
       id,
       (band.storage.view.texture.usage & Texture.SAMPLE) !== 0,
-      'input.storage.view.texture.usage must include Texture.SAMPLE'
+      `${name}.storage.view.texture.usage must include Texture.SAMPLE`
     );
-    if (band.scale !== undefined) validateFiniteNumber(id, 'input.scale', band.scale);
-    if (band.offset !== undefined) validateFiniteNumber(id, 'input.offset', band.offset);
-    new GPURaster({id: `${id} input`, metadata: grid, bands: [band]});
   }
+  if (band.scale !== undefined) validateFiniteNumber(id, `${name}.scale`, band.scale);
+  if (band.offset !== undefined) validateFiniteNumber(id, `${name}.offset`, band.offset);
+  new GPURaster({id: `${id} ${name}`, metadata: grid, bands: [band]});
 }
 
 type RasterBandWithCapturedStorage<Band extends GPURasterBand> = Band extends GPURasterBand
@@ -379,6 +389,11 @@ export function snapshotRasterBand(band: GPURasterBand & GPUVerticalDatumMetadat
       ? Object.freeze({kind, ...captureConstructionFields(storage, ['values'])})
       : Object.freeze({kind, ...captureConstructionFields(storage, ['view', 'channel'])});
   return {...captured, storage: capturedStorage};
+}
+
+/* Retain live views and freeze band metadata, including the storage descriptor. */
+export function captureRasterBand(band: GPURasterBand): GPURasterBand {
+  return Object.freeze(snapshotRasterBand(band));
 }
 
 /** Throws when band storage or any texture belongs to a different graph. @internal */
@@ -446,6 +461,20 @@ function createRasterBandTransientView<Format extends 'float32' | 'sint32' | 'ui
   return graph.createDataView(buffer, {format, length});
 }
 
+/** Consumers reusing this storage must still reject non-finite samples. @internal */
+export function canReuseRasterBufferBand(
+  band: GPURasterBand
+): band is GPURasterBufferBand<'float32'> & {validity: GraphDataView<'uint32'>} {
+  return (
+    band.storage.kind === 'buffer' &&
+    band.format === 'float32' &&
+    Boolean(band.validity) &&
+    band.scale === undefined &&
+    band.offset === undefined &&
+    band.noDataValue === undefined
+  );
+}
+
 /**
  * Produces a buffer-backed band (typically elevation) for downstream raster operators.
  *
@@ -487,16 +516,8 @@ export function getRasterBufferBandNodes<Parameters>(
   if (band.storage.kind === 'buffer' && !canonicalize) {
     return {band: band as GPURasterBufferBand, nodes: []};
   }
-  if (
-    band.storage.kind === 'buffer' &&
-    canonicalize === 'reuse-canonical' &&
-    band.format === 'float32' &&
-    band.validity &&
-    band.scale === undefined &&
-    band.offset === undefined &&
-    band.noDataValue === undefined
-  ) {
-    return {band: band as GPURasterBufferBand, nodes: []};
+  if (canonicalize === 'reuse-canonical' && canReuseRasterBufferBand(band)) {
+    return {band, nodes: []};
   }
   const pixelCount = width * height;
   const values = createRasterBandTransientView(

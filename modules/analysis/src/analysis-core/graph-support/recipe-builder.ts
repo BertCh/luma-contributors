@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+import {
+  gpuCommandGraphContribution,
+  type GPUCommandGraph,
+  type GPUCommandGraphContribution,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {isRootObjectPrototype} from '../kernels/construction-snapshot';
 import type {GPURecipeStatusPort} from '../contracts/index';
 import {captureGraphCommandNodes, validateRequirement} from '../kernels/gpu-contributor-utils';
@@ -14,6 +16,25 @@ import {
   registerRecipeContributor,
   scheduleRecipeStage
 } from './prepared-recipe';
+
+export type AnalysisCommandDefinition<Props, Result extends object> = {
+  [gpuCommandGraphContribution]<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    props: Props & {id: string}
+  ): GPUCommandGraphContribution<Result>;
+};
+
+export function defineAnalysisCommand<Props extends object, Result extends object>(
+  declare: <Parameters>(graph: GPUCommandGraph<Parameters>, props: Props) => Result,
+  release?: (result: Result) => void
+): AnalysisCommandDefinition<Props, Result> {
+  return {
+    [gpuCommandGraphContribution](graph, props) {
+      const result = declare(graph, props);
+      return release ? {result, destroy: () => release(result)} : {result};
+    }
+  };
+}
 
 /** Destination names, including inherited and nonenumerable ports. @internal */
 export function getRecipeDestinationKeys(...selections: (object | undefined)[]): string[] {

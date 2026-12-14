@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {BOUNDS_FILTER_ROWS_PER_WORD} from './bounds-filter-compaction';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
@@ -71,7 +71,7 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   }
   maskOut[boundsSettings[0][2] + index] = bits;
 }`;
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     'GPUBoundsFilter',
     Math.ceil(props.bounds.length / BOUNDS_FILTER_ROWS_PER_WORD),
     BOUNDS_FILTER_CHUNK_WORKGROUP_SIZE,
@@ -93,7 +93,8 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
       location: views.length
     })
   ]);
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources: views.map((view, index) => ({
       buffer: view,
@@ -146,5 +147,5 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

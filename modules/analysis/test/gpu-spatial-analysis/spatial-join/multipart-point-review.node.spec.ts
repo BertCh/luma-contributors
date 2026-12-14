@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 import {GPUBufferSelection} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection';

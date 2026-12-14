@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -20,7 +20,7 @@ import {
 } from './gpu-spatial-synthetic-control-operation';
 
 /** Preferred CPU operation when the panel is host-resident. Formats and destinations match the GPU form. */
-export class CPUSpatialSyntheticControlOperation extends GPUCPUOperation {
+export class CPUSpatialSyntheticControlOperation extends CPUAnalysisOperation {
   readonly inference: GPUSpatialSyntheticControl['inference'];
 
   constructor(props: SpatialSyntheticControlOperationProps) {
@@ -38,7 +38,7 @@ export class CPUSpatialSyntheticControlOperation extends GPUCPUOperation {
       outputs: Object.fromEntries(
         outputs.map(([, descriptor]) => [
           descriptor.value,
-          gpuGraph.vector(descriptor.format, {length: descriptor.length})
+          {type: 'vector', format: descriptor.format, length: descriptor.length}
         ])
       ),
       execute({inputs}) {

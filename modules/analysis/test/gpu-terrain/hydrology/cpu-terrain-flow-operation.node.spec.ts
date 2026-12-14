@@ -12,9 +12,9 @@ import {
   createTransientView,
   GPUCommandGraph,
   type GPUCPUVector,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   computeTerrainFlowOnCPU,
@@ -172,6 +172,24 @@ it('routes independent eastward chains, weights them unequally and includes grou
   expect(Array.from(computeTerrainFlowOnCPU(input, {grid}).accumulation)).toEqual([
     1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4
   ]);
+});
+
+it('uses row-specific geographic D8 distances in disconnected basins', () => {
+  const grid = {...makeGrid(2, 8), affine: [10, 0, 0, 0, -10, 80] as const};
+  // A drop of two east over ten degrees is steeper than three south at 75°N,
+  // but shallower at 15°N. Both routes end at the southwest cell of their basin.
+  const elevations = new Float32Array(16).fill(NaN);
+  elevations.set([3, 1, 0], 0);
+  elevations.set([3, 1, 0], 12);
+  const result = computeTerrainFlowOnCPU(makeInput(elevations, grid), {
+    grid,
+    cellSizeMode: 'geographic'
+  });
+  expect(result.flowDirections[0]).toBe(1);
+  expect(result.flowDirections[12]).toBe(4);
+  expect(Array.from(result.accumulation.slice(0, 3))).toEqual([1, 2, 3]);
+  expect(Array.from(result.accumulation.slice(12, 15))).toEqual([1, 1, 3]);
+  expect(result.status.accumulationConverged[0]).toBe(1);
 });
 
 it('resolves an open plateau by shortest hop masks with first-direction ties; closed flats remain terminal', () => {

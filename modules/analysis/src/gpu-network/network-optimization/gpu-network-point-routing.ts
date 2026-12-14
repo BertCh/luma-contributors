@@ -2,22 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkOptimizationBindings} from './network-optimization-bindings';
 
-import {
-  getViewBindingRange,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateCommandNodeBudget,
   validateGPUStorageBindingByteLength,
   validateSinglePackedView,
   validateRequirement,
-  validateGraphViewsBelongToGraph,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
@@ -111,11 +110,21 @@ export class GPUNetworkPointRouting implements GPUCommandNodeProducer {
   /** Upper bound including the published GPUScan's hierarchy. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUNetworkPointRoutingProps) {
-    this.id = props.id ?? 'network-point-routing';
+  constructor(inputProps: GPUNetworkPointRoutingProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-point-routing', {
+      turns: true,
+      turnPenalties: true,
+      costs: true,
+      queries: true,
+      fractions: true,
+      mode: true,
+      maximumRelaxations: true,
+      output: {costs: true, status: true, predecessorEdges: true}
+    });
+    this.id = id;
     this.props = props;
     this.mode = props.mode ?? 'scalable';
-    const {id, mode} = this;
+    const {mode} = this;
     validateRequirement(
       id,
       mode === 'scalable' || mode === 'reference',
@@ -231,31 +240,6 @@ export class GPUNetworkPointRouting implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
-    validateGraphViewsBelongToGraph(id, graph, [
-      props.turns,
-      props.turnPenalties,
-      props.costs,
-      props.queries,
-      props.fractions,
-      ...Object.values(props.output)
-    ]);
-    // Check every row-proportional binding before any transient resource or command is created.
-    for (const [name, view] of Object.entries({
-      turns: props.turns,
-      ...(props.turnPenalties ? {turnPenalties: props.turnPenalties} : {}),
-      edgeCosts: props.costs,
-      queries: props.queries,
-      fractions: props.fractions,
-      ...props.output
-    })) {
-      validateGPUStorageBindingByteLength(
-        graph.device,
-        id,
-        name,
-        getViewBindingRange(view).size,
-        'reduce costs rows, turns rows or queries rows'
-      );
-    }
     validateNetworkOptimizationBindings(graph, id, {
       turns: props.turns,
       turnPenalties: props.turnPenalties,

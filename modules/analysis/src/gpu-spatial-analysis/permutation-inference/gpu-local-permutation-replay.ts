@@ -6,13 +6,13 @@ import {
   validateGraphChunkBindingRanges,
   validateDisjointWritableViews
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getGPUSpatialWeightsChunks} from '../spatial-weights/gpu-chunked-spatial-weights';
@@ -87,7 +87,7 @@ export class GPULocalPermutationReplay implements GPUCommandNodeProducer {
         chunks[0].rowCount === props.test.props.values.length,
       'test.weights must use whole-CSR weights (one chunk covering all test rows); multi-chunk replay is unsupported'
     );
-    validatePackedUint32View(props.row, `${this.id} row`);
+    validateAnalysisIndexView(props.row, `${this.id} row`);
     validateCapacity(this.id, 'row length', props.row.length, 1, 1);
     validateSinglePackedView(
       props.output.nullDistribution,

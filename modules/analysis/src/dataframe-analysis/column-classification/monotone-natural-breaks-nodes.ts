@@ -6,16 +6,15 @@ import {
   createClassificationKernelNode,
   type ClassificationKernelProps
 } from './classification-kernel-node';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
-  GPUScan,
-  GPUScanUint64,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {GPUScan, GPUScanUint64} from '@luma.gl/graph/gpu-primitives';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -68,7 +67,7 @@ export function getMonotoneNaturalBreaksNodes<Parameters>(
     });
 
   const workgroupSize = 64;
-  const taskLayout = getBoundedDispatchLayout(
+  const taskLayout = planAnalysisDispatch(
     id,
     rowCount * workgroupSize,
     workgroupSize,

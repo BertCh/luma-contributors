@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, GPUCOOToCSR} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '../../../src/analysis-core/kernels/sorted-edge-offsets';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -582,7 +583,7 @@ it('GPUNetworkReachability handles high degree, invalid data, and fractional wei
   destroyFixture(fractionalFixture);
 });
 
-it('GPUNetworkReachability composes with GPUCOOToCSR and a second instance', async () => {
+it('GPUNetworkReachability composes with createSortedEdgeOffsets and a second instance', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const sorted = [...F1_EDGES].sort((left, right) => left[0] - right[0]);
@@ -600,7 +601,7 @@ it('GPUNetworkReachability composes with GPUCOOToCSR and a second instance', asy
   const outputColumnIndices = createTransientView(graph, 'csr-columns', 'uint32', edgeCount);
   const outputValues = createTransientView(graph, 'csr-values', 'float32', edgeCount);
   graph.add(
-    new GPUCOOToCSR({
+    createSortedEdgeOffsets({
       rows: 8,
       rowIndices: importGraphBuffer(graph, 'coo-rows', rowIndicesBuffer, 'uint32', edgeCount),
       columnIndices: importGraphBuffer(

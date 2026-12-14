@@ -4,7 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUSimilaritySearch, type GraphEmbeddingMatrix} from '@luma.gl/graph/gpu-vector-search';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {it} from 'vitest';
 import {
   createPublicSearchClassifier,

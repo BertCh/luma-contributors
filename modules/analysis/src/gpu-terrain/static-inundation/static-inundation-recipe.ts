@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Texture} from '@luma.gl/core';
+import {Texture} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURaster} from '@luma.gl/graph/gpu-raster';
 import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {addPreparedRecipe} from '../../analysis-core/graph-support/prepared-recipe';

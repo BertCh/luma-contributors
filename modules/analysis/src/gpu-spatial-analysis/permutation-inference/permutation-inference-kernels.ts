@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUScan,
-  GPUReduction,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -165,24 +164,24 @@ export function validatePermutationInputs(props: PermutationInputProps): number 
     throw new Error(`${id} secondValues length must equal the weights row count`);
   }
   if (props.mask) {
-    validatePackedUint32View(props.mask, `${id} mask`);
+    validateAnalysisIndexView(props.mask, `${id} mask`);
     if (props.mask.length !== rows) {
       throw new Error(`${id} mask length must equal the weights row count`);
     }
   }
   if (props.analysisCount) {
-    validatePackedUint32View(props.analysisCount, `${id} output.analysisCount`);
+    validateAnalysisIndexView(props.analysisCount, `${id} output.analysisCount`);
     validateCapacity(id, 'output.analysisCount length', props.analysisCount.length, 1, 1);
   }
   if (props.islandCount) {
-    validatePackedUint32View(props.islandCount, `${id} output.islandCount`);
+    validateAnalysisIndexView(props.islandCount, `${id} output.islandCount`);
     validateCapacity(id, 'output.islandCount length', props.islandCount.length);
   }
   validateWeightsOverflowEvidence(id, props.weights);
   validateWeightsLossSources(id, [props.weights], true);
   for (const complete of getWeightsLossSources([props.weights], id, true).complete)
     validateCapacity(id, 'weights.status.complete length', complete.length, 1, 1);
-  validatePackedUint32View(props.parameters, `${id} parameters`);
+  validateAnalysisIndexView(props.parameters, `${id} parameters`);
   validateCapacity(
     id,
     'parameters length',

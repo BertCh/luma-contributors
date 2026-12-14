@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 /** Largest retained list per query, bounded by private and workgroup storage. */
 export const GPU_NEIGHBORHOOD_MAXIMUM_CAPACITY = 64;

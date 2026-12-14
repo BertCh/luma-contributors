@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {multipartInputs} from './multipart-point-joins-fixture';
 import type {BufferSelectionOperationProps} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection-operation';
 import type {PointInPolygonJoinOperationProps} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join-operation';

@@ -4,15 +4,15 @@
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
 import {
   createFillNode,

@@ -1,18 +1,18 @@
 // luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelProps
@@ -240,7 +240,7 @@ export class GPUSphericalConvexContains<
       graph.device.limits.maxStorageBuffersPerShaderStage
     );
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         SPHERICAL_CONVEX_CHUNK_WORKGROUP_SIZE,
@@ -301,7 +301,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
 }`;
           const parameters = slots[chunk.chunkIndex];
           const layout = layouts[chunk.chunkIndex];
-          return createGPUComputeCommandNode<Parameters>({
+          return {
+            type: 'compute',
             id: `${id}-chunk-${chunk.chunkIndex}`,
             workload: {
               operation: 'GPUSphericalConvexContains',
@@ -353,7 +354,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
                 destroy: () => kernel.destroy()
               };
             }
-          });
+          } satisfies GPUCommandGraphComputeNode<Parameters>;
         })
     ];
   }

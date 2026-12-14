@@ -4,11 +4,11 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   type GPUCandidateStatusPort,
@@ -35,6 +35,11 @@ import {
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {validateRasterWritableDispatches} from '../raster-grid/raster-view-validation';
+import {
+  getOccupiedVolumeRegionNodes,
+  prepareOccupiedVolumeRegions,
+  type GPUOccupiedVolumeRegionsOutput
+} from './occupied-volume-regions';
 import {createVolumeExtrusionNodes} from './voxelization-extrusion-nodes';
 import {createVolumeDiagnostics, createVolumeStatusNode} from './voxelization-kernels';
 import {createVolumeMeshNodes, getVolumeTriangleCount} from './voxelization-mesh-nodes';
@@ -98,6 +103,8 @@ export type GPUVolumeVoxelizationOutput = {
   density: GraphDataView<'uint32'>;
   /** One uint32 row per field. See the contributor for route-specific meanings. */
   status: GPUVolumeVoxelizationStatus;
+  /** Optional components of nonzero density. Check volume completeness and region status together. */
+  regions?: GPUOccupiedVolumeRegionsOutput;
 };
 
 export type GPUVolumeVoxelizationProps = {
@@ -142,6 +149,7 @@ export class GPUVolumeVoxelization implements GPUCommandNodeProducer {
   private readonly grid: GPUVolumeVoxelizationGrid;
   private readonly input: GPUVolumeVoxelizationProps['input'];
   private readonly output: GPUVolumeVoxelizationOutput;
+  private readonly regions: ReturnType<typeof prepareOccupiedVolumeRegions>;
   private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
 
   constructor(props: GPUVolumeVoxelizationProps) {
@@ -186,7 +194,12 @@ export class GPUVolumeVoxelization implements GPUCommandNodeProducer {
     this.grid = Object.freeze({dimensions: snapshot, parameters: grid.parameters});
 
     validateRequirement(id, captured.output != null, 'output must be given');
-    const output = captureConstructionFields(captured.output, ['occupancy', 'density', 'status']);
+    const {regions, ...output} = captureConstructionFields(captured.output, [
+      'occupancy',
+      'density',
+      'status',
+      'regions'
+    ]);
     validateRequirement(id, output.status != null, 'output.status must be given');
     const status = captureWritableStatusFields(id, output.status, STATUS_FIELDS);
     validateVolumeView(id, 'output.occupancy', output.occupancy, 'uint32', wordCount);
@@ -233,13 +246,17 @@ export class GPUVolumeVoxelization implements GPUCommandNodeProducer {
         ? {inputs: [output.density], outputs: [output.occupancy]}
         : {inputs: [], outputs: [output.occupancy, output.density]}
     ]);
-    this.views = {...inputViews, ...outputViews};
-    this.estimatedCommandNodeCount =
+    const sourceViews = {...inputViews, ...outputViews};
+    this.regions = prepareOccupiedVolumeRegions(id, this.cellCount, regions, sourceViews);
+    this.views = {...sourceViews, ...this.regions?.views};
+    const volumeNodeCount =
       input.kind === 'extruded-polygons'
         ? 10 + input.heightRanges.length * (FOOTPRINT_COMMAND_NODE_ALLOWANCE + 13)
         : input.kind === 'mesh'
           ? 12 + MESH_SCAN_COMMAND_NODE_ALLOWANCE
           : 7;
+    this.estimatedCommandNodeCount =
+      volumeNodeCount + (this.regions?.estimatedCommandNodeCount ?? 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -288,7 +305,12 @@ export class GPUVolumeVoxelization implements GPUCommandNodeProducer {
         : input.kind === 'mesh'
           ? createVolumeMeshNodes(graph, id, grid, input, output, diagnostics)
           : createVolumePointNodes(graph, id, grid, input, output, diagnostics);
-    return [reset, ...volumeNodes, createVolumeStatusNode(graph, id, diagnostics, output.status)];
+    return [
+      reset,
+      ...volumeNodes,
+      createVolumeStatusNode(graph, id, diagnostics, output.status),
+      ...getOccupiedVolumeRegionNodes(graph, id, grid.dimensions, output, this.regions)
+    ];
   }
 }
 

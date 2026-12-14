@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 import {getDelaunayMaximumTriangleCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

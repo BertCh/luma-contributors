@@ -5,7 +5,7 @@
 import {expect, it} from 'vitest';
 import MULTIVARIATE_REFERENCE from '../../oracles/fixtures/multivariate-quantile-lisa-numpy.json';
 import type {GPUSpatialWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPUQuantileLISA,
   type GPUQuantileLISAProps

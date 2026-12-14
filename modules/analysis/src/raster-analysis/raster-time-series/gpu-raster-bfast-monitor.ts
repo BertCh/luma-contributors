@@ -5,12 +5,12 @@
 import {validateParameterTarget} from '../raster-band-utils';
 import {
   createTransientView,
-  type GraphDataView,
-  type GraphVectorView,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   BFAST_MISSING_SLICE,

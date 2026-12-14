@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUCommandGraph,
-  createGPUComputeCommandNode,
-  createTransientView
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createWGSLKernelNode,
@@ -60,7 +57,8 @@ it.each([
   });
   graph.add(
     order === 'custom-before-graph'
-      ? createGPUComputeCommandNode({
+      ? ({
+          type: 'compute',
           id: 'step',
           workload: {operation: 'realCustom', commandCount: 1},
           kernel: {
@@ -70,7 +68,7 @@ it.each([
             bindings: []
           },
           compile: () => ({encode: () => {}})
-        })
+        } satisfies GPUCommandGraphComputeNode)
       : selected
   );
   if (order === 'before-graph' || order === 'custom-before-graph')

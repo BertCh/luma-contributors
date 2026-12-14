@@ -15,14 +15,14 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-groups';
 
 import {getDggsUint64Words} from '@luma.gl/graph/arrow';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   resolveGPUTemporalContext,
   validateGPUTemporalContext,
@@ -211,7 +211,7 @@ export class GPUTimeWordsRelative<
     );
     for (const chunk of chunkPlan.chunks) {
       if (chunk.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           chunk.length,
           WORKGROUP_SIZE,

@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUScan,
-  GPUUint32Gather,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
 import type {
   GPUCardinalityPort,

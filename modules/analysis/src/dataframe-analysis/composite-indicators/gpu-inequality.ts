@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -52,7 +52,7 @@ import {INEQUALITY_PREFIX_TILE_ROWS} from './inequality-lorenz-prefix';
 import {createInequalityGiniGapNodes} from './inequality-gini-gaps';
 import {validateInequalityOperationOutputNames} from './inequality-operation-output-names';
 import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/graph-chunk-groups';
-import {getBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import type {RequiredTerminalOutput} from '../column-classification/required-terminal-output';
 
 const OPERATION = 'GPUInequality';
@@ -359,12 +359,7 @@ export class GPUInequality implements GPUCommandNodeProducer {
     {
       validateGraphChunkGroupKernelSupport(graph, id, 8);
       for (const length of [rowCount, zoneCount, zoneCount * lorenzKnotCount]) {
-        getBoundedDispatchLayout(
-          id,
-          length,
-          256,
-          graph.device.limits.maxComputeWorkgroupsPerDimension
-        );
+        planAnalysisDispatch(id, length, 256, graph.device.limits.maxComputeWorkgroupsPerDimension);
       }
       for (const [name, length] of [
         ['zone offset scratch', zoneCount + 1],

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {getStorageTopKNodeRecord} from '../../../src/analysis-core/kernels/storage-backed-top-k';
 import {getReservedWGSLWords} from '../spatial-join/wgsl-reserved-words';

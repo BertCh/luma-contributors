@@ -2,15 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
 import {getGraphOutputViews as getRasterPreflightOutputViews} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {GPU_RASTER_CONDITIONAL_PARAMETER_LENGTH} from './local-operations-parameters';
 import {
   getRasterAlgebraValueWGSL,
@@ -22,6 +28,7 @@ import {
 } from './raster-algebra-utils';
 
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   getNamedRasterAlgebraInputViews,
@@ -87,10 +94,20 @@ export class GPURasterConditional implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPURasterConditionalProps;
 
-  constructor(props: GPURasterConditionalProps) {
-    this.id = props.id ?? 'raster-conditional';
+  constructor(inputProps: GPURasterConditionalProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-conditional', {
+      cellCount: true,
+      grid: snapshotRasterGrid,
+      mask: true,
+      conditionValues: captureRasterAlgebraInput,
+      a: captureRasterAlgebraInput,
+      b: captureRasterAlgebraInput,
+      noDataValue: true,
+      parameters: true,
+      output: {values: true, conditionResult: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {cellCount, output} = props;
     validateRasterAlgebraCount(id, 'cellCount', cellCount, 0, 0xffffffff);
     validateRasterAlgebraNoData(id, props.noDataValue);

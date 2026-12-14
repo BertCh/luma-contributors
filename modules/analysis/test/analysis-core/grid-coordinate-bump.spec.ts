@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createGridCoordinateFixture,
@@ -32,7 +32,7 @@ for (const reader of GRID_COORDINATE_READERS) {
     let compiled: CompiledGPUCommandGraph | undefined;
     try {
       const source = getGPUCommandNodeKernelSources(fixture.readerNodes).find(kernel =>
-        kernel.source.includes('fn getCoordinate(')
+        kernel.source.includes('fn getAnalysisGridCoordinate(')
       )?.source;
       expect(source).toBeDefined();
       fixture.graph.add(createGridCoordinateReaderProbe(fixture, testCase, source!));

@@ -6,10 +6,10 @@ import {
   createTransientView,
   type GPUCommandGraph,
   type GPUCommandGraphCompileContext,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLDispatchGate,

@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GraphVectorView,
-  GPUReduction,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   getGraphViewChunks,
   isGraphVectorView,

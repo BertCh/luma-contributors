@@ -7,9 +7,9 @@ import {
   createTransientView,
   type DrawCommandBufferView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPURasterContours,
   type GPURasterBand,
@@ -20,13 +20,13 @@ import {
   captureConstructionFields,
   captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
-import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {
   GPUCardinalityPort,
   GPUOverflowStatusPort
 } from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateCapacity,
@@ -360,10 +360,10 @@ function validateContourRanges(id: string, props: GPUTerrainContoursProps): void
       [`${path}.draw`]: defaultDraw ? draw?.words : undefined
     };
     // GPURasterContours requires distinct buffers even for disjoint writable views.
-    const rasterOutputBuffers = new Map<ReturnType<typeof getGraphViewBufferIdentity>, string>();
+    const rasterOutputBuffers = new Map<object, string>();
     for (const [name, view] of Object.entries(rasterOutputs)) {
       if (!view) continue;
-      const buffer = getGraphViewBufferIdentity(view);
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = rasterOutputBuffers.get(buffer);
       validateRequirement(
         id,
@@ -396,14 +396,14 @@ function validateContourRanges(id: string, props: GPUTerrainContoursProps): void
 
   // Across dispatches only live bytes matter. Shared read-only inputs may overlap each other.
   type Range = {name: string; start: number; end: number; writable: boolean};
-  const rangesByBuffer = new Map<ReturnType<typeof getGraphViewBufferIdentity>, Range[]>();
+  const rangesByBuffer = new Map<object, Range[]>();
   for (const [views, writable] of [
     [outputs, true],
     [inputs, false]
   ] as const) {
     for (const [name, view] of Object.entries(views)) {
       if (!view || view.length === 0) continue;
-      const buffer = getGraphViewBufferIdentity(view);
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const ranges = rangesByBuffer.get(buffer) ?? [];
       ranges.push({
         name,

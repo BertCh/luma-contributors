@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_ISOLINES_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isolines-parameters';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   createCPUGraphMemory,

@@ -22,14 +22,9 @@ function readNumericConstant(path: string, name: string): number {
 }
 
 it('final2 G9 documents runtime-only exclusions independently from the 8192 MiB default typecheck heap', () => {
-  const manifest = JSON.parse(readRepositoryFile('test/kepler-compute-example-specs.json'));
-  // The two lists are independent; the GeoTIFF spec decodes with the example's declared utif, so
-  // it both runs by default and is typechecked.
+  const manifest = JSON.parse(readRepositoryFile('test/spec-exclusions.json'));
   expect(typeof manifest.excludedFromRuns).toBe('object');
   expect(typeof manifest.excludedFromTypecheck).toBe('object');
-  const geotiffSpec = 'modules/kepler/test/interpolation-geotiff.node.spec.ts';
-  expect(manifest.excludedFromRuns[geotiffSpec]).toBeUndefined();
-  expect(manifest.excludedFromTypecheck[geotiffSpec]).toBeUndefined();
   expect(manifest.description).toContain('runtime only');
   expect(manifest.description).toContain('8192 MiB');
   expect(manifest.description).not.toMatch(/16 GB|left out of vitest and of the test typecheck/);
@@ -50,7 +45,7 @@ it('documents every direct lenses dependency and luma peer', () => {
 });
 
 it('keeps the examples off the retired deck.gl 9.4 core patch', () => {
-  // The showcase and explorer moved to deck.gl 10; Kepler's own deck.gl 9.4.1 needs no extension.
+  // The showcase and explorer moved to deck.gl 10.
   expect(readRepositoryFile('.yarnrc.yml')).not.toMatch(/@deck\.gl\/core@9/);
   for (const example of ['spatial-analysis-showcase', 'spatial-analysis-explorer']) {
     const manifest = JSON.parse(readRepositoryFile(`examples/deck/${example}/package.json`));
@@ -156,15 +151,13 @@ it('routes primary setup instructions to the landed typecheck runner and exclusi
   const runner = readRepositoryFile('scripts/typecheck-tests.mjs');
   for (const documentation of [readme, agents]) {
     expect(documentation).toContain('scripts/typecheck-tests.mjs');
-    expect(documentation).toContain('test/kepler-compute-example-specs.json');
+    expect(documentation).toContain('test/spec-exclusions.json');
   }
   if (runner.includes("'example-backed specs'")) {
     expect(readme).toContain('example-backed');
     expect(readme).toContain('excludedFromTypecheck');
   }
-  expect(readme).not.toContain(
-    'tests, minus the kepler-compute example specs; same memory setting'
-  );
+  expect(readme).not.toContain('tests, minus the example specs; same memory setting');
   expect(agents).not.toContain('needs the same NODE_OPTIONS');
 });
 

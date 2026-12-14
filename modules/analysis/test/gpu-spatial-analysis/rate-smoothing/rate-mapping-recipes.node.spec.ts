@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {expect, expectTypeOf, it} from 'vitest';
+import {
+  gpuExcessRiskRecipe,
+  gpuSpatialRateRecipe
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUEmpiricalBayesRates} from '../../../src/gpu-spatial-analysis/rate-smoothing/index';
 import {
   addExcessRiskRecipe,
@@ -16,6 +20,34 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {computeEmpiricalBayesOracle} from './empirical-bayes-oracle';
 import {computeSpatialEmpiricalBayesOracle} from './spatial-empirical-bayes-oracle';
+
+it('binds reusable recipes to distinct IDs and returns typed views before compilation', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph<{frame: number}>(device);
+  try {
+    const events = createTransientView(graph, 'events', 'uint32', 4);
+    const populations = createTransientView(graph, 'populations', 'uint32', 4);
+    const output = createTransientView(graph, 'output', 'float32', 4);
+    graph
+      .add(gpuExcessRiskRecipe, {id: 'first', events, populations, output})
+      .add(gpuExcessRiskRecipe, {id: 'second', events, populations});
+    const first = graph.getContribution('first', gpuExcessRiskRecipe);
+    expectTypeOf(first).toEqualTypeOf<ReturnType<typeof addExcessRiskRecipe>>();
+    expect(first.outputs.excessRisk).toBe(output);
+    expect(graph.getContribution('second', gpuExcessRiskRecipe).outputs.excessRisk).not.toBe(
+      output
+    );
+    expect(() => graph.getContribution('first', gpuSpatialRateRecipe)).toThrow(
+      /different contributor/
+    );
+    expect(() => graph.add(gpuExcessRiskRecipe, {id: 'first', events, populations})).toThrow(
+      /duplicate/
+    );
+  } finally {
+    graph.destroy();
+    device.destroy();
+  }
+});
 
 it('rate mapping composes existing kernels within core binding limits', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());

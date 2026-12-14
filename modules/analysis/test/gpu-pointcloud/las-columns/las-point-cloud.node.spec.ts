@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {makeArrowVectorFromArray} from '@luma.gl/graph/arrow';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {LASColumnLoader, type LASMetadata} from '@loaders.gl/pointclouds/las/bundled';
 import * as arrow from 'apache-arrow';
 import {expect, it, vi} from 'vitest';

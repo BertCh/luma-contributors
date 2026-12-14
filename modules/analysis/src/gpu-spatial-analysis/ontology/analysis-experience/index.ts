@@ -194,3 +194,7 @@ export {
   evaluateGPUAnalysisParameterCondition,
   getGPUAnalysisParameterComparisons
 } from './analysis-parameter-conditions';
+export {
+  GPU_ANALYSIS_WORKFLOW_TEMPLATES,
+  type GPUAnalysisWorkflowTemplate
+} from './workflow-templates';

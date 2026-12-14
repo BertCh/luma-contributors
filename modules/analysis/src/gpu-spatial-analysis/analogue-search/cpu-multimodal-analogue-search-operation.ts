@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {computeCentralAngle, computeLongitudeDelta} from '../../analysis-core/kernels/cpu-geodesic';
 import {validateViewLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -332,7 +332,7 @@ function isOutsideRadius(
  * Keeps the packed layouts and caller's exhaustive pair budget, with larger CPU-only shapes
  * available beyond the GPU scratch and work ceilings. Only input contents vary between runs.
  */
-export class CPUMultimodalAnalogueSearchOperation extends GPUCPUOperation {
+export class CPUMultimodalAnalogueSearchOperation extends CPUAnalysisOperation {
   constructor(props: MultimodalAnalogueSearchOperationProps) {
     const {shape, inputs, outputs} = resolveAnalogueSearchOperationPorts(props, 'cpu');
     const {id} = shape;
@@ -348,7 +348,7 @@ export class CPUMultimodalAnalogueSearchOperation extends GPUCPUOperation {
       outputs: Object.fromEntries(
         outputEntries.map(([, {value, format, length}]) => [
           value,
-          gpuGraph.vector(format, {length})
+          {type: 'vector', format, length}
         ])
       ),
       execute({inputs: inputRows}) {

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -166,7 +167,7 @@ export function computeVariogramModelFitOnCPU(
  * Unequal bin lengths throw the GPU contributor's `invalid model or bin topology` error,
  * prefixed by this operation's ID and followed by the offending array and both lengths.
  */
-export class CPUVariogramModelFitOperation extends GPUCPUOperation {
+export class CPUVariogramModelFitOperation extends CPUAnalysisOperation {
   constructor(inputProps: VariogramModelFitOperationProps) {
     const {props, inputs, outputs} = getVariogramModelFitOperationPorts(inputProps);
     const id = props.id ?? 'variogram-model-fit';
@@ -182,12 +183,7 @@ export class CPUVariogramModelFitOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const bins = {
           distances: getCPUOperationFloat32Rows(id, inputs, 'distances'),

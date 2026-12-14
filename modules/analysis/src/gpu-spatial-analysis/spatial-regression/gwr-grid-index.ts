@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUGridIndex,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {validateGWRBindings, getGWRGridScratchSizes} from './gwr-scalability-utils';
 import {
   validateCapacity,

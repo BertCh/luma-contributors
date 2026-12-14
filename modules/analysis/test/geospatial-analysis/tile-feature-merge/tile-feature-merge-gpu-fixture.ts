@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphBufferHandle} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphBufferHandle as GraphBufferHandle} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import type {GPUTileFeatureMergeOutput} from '../../../src/gpu-spatial-analysis/tile-feature-merge/gpu-tile-feature-merge';
 import {createOutputBuffer} from '../../utils/gpu-contributor-test-utils';

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, Texture} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPURasterFractionalZonalStatistics} from '../../src/raster-analysis/gpu-raster-fractional-coverage';
 import {GPURasterFractionalCategoricalStatistics} from '../../src/raster-analysis/gpu-raster-fractional-categorical-statistics';
@@ -98,6 +98,57 @@ function fixture() {
   };
   return {device, graph, grid, input, scalar, categorical, distribution};
 }
+
+it('fractional consumers borrow float32 values and validity only when neither needs conversion', () => {
+  const {device, graph, scalar, distribution} = fixture();
+  try {
+    const input = {
+      id: 'samples',
+      format: 'float32' as const,
+      storage: {
+        kind: 'buffer' as const,
+        values: createTransientView(graph, 'samples', 'float32', 1)
+      },
+      validity: createTransientView(graph, 'flags', 'uint32', 1)
+    };
+    const direct = new GPURasterFractionalZonalStatistics({...scalar, input});
+    const directDistribution = new GPURasterFractionalZonalDistribution({...distribution, input});
+    const calibrated = new GPURasterFractionalZonalDistribution({
+      ...distribution,
+      id: 'calibrated',
+      input: {...input, scale: 2}
+    });
+    const sentinel = new GPURasterFractionalZonalStatistics({
+      ...scalar,
+      id: 'sentinel',
+      input: {...input, noDataValue: -10}
+    });
+    scalar.grid.width = 2;
+    expect(direct.getCommandNodes(graph)).toHaveLength(3);
+    expect(sentinel.getCommandNodes(graph)).toHaveLength(4);
+    expect(directDistribution.estimatedCommandNodeCount).toBe(
+      calibrated.estimatedCommandNodeCount - 1
+    );
+    expect(directDistribution.getCommandNodes(graph)).toHaveLength(
+      calibrated.getCommandNodes(graph).length - 1
+    );
+    expect(() => new GPURasterFractionalZonalStatistics({...scalar, input})).toThrow(
+      /one sample per pixel/
+    );
+    expect(
+      () =>
+        new GPURasterFractionalZonalStatistics({
+          ...scalar,
+          input: {
+            ...input,
+            storage: {kind: 'buffer', values: createTransientView(graph, 'pair', 'float32', 2)}
+          }
+        })
+    ).toThrow(/one flag per pixel/);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('B1 categorical texture construction never length-checks a missing buffer plane', () => {
   const context = fixture();

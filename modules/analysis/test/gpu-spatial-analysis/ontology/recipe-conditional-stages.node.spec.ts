@@ -5,8 +5,8 @@ import type {VertexFormat} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {makeTinyCLIPPromptAuditProps} from '../../analysis-core/kernel-audit/cases-expansion-recipes';

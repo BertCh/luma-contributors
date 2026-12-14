@@ -10,9 +10,9 @@ import {
 } from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
@@ -21,7 +21,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,

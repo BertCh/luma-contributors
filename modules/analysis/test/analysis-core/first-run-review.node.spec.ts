@@ -127,7 +127,7 @@ it('the former terrain band and parameter props reproduce the published-type err
         'former-first-run.ts',
         `
 import type {Device} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 declare const device: Device;

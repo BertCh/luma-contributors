@@ -8,10 +8,16 @@ import {
   withCatalogStability,
   type CatalogCapabilityDefinition
 } from '../freeze-catalog';
+import {
+  HYDROCLIMATE_OPERATORS,
+  RIVER_HYDRAULICS_OPERATORS,
+  WATER_OPTICS_OPERATORS,
+  LANDSCAPE_WINDOW_OPERATORS,
+  RADAR_DEFORMATION_OPERATORS
+} from './environmental-raster-metadata';
 
 /**
- * Additive capability families for the qualified catalog. The inventory generator and kepler
- * bindings can continue to use the historical `GPU_SPATIAL_ANALYSIS_CAPABILITIES` list.
+ * Additive capability families for the qualified catalog. The inventory generator can continue to use the historical `GPU_SPATIAL_ANALYSIS_CAPABILITIES` list.
  * Use `getGPUAnalysisCapabilityCatalog()` for the whole set.
  */
 const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
@@ -3228,6 +3234,76 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid', 'planar'],
     outputBound: 'source-sized',
     operators: ['GPURasterSampling', 'GPURasterProfile']
+  },
+  {
+    id: 'raster-hydroclimate',
+    title: 'Hydroclimate and crop water balance',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Estimate radiation, evapotranspiration and vegetation stress from weather and satellite observations, and track snow, soil water and irrigation demand.',
+    inputs: ['surface'],
+    outputs: ['surface'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: Object.entries(HYDROCLIMATE_OPERATORS).map(([exportName]) => exportName)
+  },
+  {
+    id: 'raster-river-hydraulics',
+    title: 'Open-channel hydraulics and sediment transport',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Estimate flow regime and bed shear, test grain mobility and model sediment transport in channels.',
+    inputs: ['surface'],
+    outputs: ['surface'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: Object.entries(RIVER_HYDRAULICS_OPERATORS).map(([exportName]) => exportName)
+  },
+  {
+    id: 'raster-water-optics',
+    title: 'Optical water quality and bathymetry',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Correct glint and water-column effects, map shallow depth and estimate turbidity, chlorophyll and light penetration.',
+    inputs: ['surface'],
+    outputs: ['surface'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: Object.entries(WATER_OPTICS_OPERATORS).map(([exportName]) => exportName)
+  },
+  {
+    id: 'raster-landscape-windows',
+    title: 'Local landscape patterns and map comparison',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Measure forest fragmentation, gap structure, land-cover diversity and disagreement between two maps in bounded moving windows.',
+    inputs: ['surface'],
+    outputs: ['surface'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: Object.entries(LANDSCAPE_WINDOW_OPERATORS).map(([exportName]) => exportName)
+  },
+  {
+    id: 'raster-radar-deformation',
+    title: 'Radar interferometry and surface displacement',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Check InSAR phase closure, estimate measurement uncertainty and resolve east and vertical ground motion from two viewing directions.',
+    inputs: ['surface'],
+    outputs: ['surface'],
+    coordinateModels: ['grid'],
+    outputBound: 'source-sized',
+    operators: Object.entries(RADAR_DEFORMATION_OPERATORS).map(([exportName]) => exportName)
   },
   {
     id: 'raster-time-series',

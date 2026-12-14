@@ -9,7 +9,7 @@ import {
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
   GPU_SPLAT_MAXIMUM_TILE_SPLATS
 } from '@luma-contributors/analysis/splat-analysis';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getGPUSplatAttributeRasterParameterValues,

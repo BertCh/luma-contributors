@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPUScan,
-  GPUScanUint64,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUScan, GPUScanUint64} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
   getGPUAdamStepParameterValues,

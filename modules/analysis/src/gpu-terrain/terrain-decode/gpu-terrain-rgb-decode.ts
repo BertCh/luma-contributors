@@ -2,24 +2,26 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  snapshotRasterGrid,
   validateRasterBuffersDistinct,
   validateRasterGrid
 } from '../../raster-analysis/raster-band-utils';
@@ -148,10 +150,20 @@ export class GPUTerrainRGBDecode implements GPUCommandNodeProducer {
   readonly props: GPUTerrainRGBDecodeProps;
   private readonly validRange: readonly [number, number];
 
-  constructor(props: GPUTerrainRGBDecodeProps) {
-    this.id = props.id ?? 'terrain-rgb-decode';
+  constructor(inputProps: GPUTerrainRGBDecodeProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-rgb-decode', {
+      grid: snapshotRasterGrid,
+      encoding: true,
+      input: {texture: true, buffer: true},
+      validity: true,
+      alphaNoData: true,
+      noDataRGB: values => Object.freeze([...values] as const),
+      validRange: values => Object.freeze([...values] as const),
+      clampBathymetry: true,
+      output: {values: true, validity: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     if (props.encoding !== 'terrarium' && props.encoding !== 'mapbox') {

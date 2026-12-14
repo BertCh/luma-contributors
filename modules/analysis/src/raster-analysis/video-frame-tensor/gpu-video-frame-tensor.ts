@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Texture, type Device} from '@luma.gl/core';
+import {Texture, type Device} from '@luma.gl/core/api';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView,
-  GraphExternalTextureHandle,
-  GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphExternalTextureHandle,
+  GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {
   captureConstructionFields,
@@ -71,7 +71,7 @@ export type GPUVideoFrameTextureSource =
   | Readonly<{kind: 'texture'; view: GraphTextureView}>
   | Readonly<{
       kind: 'external';
-      texture: GraphExternalTextureHandle;
+      texture: GPUGraphExternalTextureHandle;
       /** Alpha encoding of the imported binding. Defaults to WebGPU's straight-alpha contract. */
       alphaMode?: 'straight' | 'premultiplied';
     }>;

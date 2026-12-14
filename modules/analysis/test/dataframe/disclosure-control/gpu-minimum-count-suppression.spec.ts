@@ -4,15 +4,14 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  GPUCommandGraph,
   GPUGather,
   GPUHashIndex,
   GPUHashIndexQuery,
   GPU_HASH_INDEX_STATISTICS_LENGTH,
-  GPU_HASH_QUERY_STATISTICS_LENGTH,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+  GPU_HASH_QUERY_STATISTICS_LENGTH
+} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {
   GPUParameterBuffer,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/graph-chunk-groups';
 import {

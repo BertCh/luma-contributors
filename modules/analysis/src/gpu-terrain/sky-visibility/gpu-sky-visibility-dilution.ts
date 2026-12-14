@@ -4,10 +4,10 @@
 
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {normalizeCRSIdentifier} from '@math.gl/geospatial/crs';
 import type {GPURasterCellSizeMode} from '../../analysis-core/contracts/raster-grid';

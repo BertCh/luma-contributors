@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUAreaOfApplicability} from '../../../src/gpu-spatial-analysis/spatial-validation/gpu-area-of-applicability';
 import {GPUConformalPredictionIntervals} from '../../../src/gpu-spatial-analysis/spatial-validation/gpu-conformal-prediction-intervals';

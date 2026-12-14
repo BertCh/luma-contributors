@@ -4,9 +4,9 @@
 
 import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,

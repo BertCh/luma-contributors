@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {snapshotSpaceTimeTemporalContext} from '../../../src/gpu-spatial-analysis/space-time-tests/space-time-construction';
 import {snapshotSpaceTimeHawkesProps} from '../../../src/gpu-spatial-analysis/space-time-hawkes/space-time-hawkes-construction';

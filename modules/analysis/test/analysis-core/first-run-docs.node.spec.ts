@@ -123,13 +123,14 @@ it('the CPU variogram walkthrough recovers the expected exponential model withou
 });
 
 it('both READMEs lead to a first computation and state the integration target', () => {
+  const integrationTarget = JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'package.json'), 'utf8'))
+    .devDependencies['@luma.gl/graph'];
   for (const page of ['README.md', 'modules/analysis/README.md']) {
     const text = readFileSync(join(REPOSITORY_ROOT, page), 'utf8');
     expect(text).toContain('Run your first computation');
     expect(text).toContain('operation-forms-and-cpu-twins');
-    expect(text).toMatch(
-      /Integration target: published luma\.gl `10\.0\.0`|targets luma\.gl `10\.0\.0`/
-    );
+    const prefix = page === 'README.md' ? 'Integration target: published' : 'targets';
+    expect(text).toContain(`${prefix} luma.gl \`${integrationTarget}\``);
     expect(text.indexOf('Run your first computation')).toBeLessThan(text.indexOf('|'));
   }
 });

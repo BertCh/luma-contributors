@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, ComputePass, ComputePipeline} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   DEFAULT_FLOW_CARTOGRAM_EDGE_SUBDIVISION_COUNT,

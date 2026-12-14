@@ -17,7 +17,7 @@ import {validateGeoParquetFileSchema, type GeoParquetFooterElement} from './geop
 import {countGeoParquetBackingBytes} from './geoparquet-file-budget';
 
 const CONTRIBUTOR_ID = 'GPUGeoParquetTable';
-// Kepler preflights the complete file before starting a resident upload. Bound both the
+// Preflight the complete file before starting a resident upload. Bound both the
 // encoded file and the page storage retained by the host across all row groups.
 const MAXIMUM_FILE_BYTES = 256 * 1024 * 1024;
 const MAXIMUM_RETAINED_FRAME_BYTES = 256 * 1024 * 1024;
@@ -48,7 +48,11 @@ export type GeoParquetPageSource = {
     readonly rowGroups: readonly FooterRowGroupMetadata[];
     readonly formatSpecificMetadata?: {readonly schema: readonly GeoParquetFooterElement[]};
   }>;
-  readPages(options: {columns: readonly string[]; signal?: AbortSignal}): AsyncIterable<PageBatch>;
+  readPages(options: {
+    rowGroups?: readonly number[];
+    columns: readonly string[];
+    signal?: AbortSignal;
+  }): AsyncIterable<PageBatch>;
   close(): Promise<void>;
 };
 
@@ -63,6 +67,13 @@ export type GeoParquetFileOptions = Readonly<{
   scalarColumns?: readonly string[];
   signal?: AbortSignal;
 }>;
+
+export type GeoParquetScanOptions = Omit<GeoParquetFileOptions, 'openSource'> & {
+  /** Strictly increasing physical group indices. Omit for all groups. */
+  rowGroups?: readonly number[];
+  /** Host backing bytes retained for a single batch and its decode plan. */
+  maximumGroupBytes?: number;
+};
 
 export type GeoParquetFileRowGroup = Readonly<
   Pick<GPUGeoParquetTableProps, 'pageBatch' | 'geo' | 'rowCount' | 'nativeOffsetIndex'> & {
@@ -115,34 +126,81 @@ export async function frameGeoParquetFile(
     MINIMUM_PARQUET_FILE_BYTES,
     MAXIMUM_FILE_BYTES
   );
+  validateScalarColumns(scalarColumns);
+  // Blob takes a snapshot of exactly this view, including for a sliced or pooled byte array.
+  const source = await openSource(file instanceof Blob ? file : createFileBlob(file));
+  let frame: GeoParquetFileFrame;
+  try {
+    const {metadata, kind, footer, groups} = await prepareGeoParquetScan(
+      source,
+      {signal, geometryColumn, geometryKind, scalarColumns},
+      true
+    );
+    const rowGroups: GeoParquetFileRowGroup[] = [];
+    for await (const group of groups) rowGroups.push(group);
+    frame = Object.freeze({
+      geometryKind: kind,
+      metadata,
+      rowCount: footer.rowCount,
+      rowGroups: Object.freeze(rowGroups)
+    });
+  } finally {
+    await source.close();
+  }
+  signal?.throwIfAborted();
+  return frame;
+}
+
+function validateScalarColumns(scalarColumns: readonly string[]) {
+  const id = CONTRIBUTOR_ID;
   validateRequirement(
     id,
     scalarColumns.every(name => typeof name === 'string' && name.length > 0) &&
       new Set(scalarColumns).size === scalarColumns.length,
     'scalarColumns must contain distinct nonempty top-level column names'
   );
+}
 
-  // Blob takes a snapshot of exactly this view, including for a sliced or pooled byte array.
-  const source = await openSource(file instanceof Blob ? file : createFileBlob(file));
-  let frame: GeoParquetFileFrame;
-  try {
-    signal?.throwIfAborted();
-    const footer = await source.getMetadata({signal, formatSpecificMetadata: true});
-    signal?.throwIfAborted();
-    const geo = footer.keyValueMetadata['geo'];
-    const metadata = readGeoParquetGeometryMetadata(geo, geometryColumn, id);
-    const kind = resolveGeoParquetGeometryKind(id, metadata, geometryKind);
-    validateRequirement(
-      id,
-      !scalarColumns.includes(metadata.columnName),
-      'scalarColumns must exclude the selected geometryColumn'
-    );
-    validateGeoParquetFileSchema(
-      id,
-      footer.formatSpecificMetadata?.schema,
-      metadata,
-      scalarColumns
-    );
+/**
+ * Stream complete projected groups from a caller-owned source, including remote sources.
+ * No exact predicate is implied by a group selection. Apply it to decoded rows downstream.
+ * Advancing releases the scanner's previous group. Consumers own any groups they retain.
+ */
+export async function* scanGeoParquetRowGroups(
+  source: GeoParquetPageSource,
+  options: GeoParquetScanOptions = {}
+): AsyncGenerator<GeoParquetFileRowGroup> {
+  const {groups} = await prepareGeoParquetScan(source, options, false);
+  yield* groups;
+}
+
+async function prepareGeoParquetScan(
+  source: GeoParquetPageSource,
+  options: GeoParquetScanOptions,
+  wholeFile: boolean
+) {
+  const id = CONTRIBUTOR_ID;
+  const {signal, geometryColumn, geometryKind} = options;
+  const scalarColumns = [...(options.scalarColumns ?? [])];
+  const rowGroups = wholeFile ? undefined : options.rowGroups?.slice();
+  const maximumGroupBytes = wholeFile
+    ? MAXIMUM_RETAINED_FRAME_BYTES
+    : (options.maximumGroupBytes ?? MAXIMUM_RETAINED_FRAME_BYTES);
+  validateCapacity(id, 'maximumGroupBytes', maximumGroupBytes, 1, MAXIMUM_RETAINED_FRAME_BYTES);
+  if (!wholeFile) validateScalarColumns(scalarColumns);
+  signal?.throwIfAborted();
+  const footer = await source.getMetadata({signal, formatSpecificMetadata: true});
+  signal?.throwIfAborted();
+  const geo = footer.keyValueMetadata['geo'];
+  const metadata = readGeoParquetGeometryMetadata(geo, geometryColumn, id);
+  const kind = resolveGeoParquetGeometryKind(id, metadata, geometryKind);
+  validateRequirement(
+    id,
+    !scalarColumns.includes(metadata.columnName),
+    'scalarColumns must exclude the selected geometryColumn'
+  );
+  validateGeoParquetFileSchema(id, footer.formatSpecificMetadata?.schema, metadata, scalarColumns);
+  if (wholeFile) {
     validateCapacity(
       id,
       'file.rowGroups.length',
@@ -150,26 +208,58 @@ export async function frameGeoParquetFile(
       0,
       MAXIMUM_FILE_ROW_GROUPS
     );
-    const columns = [metadata.columnName, ...scalarColumns];
-    const rowGroups: GeoParquetFileRowGroup[] = [];
+  }
+  let nextOffset = 0;
+  for (const [index, group] of footer.rowGroups.entries()) {
+    validateRequirement(
+      id,
+      group.index === index &&
+        group.rowOffset === nextOffset &&
+        Number.isSafeInteger(group.rowCount) &&
+        group.rowCount >= 0,
+      'file.rowGroups must match the footer in contiguous file order'
+    );
+    nextOffset += group.rowCount;
+  }
+  validateRequirement(
+    id,
+    Number.isSafeInteger(nextOffset) && nextOffset === footer.rowCount,
+    'file.rowGroups must cover the complete footer row count'
+  );
+  if (rowGroups) {
+    for (const [position, index] of rowGroups.entries()) {
+      validateCapacity(id, 'rowGroups index', index, 0, footer.rowGroups.length - 1);
+      validateRequirement(
+        id,
+        position === 0 || index > rowGroups[position - 1],
+        'rowGroups must be strictly increasing'
+      );
+    }
+  }
+  const columns = [metadata.columnName, ...scalarColumns];
+  async function* readGroups(): AsyncGenerator<GeoParquetFileRowGroup> {
     const retainedPageBuffers = new Set<ArrayBufferLike>();
     let retainedBytes = 0;
-    let rowOffset = 0;
-    for await (const batch of source.readPages({columns, signal})) {
+    let received = 0;
+    signal?.throwIfAborted();
+    if (rowGroups?.length === 0) return;
+    for await (const batch of source.readPages({
+      columns: [...columns],
+      signal,
+      ...(rowGroups && {rowGroups: [...rowGroups]})
+    })) {
       signal?.throwIfAborted();
-      const rowGroupIndex = rowGroups.length;
+      const rowGroupIndex = rowGroups ? rowGroups[received] : received;
       const expected = footer.rowGroups[rowGroupIndex];
       validateRequirement(
         id,
         expected !== undefined &&
           batch.rowGroup.index === rowGroupIndex &&
-          batch.rowGroup.index === expected.index &&
-          batch.rowGroup.rowOffset === rowOffset &&
           batch.rowGroup.rowOffset === expected.rowOffset &&
           batch.rowGroup.rowCount === expected.rowCount,
-        'file.rowGroups must match the footer in contiguous file order'
+        'file.rowGroups must match the requested footer groups in file order'
       );
-      const {rowCount} = expected;
+      const {rowCount, rowOffset} = expected;
       validateRequirement(
         id,
         batch.residualFilter === undefined &&
@@ -178,64 +268,49 @@ export async function frameGeoParquetFile(
         'file.rowGroups must contain only the unfiltered projected columns'
       );
       retainedBytes += countGeoParquetBackingBytes(batch, retainedPageBuffers);
-      validateCapacity(
-        id,
-        'file retained frame byteLength',
-        retainedBytes,
-        0,
-        MAXIMUM_RETAINED_FRAME_BYTES
-      );
+      validateCapacity(id, 'file retained frame byteLength', retainedBytes, 0, maximumGroupBytes);
       const {pageBatch, attributes, outputLengths} = prepareGeoParquetTableInput(
         id,
         batch,
         metadata,
         rowCount,
         scalarColumns,
-        MAXIMUM_RETAINED_FRAME_BYTES - retainedBytes
+        maximumGroupBytes - retainedBytes
       );
       retainedBytes += countGeoParquetBackingBytes(pageBatch, retainedPageBuffers);
-      validateCapacity(
-        id,
-        'file retained frame byteLength',
-        retainedBytes,
-        0,
-        MAXIMUM_RETAINED_FRAME_BYTES
-      );
+      validateCapacity(id, 'file retained frame byteLength', retainedBytes, 0, maximumGroupBytes);
       const nativeOffsetIndex =
         metadata.encoding === 'WKB'
           ? undefined
           : getNativeOffsetIndex(expected, metadata.columnName);
-      rowGroups.push(
-        Object.freeze({
-          geo,
-          geometryColumn: metadata.columnName,
-          rowCount,
-          rowOffset,
-          rowGroupIndex,
-          pageBatch,
-          ...(nativeOffsetIndex && {nativeOffsetIndex}),
-          attributes: Object.freeze(attributes),
-          outputLengths: Object.freeze({...outputLengths, featureOffsets: rowCount + 1})
-        })
-      );
-      rowOffset += rowCount;
+      yield Object.freeze({
+        geo,
+        geometryColumn: metadata.columnName,
+        rowCount,
+        rowOffset,
+        rowGroupIndex,
+        pageBatch,
+        ...(nativeOffsetIndex && {nativeOffsetIndex}),
+        attributes: Object.freeze(attributes),
+        outputLengths: Object.freeze({...outputLengths, featureOffsets: rowCount + 1})
+      });
+      signal?.throwIfAborted();
+      if (!wholeFile) {
+        retainedPageBuffers.clear();
+        retainedBytes = 0;
+      }
+      received++;
     }
+    signal?.throwIfAborted();
     validateRequirement(
       id,
-      rowGroups.length === footer.rowGroups.length && rowOffset === footer.rowCount,
-      'file.rowGroups must cover the complete footer row count'
+      received === (rowGroups?.length ?? footer.rowGroups.length),
+      wholeFile
+        ? 'file.rowGroups must cover the complete footer row count'
+        : 'source.readPages must return every requested row group'
     );
-    frame = Object.freeze({
-      geometryKind: kind,
-      metadata,
-      rowCount: rowOffset,
-      rowGroups: Object.freeze(rowGroups)
-    });
-  } finally {
-    await source.close();
   }
-  signal?.throwIfAborted();
-  return frame;
+  return {metadata, kind, footer, groups: readGroups()};
 }
 
 function getNativeOffsetIndex(rowGroup: FooterRowGroupMetadata, geometryColumn: string) {
@@ -258,7 +333,7 @@ function createFileBlob(bytes: Uint8Array): Blob {
 }
 
 /**
- * Upload boundary for callers with an existing whole-file decoder, including Kepler.
+ * Upload boundary for callers with an existing whole-file decoder.
  * Any framing refusal uses the original file. Cancellation and GPU upload errors propagate.
  */
 export async function routeGeoParquetFileUpload<FramedResult, FallbackResult>(

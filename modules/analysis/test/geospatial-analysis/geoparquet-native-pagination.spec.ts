@@ -4,7 +4,7 @@
 
 import {luma, type Buffer, type Device} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGPUParquetEncodedPageBatchInputBuffer,
   planGPUParquetEncodedPageBatch

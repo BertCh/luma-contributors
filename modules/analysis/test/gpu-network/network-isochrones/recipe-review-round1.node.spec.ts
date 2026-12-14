@@ -3,7 +3,7 @@
 
 import {createRequire} from 'node:module';
 import {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {addDriveTimeCatchmentRecipe} from '../../../src/gpu-network/recipes/drive-time-catchment-recipe';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -15,8 +15,8 @@ import {
 import {createRecipeCellReviewProps} from './recipe-cell-review-fixture';
 
 const foreign = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 
 it.each(['raster', 'cells'] as const)('declares a recipe with foreign %s outputs (B1)', route => {
   const device = createNullWebGPUDevice();
@@ -30,12 +30,12 @@ it.each(['raster', 'cells'] as const)('declares a recipe with foreign %s outputs
         width: 2,
         height: 2,
         output: {
-          bandClasses: new foreign.GraphDataView(classes.buffer, classes)
+          bandClasses: new foreign.GPUGraphDataView(classes.buffer, classes)
         }
       };
     } else {
       const output = props.isochrones!.cellOutline!.output;
-      output.rows = new foreign.GraphDataView(output.rows.buffer, output.rows);
+      output.rows = new foreign.GPUGraphDataView(output.rows.buffer, output.rows);
     }
     expect(() => addDriveTimeCatchmentRecipe(harness.graph, props)).not.toThrow();
   } finally {

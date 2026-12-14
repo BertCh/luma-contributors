@@ -4,7 +4,8 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {refineSparseReconstructionOnGPU, type SparseReconstruction} from '@luma.gl/graph/gpu-sfm';
 import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -16,6 +17,7 @@ import {
   type MultiviewDepthCameraConditioning
 } from '../../../src/raster-analysis/multiview-depth/multiview-depth-camera-conditioning';
 import {createMultiviewDepthNodes} from '../../../src/raster-analysis/multiview-depth/multiview-depth-nodes';
+import {prepareMultiviewDepthCameras} from '../../../src/raster-analysis/multiview-depth/sparse-reconstruction-cameras';
 import {
   planMultiviewDepthWeights,
   type MultiviewDepthWeightLayout
@@ -286,6 +288,55 @@ it('uses the known-camera tokens in multiview depth and extrinsics and clears in
   const after = replayStages.get('camera-token-norm')!;
   expect(before[0] - after[0]).toBeGreaterThan(10);
   expect(after.slice(CAMERA_FIXTURE_MODEL.width)).toEqual(before.slice(CAMERA_FIXTURE_MODEL.width));
+}, 120_000);
+
+it('conditions multiview depth on upstream hybrid bundle adjustment in RGB order', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // Unit baseline. Observations use the true landmarks, the initial map has an X error.
+  const seed: SparseReconstruction = {
+    cameras: ['left', 'right'].map((imageId, index) => ({
+      imageId,
+      intrinsics: [21, 14, 21, 14],
+      worldToCamera: [1, 0, 0, -index, 0, 1, 0, 0, 0, 0, 1, 0]
+    })),
+    points: Array.from({length: 24}, (_, row) => {
+      const x = Math.sin(row);
+      const y = Math.cos(1.3 * row);
+      const z = 4 + Math.cos(0.7 * row);
+      return {
+        position: [x + 0.05, y, z],
+        observations: ['left', 'right'].map((imageId, index) => ({
+          imageId,
+          pixel: [21 + (21 * (x - index)) / z, 14 + (14 * y) / z]
+        }))
+      };
+    })
+  };
+  const {reconstruction, initialCost, finalCost} = await refineSparseReconstructionOnGPU(
+    device,
+    seed,
+    {iterations: 6}
+  );
+  expect(finalCost).toBeLessThan(initialCost * 0.001);
+  const {cameraConditioning} = prepareMultiviewDepthCameras(
+    {...reconstruction, unregisteredImageIds: ['missing']},
+    ['right', 'missing', 'left'],
+    {width: FIXTURE_WIDTH, height: FIXTURE_HEIGHT},
+    2
+  );
+  const layout = makeLayout(true);
+  const fixture = makeDepthFixture(layout, 'first');
+  const {stages} = await runFixture(device, layout, fixture, {cameraConditioning});
+  const expected = encodeKnownDepthCamerasReference(
+    fixture.tensors,
+    [2, 0].map(center => [center, 0, 0, 0, 0, 0, 1, Math.PI / 2, Math.PI / 2])
+  );
+  expectClose(
+    'refined camera tokens',
+    stages.get('camera-encoder-tokens')!,
+    expected.encodedTokens.flat()
+  );
 }, 120_000);
 
 it('keeps every image-only output word with an all-zero camera mask', async () => {

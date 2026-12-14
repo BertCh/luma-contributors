@@ -11,7 +11,11 @@ import {
   type GPUSplatPrincipalAxesProps
 } from '@luma-contributors/analysis/splat-analysis';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';

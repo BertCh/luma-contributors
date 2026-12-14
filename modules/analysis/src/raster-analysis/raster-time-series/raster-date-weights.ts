@@ -4,9 +4,9 @@
 
 import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {rasterBinding} from '../remote-sensing/raster-kernel-utils';

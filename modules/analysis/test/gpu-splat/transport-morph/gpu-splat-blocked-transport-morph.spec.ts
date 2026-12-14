@@ -4,7 +4,7 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getSplatCovarianceValues} from '../../../src/splat-analysis/operations/splat-covariance-wgsl';
 import {

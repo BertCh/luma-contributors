@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGather} from '@luma.gl/graph/gpu-core';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {BytePairTokenizer} from '../../../src/analysis-core/neural-kernels/tokenizer/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';

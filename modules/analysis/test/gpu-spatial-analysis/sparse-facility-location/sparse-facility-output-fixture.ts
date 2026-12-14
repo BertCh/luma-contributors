@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSparseFacilityLocationOutput} from '../../../src/gpu-spatial-analysis/sparse-facility-location/gpu-sparse-facility-location';
 
 export function makeFacilityOutput(

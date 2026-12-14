@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import type {
   OperationRunSpec,
@@ -28,7 +29,7 @@ it('traces a 45-degree wind toward the northeast in north-first image rows', () 
   try {
     const graph = new GPUCommandGraph<void>(device);
     const memory = createCPUGraphMemory();
-    vi.spyOn(graph, 'add').mockImplementation(() => {});
+    spyOnGraphEntries(graph).mockImplementation(() => {});
     const views = new Map<string, RunBuffer['view']>();
     const allocate: RunBuilder['allocate'] = <Format extends RunFormat>(
       id: string,

@@ -13,10 +13,10 @@ import {snapshotSpatialAutocorrelationProps} from './spatial-autocorrelation-con
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {ORDER_STATISTIC_WGSL} from '../../dataframe-analysis/column-classification/order-statistic-wgsl';

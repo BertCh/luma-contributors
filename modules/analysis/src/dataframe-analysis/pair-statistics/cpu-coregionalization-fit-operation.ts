@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   getCPUOperationFloat32Rows,
@@ -304,7 +304,7 @@ export function fitLinearModelOfCoregionalization(
  * Preferred float64 CPU twin for the bounded LMC fit. Same ports as the GPU operation.
  * CPU-specific limits apply. Compile-time: shape/budget; per-frame: inputs.
  */
-export class CPUCoregionalizationFitOperation extends GPUCPUOperation {
+export class CPUCoregionalizationFitOperation extends CPUAnalysisOperation {
   constructor(props: CoregionalizationFitOperationProps) {
     props = snapshotCoregionalizationFitOperationProps(props);
     const id = props.id ?? 'coregionalization-fit';
@@ -337,14 +337,16 @@ export class CPUCoregionalizationFitOperation extends GPUCPUOperation {
       outputs: Object.fromEntries(
         Object.entries(outputNames).map(([name, value]) => [
           value,
-          gpuGraph.vector(
-            name === 'matrices' || name === 'loadings'
-              ? 'float32'
-              : name === 'diagnostics'
-                ? 'float32x4'
-                : 'uint32',
-            {length: name === 'matrices' || name === 'loadings' ? length : 1}
-          )
+          {
+            type: 'vector',
+            format:
+              name === 'matrices' || name === 'loadings'
+                ? 'float32'
+                : name === 'diagnostics'
+                  ? 'float32x4'
+                  : 'uint32',
+            length: name === 'matrices' || name === 'loadings' ? length : 1
+          }
         ])
       ),
       execute({inputs}) {

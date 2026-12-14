@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUCompaction,
-  GPUReduction,
-  GPUScanUint64,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUReduction, GPUScanUint64} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {getSortedSegmentSumNodes} from '../../analysis-core/kernels/sorted-segment-sums';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';

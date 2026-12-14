@@ -17,6 +17,27 @@ import {
   GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT
 } from '../../../analysis-core/contracts/vehicle-relocation-limits';
 import type {GPUAnalysisLimit, GPUAnalysisTier} from '../spatial-analysis-ontology';
+import {RASTER_GRID_MAXIMUM_CELL_COUNT} from '../../../analysis-core/graph-support/raster-grid-metadata';
+import {ENVIRONMENTAL_RASTER_OPERATORS} from './environmental-raster-metadata';
+import {
+  LANDSCAPE_WINDOW_CLASS_COUNT,
+  MAXIMUM_LANDSCAPE_WINDOW_RADIUS
+} from '../../../raster-analysis/landscape-windows/landscape-window-limits';
+
+const landscapeLimitsSource =
+  'modules/analysis/src/raster-analysis/landscape-windows/landscape-window-limits.ts';
+const landscapeRadiusLimit: GPUAnalysisLimit = {
+  name: 'MAXIMUM_LANDSCAPE_WINDOW_RADIUS',
+  maximum: MAXIMUM_LANDSCAPE_WINDOW_RADIUS,
+  reason: 'Bounds the neighborhood scan around each output cell.',
+  source: landscapeLimitsSource
+};
+const landscapeClassLimit: GPUAnalysisLimit = {
+  name: 'LANDSCAPE_WINDOW_CLASS_COUNT',
+  maximum: LANDSCAPE_WINDOW_CLASS_COUNT,
+  reason: 'Number of label bins available in the local histogram.',
+  source: landscapeLimitsSource
+};
 
 const splatCodebookLimits: readonly GPUAnalysisLimit[] = [
   {
@@ -169,6 +190,25 @@ const splatRayCellResponseLimit: GPUAnalysisLimit = {
  * maximum size. An omitted tier indicates an unaudited operator.
  */
 export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> = {
+  ...Object.fromEntries(
+    Object.entries(ENVIRONMENTAL_RASTER_OPERATORS).map(([exportName, {group}]) => [
+      exportName,
+      {
+        tier: 'scale',
+        limitation: 'Each packed band and validity mask must fit a device storage binding.',
+        limits: [
+          {
+            name: 'RASTER_GRID_MAXIMUM_CELL_COUNT',
+            maximum: RASTER_GRID_MAXIMUM_CELL_COUNT,
+            reason: 'Addresses each cell by a uint32 index.',
+            source: 'modules/analysis/src/analysis-core/graph-support/raster-grid-metadata.ts'
+          },
+          ...(group === 'landscape-windows' ? [landscapeRadiusLimit] : []),
+          ...(exportName === 'GPURasterLandscapeDiversity' ? [landscapeClassLimit] : [])
+        ]
+      } satisfies OperatorAnnotation
+    ])
+  ),
   GPUAdaptiveTimeStep: {
     tier: 'scale',
     limitation:

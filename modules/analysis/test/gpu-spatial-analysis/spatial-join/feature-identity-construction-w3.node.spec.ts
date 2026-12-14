@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
-import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, expectTypeOf} from 'vitest';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
@@ -15,7 +19,7 @@ import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {getGPUCommandNodeKernelSources} from '../../../src/testing/gpu-contributor-test-utils';
 
 const require = createRequire(import.meta.url);
-const common = require('@luma.gl/graph/gpu-core') as typeof import('@luma.gl/graph/gpu-core');
+const common = require('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api');
 
 expectTypeOf<{}>().not.toExtend<GPUZonalStatisticsOutput>();
 expectTypeOf<{status: {}}>().not.toExtend<GPUZonalStatisticsOutput>();
@@ -140,7 +144,7 @@ it('ENT-02 CommonJS-created chunked values select atomic zonal output handling',
       createTransientView(graph, 'value-0', 'float32', 1),
       createTransientView(graph, 'value-1', 'float32', 1)
     ];
-    const values: GraphVectorView<'float32'> = new common.GraphVectorView({
+    const values: GraphVectorView<'float32'> = new common.GPUGraphVectorView({
       id: 'foreign-values',
       name: 'foreign-values',
       format: 'float32',

@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {getAnalysisConvolutionSupport} from '../../analysis-core/kernels/analysis-spectral-limits';
 import {
-  getGPUConvolutionSupport,
   getViewElementOffset,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   type GPUApproximationStatusPort,
@@ -417,7 +417,7 @@ function preflightImageSkyline(
       'device.limits.maxBufferSize'
     );
   }
-  const support = getGPUConvolutionSupport(device, {
+  const support = getAnalysisConvolutionSupport(device, {
     width,
     height: 3 * height,
     kernelWidth: 7,

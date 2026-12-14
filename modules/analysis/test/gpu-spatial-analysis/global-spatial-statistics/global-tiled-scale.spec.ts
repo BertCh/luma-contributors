@@ -6,7 +6,7 @@ import {Buffer} from '@luma.gl/core';
 import {createStatisticsPaddingProbe} from './statistics-padding-probe';
 import {createSpatialStatisticsCollectiveNode} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-statistics-collective-node';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUGlobalSpatialStatistics} from '../../../src/gpu-spatial-analysis/global-spatial-statistics/gpu-global-spatial-statistics';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

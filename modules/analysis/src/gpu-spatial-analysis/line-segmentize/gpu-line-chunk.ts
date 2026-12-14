@@ -3,13 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGPUStorageBindingByteLength,
@@ -177,8 +182,31 @@ export class GPULineChunk implements GPUCommandNodeProducer {
   /** Number of output line slots. */
   readonly lineCapacity: number;
 
-  constructor(props: GPULineChunkProps) {
-    this.id = props.id ?? 'line-chunk';
+  constructor(inputProps: GPULineChunkProps) {
+    const {id, props} = captureContributorProps(inputProps, 'line-chunk', {
+      positions: true,
+      lineOffsets: true,
+      mode: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      parameters: true,
+      output: {
+        positions: true,
+        lineOffsets: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'count',
+            'requiredCount',
+            'overflow',
+            'approximation',
+            'vertexCount',
+            'requiredVertexCount'
+          ]),
+        sourceLineIndices: true,
+        sourceRows: true,
+        measures: true
+      }
+    });
+    this.id = id;
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
@@ -188,7 +216,6 @@ export class GPULineChunk implements GPUCommandNodeProducer {
     this.coordinateSystem =
       this.spatialContext.coordinateSpace === 'longitude-latitude' ? 'spherical' : 'planar';
     this.radius = getGPUGreatCircleRadius(this.spatialContext) ?? 1;
-    const {id} = this;
     if (props.mode !== 'chunk' && props.mode !== 'substring') {
       throw new Error(`${id} mode must be 'chunk' or 'substring'`);
     }

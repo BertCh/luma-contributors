@@ -4,7 +4,7 @@
 import {expect, it} from 'vitest';
 import {Texture, type Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {
   GPUParameterBuffer,

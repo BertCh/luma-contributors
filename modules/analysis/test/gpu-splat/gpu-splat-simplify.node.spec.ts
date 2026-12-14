@@ -13,7 +13,11 @@ import {
   type GPUSplatSimplifyProps
 } from '@luma-contributors/analysis/splat-analysis';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {SPLAT_MERGE_MASS_WGSL} from '../../src/splat-analysis/operations/splat-voxel-merge-wgsl';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';

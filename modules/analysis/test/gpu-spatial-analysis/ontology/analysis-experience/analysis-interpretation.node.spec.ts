@@ -94,8 +94,8 @@ describe('getGPUAnalysisResultClasses', () => {
     expect(findClass('hot-spot-confidence-bins', -3)?.tone).toBe('strong-low');
   });
 
-  it('pins the Gi* text classes to the Kepler hotspot-gi-star binding', () => {
-    // modules/kepler/src/analysis/catalog-platform3-b-statistics.ts:580-589: classification is
+  it('pins the Gi* text classes to the catalog hotspot-gi-star binding', () => {
+    // The classification column is
     // `hot-99|hot-95|hot-90|cold-90|cold-95|cold-99` or `not-significant`.
     const values = getGPUAnalysisResultClasses('hot-spot-confidence-bins', 'catalog-text').map(
       resultClass => resultClass.value
@@ -144,8 +144,8 @@ describe('getGPUAnalysisResultClasses', () => {
     ).toEqual(Object.values(GPU_LOCAL_MORAN_QUADRANT).sort());
   });
 
-  it('pins the local Moran text classes to the Kepler local-moran-statistics binding', () => {
-    // modules/kepler/src/analysis/catalog-platform3-b-statistics.ts:441-455: cluster is
+  it('pins the local Moran text classes to the catalog local-moran-statistics binding', () => {
+    // The cluster column is
     // HH|HL|LH|LL, `not-significant`, or `not-tested` when there is no p-value.
     const classes = getGPUAnalysisResultClasses('local-moran-clusters', 'catalog-text');
     expect(classes.map(resultClass => resultClass.value).sort()).toEqual(
@@ -156,8 +156,8 @@ describe('getGPUAnalysisResultClasses', () => {
     expect(classes.find(resultClass => resultClass.value === 'not-tested')?.tone).toBe('excluded');
   });
 
-  it('pins cluster membership: noise is 0xffffffff (contributor) or -1 (Kepler), first cluster 0', () => {
-    // spatial-clustering-parameters.ts:14 GPU_DBSCAN_NOISE; the Kepler cluster tables
+  it('pins cluster membership: noise is 0xffffffff (contributor) or -1 (signed), first cluster 0', () => {
+    // spatial-clustering-parameters.ts:14 GPU_DBSCAN_NOISE; the signed cluster tables
     // convert it to -1 (catalog-platform3-b-clusters.ts:164).
     const contributor = getGPUAnalysisResultClasses('cluster-membership');
     expect(contributor.map(resultClass => resultClass.value)).toEqual([GPU_DBSCAN_NOISE, 0]);
@@ -233,7 +233,7 @@ describe('classifyGPUAnalysisResultValues', () => {
     expect(typed.unrecognized).toBe(0);
   });
 
-  it('tallies Kepler text classes', () => {
+  it('tallies catalog text classes', () => {
     const tally = classifyGPUAnalysisResultValues(
       'hot-spot-confidence-bins',
       ['hot-99', 'cold-90', 'not-significant', 'not-significant', '', null, 3],

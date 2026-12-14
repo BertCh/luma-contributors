@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
+import {
+  validateRasterStorageBindings,
+  validateRasterBandConversionDispatch
+} from './raster-grid/raster-storage-preflight';
 import {
   validateCapacity,
   validateRequirement,
@@ -11,20 +14,26 @@ import {
 import {validateGPUStatusPort, type GPUInvalidStatusPort} from '../analysis-core/contracts/status';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getRasterBandViews,
   getRasterBufferBandNodes,
   snapshotRasterBand,
-  validateRasterTextureBand,
+  snapshotRasterGrid,
+  validateRasterInputBand,
+  canReuseRasterBufferBand,
   validateRasterBandBelongsToGraph
 } from './raster-band-utils';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {createRasterCountNodes} from './remote-sensing/raster-kernel-utils';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../analysis-core/kernels/construction-snapshot';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
 import {
   requireRasterLength,
@@ -76,12 +85,39 @@ export type GPURasterFillNoDataProps = {
 export class GPURasterFillNoData implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURasterFillNoDataProps;
-  constructor(props: GPURasterFillNoDataProps) {
-    props = {...props, input: snapshotRasterBand(props.input)};
-    this.id = props.id ?? 'raster-fill-nodata';
+  constructor(inputProps: GPURasterFillNoDataProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'input',
+      'maximumDistance',
+      'method',
+      'output'
+    ]);
+    this.id = captured.id ?? 'raster-fill-nodata';
+    const output = captureConstructionFields(captured.output, [
+      'values',
+      'validity',
+      'filled',
+      'status'
+    ]);
+    validateRequirement(
+      this.id,
+      typeof output.status === 'object' && output.status !== null,
+      'output.status is required (an object holding the optional invalidCount view, the count of cells left invalid)'
+    );
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      input: Object.freeze(snapshotRasterBand(captured.input)),
+      output: Object.freeze({
+        ...output,
+        status: captureWritableStatusFields(this.id, output.status, ['invalidCount'])
+      })
+    });
     this.props = props;
-    validateRasterTextureBand(this.id, props.input, props.grid);
     validateRasterExpansionBand(this.id, 'input', props.input);
+    validateRasterInputBand(this.id, props.input, props.grid);
     validateRasterExpansionPorts(
       this.id,
       props,
@@ -99,11 +135,6 @@ export class GPURasterFillNoData implements GPUCommandNodeProducer {
       props.method === undefined ||
         ['nearest', 'inverse-distance', 'gdal-four-quadrant'].includes(props.method),
       "method must be 'nearest', 'inverse-distance' or 'gdal-four-quadrant'"
-    );
-    validateRequirement(
-      this.id,
-      typeof props.output.status === 'object' && props.output.status !== null,
-      'output.status is required (an object holding the optional invalidCount view, the count of cells left invalid)'
     );
     const count = validateRasterExpansionViews(
       this.id,
@@ -150,7 +181,10 @@ export class GPURasterFillNoData implements GPUCommandNodeProducer {
       ...getRasterBandViews(props.input),
       ...getOutputViews(output)
     ]);
-    const source = getRasterBufferBandNodes(graph, id, props.input, grid, true);
+    if (!canReuseRasterBufferBand(props.input)) {
+      validateRasterBandConversionDispatch(id, 'input', graph.device.limits, props.input, grid);
+    }
+    const source = getRasterBufferBandNodes(graph, id, props.input, grid, 'reuse-canonical');
     return [
       ...source.nodes,
       createWGSLKernelNode(graph, {
@@ -166,7 +200,7 @@ export class GPURasterFillNoData implements GPUCommandNodeProducer {
         ],
         declarations: IS_FINITE_VALUE_WGSL,
         body: `var result = source[sourceOffset + index];
-var valid = sourceValidity[sourceValidityOffset + index] != 0u;
+var valid = sourceValidity[sourceValidityOffset + index] != 0u && isFiniteValue(result);
 let originalValid = valid;
 if (!valid) {
   var total = 0.0; var weight = 0.0; var nearestDistance = 3.402823e38;
@@ -180,7 +214,7 @@ if (!valid) {
       let sampleColumn = column + columnOffset; let sampleRow = row + rowOffset;
       if (squaredDistance == 0 || squaredDistance > ${props.maximumDistance * props.maximumDistance} || sampleColumn < 0 || sampleRow < 0 || sampleColumn >= ${grid.width} || sampleRow >= ${grid.height}) { continue; }
       let sampleIndex = u32(sampleRow) * ${grid.width}u + u32(sampleColumn);
-      if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u) { continue; }
+      if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u || !isFiniteValue(source[sourceOffset + sampleIndex])) { continue; }
       let distance = sqrt(f32(squaredDistance));
       ${props.method === 'nearest' ? `if (distance < nearestDistance) { nearestDistance = distance; total = source[sourceOffset + sampleIndex]; weight = 1.0; }` : `let contribution = 1.0 / distance; total += source[sourceOffset + sampleIndex] * contribution; weight += contribution;`}
     }
@@ -231,7 +265,7 @@ function getFourQuadrantSearch(grid: GPURasterMetadata, maximumDistance: number)
           let sampleRow = select(row - verticalOffset, row + verticalOffset, direction == 1);
           if (sampleRow < 0 || sampleRow >= ${grid.height}) { break; }
           let sampleIndex = u32(sampleRow) * ${grid.width}u + u32(sampleColumn);
-          if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u) { continue; }
+          if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u || !isFiniteValue(source[sourceOffset + sampleIndex])) { continue; }
           let horizontalOffset = sampleColumn - column;
           let squaredDistance = horizontalOffset * horizontalOffset + verticalOffset * verticalOffset;
           if (squaredDistance > 0 && squaredDistance < quadrantDistances[quadrant]) {

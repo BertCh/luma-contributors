@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {GPUDelaunayTessellation} from '../../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';

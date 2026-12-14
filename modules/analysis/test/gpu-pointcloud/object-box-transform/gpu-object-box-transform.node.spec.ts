@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {OBJECT_BOX_TRANSFORM_MERGE_DECLARATIONS} from '../../../src/pointcloud-analysis/object-box-transform/object-box-transform-kernels';

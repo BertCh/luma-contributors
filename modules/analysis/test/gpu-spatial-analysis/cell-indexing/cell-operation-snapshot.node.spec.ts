@@ -8,7 +8,11 @@ import {GPUHealpixPointToCell} from '../../../src/gpu-spatial-analysis/healpix-c
 import {CPUPointToCellOperation} from '../../../src/gpu-spatial-analysis/cell-indexing/cpu-point-to-cell-operation';
 import {CPUCellMeasuresOperation} from '../../../src/gpu-spatial-analysis/cell-indexing/cpu-cell-measures-operation';
 import {CPUHealpixPointToCellOperation} from '../../../src/gpu-spatial-analysis/healpix-cells/cpu-healpix-point-to-cell-operation';
-import {GraphDataView, type GPUCPUVector, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphDataView as GraphDataView,
+  type GPUCPUVector,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 
 /** Reads the buffer ID behind a port view, which these specs always build as a data view. */
 function getPortBufferId(view: GraphDataView | GraphVectorView | undefined): string | undefined {

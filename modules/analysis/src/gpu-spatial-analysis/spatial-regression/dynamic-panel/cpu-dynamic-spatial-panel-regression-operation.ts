@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement,
@@ -290,7 +291,7 @@ export function computeDynamicSpatialPanelRegressionOnCPU(
 }
 
 /** Float64 CPU twin with the same graph ports as the GPU operation. */
-export class CPUDynamicSpatialPanelRegressionOperation extends GPUCPUOperation {
+export class CPUDynamicSpatialPanelRegressionOperation extends CPUAnalysisOperation {
   constructor(props: DynamicSpatialPanelRegressionOperationProps) {
     const {id, options, inputs, outputs, weightStatusNames} = getDynamicPanelOperationPorts(
       props,
@@ -300,12 +301,7 @@ export class CPUDynamicSpatialPanelRegressionOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: values}) {
         const readFloat = (name: string) => getCPUOperationFloat32Rows(id, values, name);
         const readUint = (name: string) => getCPUOperationUint32Rows(id, values, name);

@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUMatMul,
-  GPUTranspose,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUMatMul, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {COMPENSATED_SUM_WGSL} from '../kernels/compensated-sum-wgsl';
 import {
   GPU_FITTING_GRADIENT_TILE_ROWS,

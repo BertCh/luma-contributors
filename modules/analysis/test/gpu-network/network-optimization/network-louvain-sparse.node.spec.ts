@@ -5,11 +5,7 @@
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {
-  GPUCommandGraph,
-  createTransientView,
-  setGPUComputeDispatchWorkgroups
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   WgslReflect,
   WgslParser,
@@ -338,7 +334,7 @@ it.each([
       calls.push(['indirect', currentPipeline, currentBindings === primitiveBindings]);
     }
   } as unknown as import('@luma.gl/core').ComputePass;
-  const command: import('@luma.gl/graph/gpu-core').GPUComputeCommandNode<void> = {
+  const command: import('@luma.gl/graph/api').GPUCommandGraphComputeNode<void> = {
     id: 'primitive',
     type: 'compute',
     compile: () => ({
@@ -351,7 +347,7 @@ it.each([
   };
   const createBuffer = vi.spyOn(device, 'createBuffer');
   const gated = gateNetworkLouvainPrimitive(
-    annotated ? setGPUComputeDispatchWorkgroups(command, [7, 3, 2]) : command,
+    annotated ? Object.assign({...command}, {dispatchWorkgroups: [7, 3, 2] as const}) : command,
     state,
     'state[stateOffset] != 0u'
   );
@@ -581,7 +577,7 @@ for (const failurePoint of [
     const createShader = vi.spyOn(device, 'createShader').mockImplementation(() => {
       throw failure;
     });
-    const command: import('@luma.gl/graph/gpu-core').GPUComputeCommandNode<void> = {
+    const command: import('@luma.gl/graph/api').GPUCommandGraphComputeNode<void> = {
       id: 'failing-primitive',
       type: 'compute',
       compile: () => ({encode() {}, destroy: primitiveDestroy})
@@ -1016,7 +1012,9 @@ it('dense aligned binding failures also precede all resource declarations', () =
   const createBuffer = vi.spyOn(graph, 'createTransientBuffer');
   const createDataView = vi.spyOn(graph, 'createDataView');
   try {
-    expect(() => dense.getCommandNodes(graph)).toThrow(/sparse-louvain weights needs 316 bytes/);
+    expect(() => dense.getCommandNodes(graph)).toThrow(
+      /sparse-louvain weights chunk 0 needs 316 bytes/
+    );
     expect(createBuffer).not.toHaveBeenCalled();
     expect(createDataView).not.toHaveBeenCalled();
   } finally {

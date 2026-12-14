@@ -8,7 +8,7 @@
 // the GPU spec checks against the kernel; every later kernel (implicit edges, Boruvka rounds with
 // pointer jumping, Euler tour, ranking, rooting, path maximum, final values, status) is executed.
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {createTerrainFlowSpillFillNodes} from '../../../src/gpu-terrain/hydrology/terrain-flow-spill-fill';

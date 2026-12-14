@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUInequality} from '../../../src/dataframe-analysis/composite-indicators/gpu-inequality';
 import {getGPUInequalityParameterValues} from '../../../src/dataframe-analysis/composite-indicators/inequality-parameters';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

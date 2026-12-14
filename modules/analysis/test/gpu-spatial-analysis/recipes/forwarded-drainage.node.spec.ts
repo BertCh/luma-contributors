@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {addDrainageNetworkRecipe} from '../../../src/gpu-spatial-analysis/recipes/drainage-network-recipe';
 import {GPUTerrainFlow} from '../../../src/gpu-terrain/hydrology/gpu-terrain-flow';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

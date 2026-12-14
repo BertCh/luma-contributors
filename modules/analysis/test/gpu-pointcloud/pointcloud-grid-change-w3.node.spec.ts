@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {GPUPointCloudCoverageValidity} from '../../src/pointcloud-analysis/operations/gpu-pointcloud-coverage-validity';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   getRasterMetadataFromPointCloudGrid,
   GPUPointCloudSurfaces,

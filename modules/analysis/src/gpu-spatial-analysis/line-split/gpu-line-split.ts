@@ -11,14 +11,14 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {Device} from '@luma.gl/core/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -298,7 +298,7 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       throw new Error(`${id} lines must be linestring geometry`);
     }
     validateSinglePackedView(lines.positions, ['float32x2'], `${id} lines.positions`);
-    validatePackedUint32View(lines.lineOffsets, `${id} lines.lineOffsets`);
+    validateAnalysisIndexView(lines.lineOffsets, `${id} lines.lineOffsets`);
     if (lines.lineOffsets.length < 2) {
       throw new Error(`${id} lines.lineOffsets requires at least one line and a terminal entry`);
     }
@@ -316,8 +316,8 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       pieces.sourceFeatureRows !== undefined,
       'pieces.sourceFeatureRows is required'
     );
-    validatePackedUint32View(pieces.sourceFeatureRows, `${id} pieces.sourceFeatureRows`);
-    validatePackedUint32View(pieces.geometry.lineOffsets, `${id} pieces.geometry.lineOffsets`);
+    validateAnalysisIndexView(pieces.sourceFeatureRows, `${id} pieces.sourceFeatureRows`);
+    validateAnalysisIndexView(pieces.geometry.lineOffsets, `${id} pieces.geometry.lineOffsets`);
     validateSinglePackedView(
       pieces.geometry.positions,
       ['float32x2'],
@@ -404,7 +404,7 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       throw new Error(`${id} pieces.geometry.positions must be non-empty`);
     }
     if (pieces.vertexSourceEdges) {
-      validatePackedUint32View(pieces.vertexSourceEdges, `${id} pieces.vertexSourceEdges`);
+      validateAnalysisIndexView(pieces.vertexSourceEdges, `${id} pieces.vertexSourceEdges`);
       if (pieces.vertexSourceEdges.length !== this.vertexCapacity) {
         throw new Error(
           `${id} pieces.vertexSourceEdges length must equal pieces.geometry.positions length`
@@ -421,7 +421,7 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       ['status.uncertainCount', props.output.status?.uncertainCount]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
         if (view.length < 1) {
           throw new Error(`${id} ${name} must contain one uint32 row`);
         }

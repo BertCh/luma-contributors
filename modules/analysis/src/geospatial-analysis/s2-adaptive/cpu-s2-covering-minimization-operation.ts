@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -126,9 +126,19 @@ function normalizeCells(cells: Cell[], maximumMarker: bigint): Cell[] {
 }
 
 function coarsenCells(cells: Cell[], maximumMarker: bigint, maximumCellCount: number): Cell[] {
+  if (cells.length <= maximumCellCount) return cells;
+  // A deeper cell has a smaller marker. Skip all levels below the deepest cell.
+  let smallestMarker = maximumMarker;
+  for (const cell of cells) {
+    if (cell.marker < smallestMarker) smallestMarker = cell.marker;
+  }
   // At each depth, active descendants of one parent form a contiguous run. Use
   // deepest groups first and ascending parent ID within that depth.
-  for (let marker = 4n; marker <= maximumMarker && cells.length > maximumCellCount; marker <<= 2n) {
+  for (
+    let marker = smallestMarker << 2n;
+    marker <= maximumMarker && cells.length > maximumCellCount;
+    marker <<= 2n
+  ) {
     const next: Cell[] = [];
     let count = cells.length;
     let start = 0;
@@ -294,7 +304,7 @@ export type CPUS2CoveringMinimizationOperationProps = S2CoveringMinimizationOpti
 };
 
 /** Bounded CPU minimization stage for a cap, polygon or caller-supplied S2 cell union. */
-export class CPUS2CoveringMinimizationOperation extends GPUCPUOperation {
+export class CPUS2CoveringMinimizationOperation extends CPUAnalysisOperation {
   constructor(inputProps: CPUS2CoveringMinimizationOperationProps) {
     const options = prepareOptions(inputProps);
     const {id, maximumCellCount} = options;
@@ -329,9 +339,9 @@ export class CPUS2CoveringMinimizationOperation extends GPUCPUOperation {
       id,
       inputs: input,
       outputs: {
-        [names.minimizedCells]: gpuGraph.vector('uint32x2', {length: maximumCellCount}),
+        [names.minimizedCells]: {type: 'vector', format: 'uint32x2', length: maximumCellCount},
         ...Object.fromEntries(
-          STATUS_FIELDS.map(field => [status[field], gpuGraph.vector('uint32', {length: 1})])
+          STATUS_FIELDS.map(field => [status[field], {type: 'vector', format: 'uint32', length: 1}])
         )
       },
       execute({inputs}) {

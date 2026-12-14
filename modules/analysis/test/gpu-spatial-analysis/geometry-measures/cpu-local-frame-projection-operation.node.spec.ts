@@ -3,12 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {
-  GPUCommandGraph,
-  GPUGraph,
-  GPUGraphCompiler,
-  GPUUploadOperation
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GPUGraph, GPUGraphCompiler, gpuUpload} from '@luma.gl/graph/api';
 import {createGPULocalFrame} from '../../../src/analysis-core/contracts/local-frame';
 import {
   computeLocalFrameProjectionOnCPU,
@@ -39,13 +34,11 @@ it('rejects a float32x2 vector declared as uint32x4 in either projection form', 
   const gpu = new GPULocalFrameProjectionOperation(props);
   const positions = {format: 'float32x2' as const, values: Float32Array.of(0, 0)};
   const program = new GPUGraph()
-    .add(
-      new GPUUploadOperation({
-        output: 'positions',
-        format: positions.format,
-        data: positions.values
-      })
-    )
+    .add(gpuUpload, {
+      output: 'positions',
+      format: positions.format,
+      data: positions.values
+    })
     .add(gpu);
   const device = createNullWebGPUDevice();
   try {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {createRecipeKernelNode, getRecipeView} from '../../recipes/expansion-recipe-utils';
 import type {GPUSegregationCounterfactualTablesProps} from './gpu-segregation-counterfactual-tables';

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPURasterFillNoData} from '../../src/raster-analysis/gpu-raster-fill-nodata';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {compileProjectionProgram} from '@luma.gl/graph/gpu-project';
 import {expect, it, vi} from 'vitest';
@@ -134,6 +135,30 @@ it.each([
       expect(() => create(invalidPolicy)).toThrow(
         `reprojection noDataPolicy must be propagate, ignore (got ${invalidPolicy})`
       );
+    }
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it.each([
+  0, 0.5, 1
+])('rank %s only allocates private sample storage for interior quantiles', quantile => {
+  const {graph, props} = createCase();
+  try {
+    const contributor = new GPURasterRankFilter({
+      ...props,
+      grid: props.sourceGrid,
+      radius: 8,
+      quantile
+    });
+    const source = getParsedKernelSources(contributor.getCommandNodes(graph)).get(props.id);
+    expect(source).toBeDefined();
+    if (quantile === 0.5) {
+      expect(source).toContain('var samples: array<f32, 289>');
+    } else {
+      expect(source).not.toContain('var samples:');
+      expect(source).toContain('var extremum');
     }
   } finally {
     graph.device.destroy();
@@ -573,6 +598,63 @@ it('checks the affine parameter binding before allocating source scratch', () =>
     expect(allocations).not.toHaveBeenCalled();
   } finally {
     contributor.destroy();
+    graph.device.destroy();
+  }
+});
+
+it('rank and fill borrow packed masked bands, but still validate conversion inputs', () => {
+  const {graph, props, count} = createCase();
+  try {
+    const grid = props.sourceGrid;
+    const input = {...props.input, validity: createTransientView(graph, 'mask', 'uint32', count)};
+    const output = {
+      ...props.output,
+      filled: createTransientView(graph, 'filled', 'uint32', count),
+      status: {}
+    };
+    const create = [
+      (band: GPURasterBand) =>
+        new GPURasterRankFilter({grid, input: band, radius: 1, output: props.output}),
+      (band: GPURasterBand) =>
+        new GPURasterFillNoData({grid, input: band, maximumDistance: 1, output})
+    ];
+    for (const build of create) {
+      expect(build(input).getCommandNodes(graph)).toHaveLength(1);
+      expect(build({...input, scale: 2}).getCommandNodes(graph).length).toBeGreaterThan(1);
+      expect(() => build({...input, offset: 1e100})).toThrow(/input.offset/);
+      expect(() =>
+        build({
+          ...input,
+          validity: graph.createDataView(input.validity.buffer, {format: 'uint32', length: 1})
+        })
+      ).toThrow(/validity/);
+    }
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('fill keeps the validated grid and destination maps and rejects unwritten status views', () => {
+  const {graph, props, count} = createCase(2, 1);
+  try {
+    const grid = props.sourceGrid;
+    const filled = createTransientView(graph, 'filled', 'uint32', count);
+    const invalidCount = createTransientView(graph, 'invalid', 'uint32', 1);
+    const output = {...props.output, filled, status: {invalidCount}};
+    const settings = {id: 'fill', grid, input: props.input, maximumDistance: 1, output};
+    const status = {invalidCount, complete: createTransientView(graph, 'complete', 'uint32', 1)};
+    expect(() => new GPURasterFillNoData({...settings, output: {...output, status}})).toThrow(
+      /^fill output\.status\.complete/
+    );
+    const contributor = new GPURasterFillNoData(settings);
+    grid.width = 99;
+    output.filled = output.validity;
+    output.status.invalidCount = filled;
+    expect(contributor.props.grid.width).toBe(2);
+    expect(contributor.props.output.filled).toBe(filled);
+    expect(contributor.props.output.status.invalidCount).toBe(invalidCount);
+    expect(() => contributor.getCommandNodes(graph)).not.toThrow();
+  } finally {
     graph.device.destroy();
   }
 });

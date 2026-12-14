@@ -8,14 +8,11 @@ import {validateNetworkLouvainBindings} from './network-louvain-bindings';
 import {gateNetworkLouvainPrimitive} from './network-louvain-dispatch';
 import {
   createTransientView,
-  GPUSort,
-  GPUScan,
-  GPUGather,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort, GPUScan, GPUGather, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   validateCapacity,
   validateRequirement,

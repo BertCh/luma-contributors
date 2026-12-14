@@ -3,13 +3,13 @@
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -375,9 +375,7 @@ writeDirectionSamples(index, vec4f(segmentTransmittance, sampleWeight, incidence
   const buffers = new Map<unknown, string>();
   for (const [name, view] of Object.entries(destinations)) {
     if (!view) continue;
-    const buffer = view.buffer.defaultBuffer
-      ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-      : view.buffer;
+    const buffer = getGraphViewPhysicalBufferIdentity(view);
     validateRequirement(
       id,
       !buffers.has(buffer),
@@ -393,7 +391,7 @@ writeDirectionSamples(index, vec4f(segmentTransmittance, sampleWeight, incidence
     captured.countInvalidSceneRows && !sceneInvalidCount && ray.rowCount
   );
   const targetNodeCount = pairCount
-    ? ray.estimatedCommandNodeCount + 3 + Number(Boolean(normals)) + MAXIMUM_REDUCTION_NODES
+    ? ray.estimatedCommandNodeCount + 2 + Number(Boolean(normals)) + MAXIMUM_REDUCTION_NODES
     : ray.estimatedCommandNodeCount;
   const estimatedCommandNodeCount =
     targetNodeCount +
@@ -525,13 +523,13 @@ export function getSplatDirectionTransmittanceNodes<Parameters>(
       : [];
   if (plan.classifyScene) {
     validateScratch('scene invalid flags', ray.rowCount * 4);
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       id,
       ray.rowCount,
       getAutomaticWGSLKernelWorkgroupSize(ray.rowCount),
       limit
     );
-    getBoundedDispatchLayout(id, ray.rowCount, 256, limit);
+    planAnalysisDispatch(id, ray.rowCount, 256, limit);
   }
   if (!pairCount) {
     validateCapacity(
@@ -565,12 +563,12 @@ export function getSplatDirectionTransmittanceNodes<Parameters>(
     graph.device.limits.maxStorageBuffersPerShaderStage,
     'maxStorageBuffersPerShaderStage'
   );
-  getBoundedDispatchLayout(`${id} target-direction pairs`, pairCount, 32, limit);
+  planAnalysisDispatch(`${id} target-direction pairs`, pairCount, 32, limit);
   for (const count of [pairCount, targetCount, ray.hasCandidates ? ray.rowCount : 1]) {
-    getBoundedDispatchLayout(id, count, getAutomaticWGSLKernelWorkgroupSize(count), limit);
+    planAnalysisDispatch(id, count, getAutomaticWGSLKernelWorkgroupSize(count), limit);
   }
   // GPUReduction's first level produces a partial per group and later levels only shrink.
-  getBoundedDispatchLayout(`${id} diagnostic rows`, targetCount, 256, limit);
+  planAnalysisDispatch(`${id} diagnostic rows`, targetCount, 256, limit);
   validateScratch('target-direction sample scratch', pairCount * PAIR_WORDS * 4);
   validateScratch('target diagnostic scratch', targetCount * 4);
   validateScratch('ray grid metadata scratch', 32);

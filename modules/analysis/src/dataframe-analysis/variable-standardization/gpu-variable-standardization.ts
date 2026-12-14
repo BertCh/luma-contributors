@@ -4,14 +4,14 @@
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
-  GPUReduction,
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   getGraphViewChunks,
   validateGraphOutputsDisjointFromInputs,
@@ -181,7 +181,7 @@ export class GPUVariableStandardization implements GPUCommandNodeProducer {
     );
     for (const [values] of spans) {
       if (values.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           values.length,
           WORKGROUP_SIZE,
@@ -190,7 +190,7 @@ export class GPUVariableStandardization implements GPUCommandNodeProducer {
     }
     const totalLength = props.values.length;
     if (totalLength > 0)
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         totalLength,
         WORKGROUP_SIZE,

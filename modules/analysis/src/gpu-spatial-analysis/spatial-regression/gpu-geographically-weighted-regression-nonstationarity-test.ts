@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUScan,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUApproximationStatusPort} from '../../analysis-core/contracts/status';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {

@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createContributorTransientView} from '../kernels/contributor-transient-view';
 import {
   validateCommandNodeBudget,

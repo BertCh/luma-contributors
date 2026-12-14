@@ -8,14 +8,14 @@ import {
   getOverlayOutputViews
 } from './overlay-storage-validation';
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {validateRingAssemblyDimensions} from '../../analysis-core/ring-assembly/ring-assembly-dimensions';
 import {validateOverlayOptions} from './overlay-input-validation';
 import {
   resolveGPUSpatialContext,
   resolveGPUSecondarySpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph} from '@luma.gl/graph/api';
 
 import {
   validateGraphViewsBelongToGraph,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPUContributorOperation,
   type GPUContributorOperationViewGetter
@@ -438,7 +439,7 @@ export function createSpatialPredicateJoinOperation(
 /** CPU twin of the internal predicate adapter, including the same candidate budget. @internal */
 export function createCPUSpatialPredicateJoinOperation(
   input: SpatialPredicateJoinOperationProps
-): GPUCPUOperation {
+): CPUAnalysisOperation {
   const {
     id,
     left: originalLeft,
@@ -477,15 +478,10 @@ export function createCPUSpatialPredicateJoinOperation(
     how,
     output
   });
-  return new GPUCPUOperation({
+  return new CPUAnalysisOperation({
     id: operation.id,
     inputs: operation.inputs,
-    outputs: Object.fromEntries(
-      Object.values(operation.outputs).map(output => [
-        output.value,
-        gpuGraph.vector(output.format, {length: output.length})
-      ])
-    ),
+    outputs: getContributorOutputDeclarations(operation.outputs),
     execute({inputs}) {
       const readScalar = (port: string): number => {
         const values = getCPUOperationUint32Rows(operation.id, inputs, port);
@@ -606,20 +602,15 @@ export function createNearestFeatureJoinOperation(
 /** CPU twin of the internal planar nearest adapter; minimum over all parts on both sides. @internal */
 export function createCPUNearestFeatureJoinOperation(
   input: NearestFeatureJoinOperationProps
-): GPUCPUOperation {
+): CPUAnalysisOperation {
   const {id, queries: originalQueries, features: originalFeatures, output} = input;
   const queries = snapshotGeometry(id ?? 'nearest-feature-join-operation', originalQueries, 0),
     features = snapshotGeometry(id ?? 'nearest-feature-join-operation', originalFeatures, 0);
   const operation = createNearestFeatureJoinOperation({id, queries, features, output});
-  return new GPUCPUOperation({
+  return new CPUAnalysisOperation({
     id: operation.id,
     inputs: operation.inputs,
-    outputs: Object.fromEntries(
-      Object.values(operation.outputs).map(output => [
-        output.value,
-        gpuGraph.vector(output.format, {length: output.length})
-      ])
-    ),
+    outputs: getContributorOutputDeclarations(operation.outputs),
     execute({inputs}) {
       const result = computeNearestFeatureJoinOnCPU(
         readGeometry(operation.id, 'queries', queries, inputs),

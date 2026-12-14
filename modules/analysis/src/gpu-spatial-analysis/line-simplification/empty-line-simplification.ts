@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {
-  GPUGraphPrimitive,
+  GPUGraphCommandProducer as GPUGraphPrimitive,
   GPUGraphVectorFormat,
   GPUCommandGraph,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext

@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {createSourceFile, isExportDeclaration, isNamedExports, ScriptTarget} from 'typescript';
 import {expect, expectTypeOf, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUNetworkCostMatrixOperation,
   MAXIMUM_PATH_OUTPUT_ROW_COUNT,

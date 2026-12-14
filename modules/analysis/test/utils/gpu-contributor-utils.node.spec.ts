@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, GPUMask, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
+import {GPUMask} from '@luma.gl/graph/gpu-primitives';
 import {expect, test} from 'vitest';
 import {
   captureGraphCommandNodes,
@@ -13,8 +14,8 @@ import {
   validateGraphOutputsDisjointFromInputs,
   validateCompactOutput
 } from '../../src/analysis-core/kernels/gpu-contributor-utils';
-import {type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {GPUPairwisePointDistance} from '@luma.gl/graph/geospatial';
+import {type GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
+import {GPUPairwisePointDistance} from '@luma.gl/graph/gpu-geospatial';
 import {createNullWebGPUDevice} from './gpu-contributor-test-utils';
 import * as analysisCore from '../../src/analysis-core/index';
 import {validateNetworkOutputsDisjointFromInputs} from '../../src/gpu-network/network-view-utils';

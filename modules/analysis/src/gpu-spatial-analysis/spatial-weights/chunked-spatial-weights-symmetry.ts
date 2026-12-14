@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUChunkedSpatialWeights} from './gpu-chunked-spatial-weights';

@@ -10,8 +10,8 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUSpatialPanelLagMaximumLikelihood} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-panel-lag-maximum-likelihood';
 
 // NumPy SVD / dense Gaussian information in panel-lag-pack.oracle.py, on original inputs.

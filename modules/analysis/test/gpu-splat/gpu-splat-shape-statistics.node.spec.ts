@@ -4,7 +4,11 @@
 
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUSplatShapeStatistics,
   GPU_SPLAT_SHAPE_STATISTICS_MAXIMUM_ROWS,

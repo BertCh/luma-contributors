@@ -35,7 +35,7 @@ it('suppresses invalidated staypoint row contents before reading indices', () =>
   }
 });
 
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {CPUMobilityIndicatorsOperation} from '../../../src/gpu-spatial-analysis/trajectory-mobility/cpu-mobility-indicators-operation';
 function vector(
   format: 'float32' | 'float32x2' | 'uint32',

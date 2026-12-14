@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphBufferHandle} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphBufferHandle as GraphBufferHandle} from '@luma.gl/graph/api';
 import type {GLTFWithBuffers} from '@loaders.gl/scene/gltf';
 import type {GPUIndexedMeshPort} from '../../../src/analysis-core/representation-contract/gpu-indexed-mesh';
 import {MESH_GEOMETRY_STATUS_FIELDS} from '../../../src/geospatial-analysis/mesh-io/mesh-io-buffer';

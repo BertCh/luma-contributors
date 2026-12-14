@@ -18,14 +18,13 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUGridIndex,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {

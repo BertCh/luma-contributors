@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUFlagOffsets, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUFlagOffsets} from '@luma.gl/graph/gpu-primitives';
 import type {GPUParquetDecodedPage, GPUParquetFixedPageValues} from '@luma.gl/graph/gpu-parse';
 import {
   createFillNode,

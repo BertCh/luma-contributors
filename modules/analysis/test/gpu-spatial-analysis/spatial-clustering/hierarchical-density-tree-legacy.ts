@@ -4,7 +4,11 @@
 
 // Frozen pre-parallelization GPU kernels, used only by the same-run parity / A/B spec.
 // The cluster record stride follows the current private layout (birth, parent, point count).
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import type {HierarchicalDensityShape} from '../../../src/gpu-spatial-analysis/spatial-clustering/hierarchical-density-clustering-kernels';
 const OPERATION = 'HierarchicalDensitySerialReference';

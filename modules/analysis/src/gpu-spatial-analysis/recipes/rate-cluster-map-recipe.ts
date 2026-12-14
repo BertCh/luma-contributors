@@ -7,7 +7,7 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {addPreparedRecipe, writeRecipeParameters} from './prepared-recipe';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUParameterBuffer,
   validateCapacity,

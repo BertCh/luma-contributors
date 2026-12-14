@@ -18,8 +18,8 @@ import {
   GPUCommandGraph,
   createTransientView,
   getViewBindingRange,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {createGoldenSectionIntervalNodes} from '../../../src/gpu-spatial-analysis/spatial-regression/gwr-golden-section-nodes';
 import {
   createWGSLKernelNode,

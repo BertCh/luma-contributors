@@ -11,17 +11,17 @@ import {
 } from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {writeRasterGridPrefix} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
 import {getGPURasterRelaxationContinuationStateLength} from '../../raster-analysis/cost-distance/raster-relaxation';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -211,7 +211,7 @@ function validateTerrainFlowOutputAliasing(id: string, props: GPUTerrainFlowSnap
       if (!first || !second || first.buffer !== second.buffer) {
         continue;
       }
-      if (doGraphDataViewsOverlap(first, second)) {
+      if (analysisViewsOverlap(first, second)) {
         throw new Error(
           `${id} outputs must not share buffers with overlapping byte ranges (${firstName} and ${secondName})`
         );

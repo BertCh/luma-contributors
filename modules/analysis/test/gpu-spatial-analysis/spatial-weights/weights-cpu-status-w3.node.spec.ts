@@ -66,7 +66,7 @@ it('STA-01 composes intact CPU results and honors each named loss cause', () => 
 });
 
 import {getWeightsLossSources} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights-loss';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 it('CPL-03 refuses negative-only reads and separately collects positive certificates', () => {
   const device = createNullWebGPUDevice();

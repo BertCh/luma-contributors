@@ -14,10 +14,10 @@ import {
 } from '../../analysis-core/contracts/spherical-limits';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext

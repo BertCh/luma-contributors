@@ -37,7 +37,8 @@ test('ENT-03 / B2: recorder describes selected compilations across ESM/CommonJS,
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {NullDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, createTransientView, createGPUComputeCommandNode} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
+
 const esm = await import('./records.mjs');
 const cjs = createRequire(import.meta.url)('./records.cjs');
 for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
@@ -89,12 +90,12 @@ for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
   });
   declareUnusedScale();
   assert.ok(writer.getWGSLKernelNodeRecord(graph, 'scale').body.includes('let unused = index;'));
-  graph.add(createGPUComputeCommandNode({
+  graph.add({type:'compute',
     id: 'custom', workload: {operation: 'Custom', commandCount: 1},
     kernel: {source: '@compute @workgroup_size(1) fn customEntry() {}', entryPoint: 'customEntry',
       workgroupSize: [1, 1, 1], bindings: []},
     compile: () => ({encode() {}})
-  }));
+  });
   writer.createWGSLKernelNode(graph, {
     id: 'custom', operation: 'UnselectedCustomCandidate', invocationCount: 1,
     bindings: [{name: 'unusedOutput', view: offsets, type: 'u32', access: 'read_write'}],

@@ -11,17 +11,19 @@ import {
   validateMaskedRegistrationProps,
   validateRegistrationWritableViews
 } from './raster-masked-registration';
+import {GPUFFT2D} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUFFT2D,
-  GPU_FFT2D_MAX_DIMENSION,
-  GPU_FFT2D_MIN_DIMENSION,
-  getGPUFFT2DSupport,
+  MAXIMUM_TRANSFORM_SIDE,
+  MINIMUM_TRANSFORM_SIDE,
+  getAnalysisTransformSupport
+} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding,
@@ -48,8 +50,8 @@ import {
 
 export {MAXIMUM_MASKED_REGISTRATION_DIMENSION} from './raster-masked-registration';
 
-/** Periodic mode FFT side length, the published `GPU_FFT2D_MAX_DIMENSION`. */
-export const MAXIMUM_PERIODIC_REGISTRATION_DIMENSION = GPU_FFT2D_MAX_DIMENSION;
+/** Periodic mode FFT side length, the published `MAXIMUM_TRANSFORM_SIDE`. */
+export const MAXIMUM_PERIODIC_REGISTRATION_DIMENSION = MAXIMUM_TRANSFORM_SIDE;
 /** Subpixel refinement window: (2 * ceil(factor / 2) + 1) squared candidates are scored per peak, so the factor bounds that dense window. */
 export const MAXIMUM_REGISTRATION_UPSAMPLE_FACTOR = 32;
 
@@ -234,7 +236,7 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
         this.id,
         name,
         dimension,
-        GPU_FFT2D_MIN_DIMENSION,
+        MINIMUM_TRANSFORM_SIDE,
         MAXIMUM_PERIODIC_REGISTRATION_DIMENSION
       );
     }
@@ -567,7 +569,7 @@ function getRegistrationFFTNodes<Parameters>(
   id: string,
   transform: GPUFFT2D
 ): readonly GPUCommandNode<Parameters>[] {
-  const support = getGPUFFT2DSupport(graph.device, transform.props);
+  const support = getAnalysisTransformSupport(graph.device, transform.props);
   validateRequirement(
     id,
     support.supported,

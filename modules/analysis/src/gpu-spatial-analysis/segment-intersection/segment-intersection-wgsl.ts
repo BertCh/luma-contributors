@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {getStorageBindingElementLimit} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPU_SEGMENT_INTERSECTION_KIND, GPU_SEGMENT_NONE} from './segment-intersection-types';
 

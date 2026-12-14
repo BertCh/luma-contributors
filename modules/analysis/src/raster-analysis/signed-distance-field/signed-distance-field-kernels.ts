@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUBVH,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
 import {
   EXACT_ORIENTATION_MAGNITUDE_WGSL,
   EXACT_ORIENTATION_WGSL

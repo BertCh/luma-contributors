@@ -4,7 +4,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GraphDataView, type GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {

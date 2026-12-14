@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {runInNewContext} from 'node:vm';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPURasterWaveletTransform} from '../../../src/raster-analysis/wavelet-transform/index';
 import {

@@ -4,15 +4,13 @@
 
 import {
   createTransientView,
-  GPUCompaction,
-  GPUFlagOffsets,
-  GPUGroupAggregation,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUFlagOffsets, GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createFillNode, createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getGPUGridIndexMaximumCellCount,

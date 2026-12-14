@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUFuzzyContiguity} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-fuzzy-contiguity';
 import {GPUIslandAttachment} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment';
 import {GPULatticeWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-lattice-weights';

@@ -3,7 +3,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {readScikitLearnForestModel} from '../../../src/dataframe-analysis/forest-inference/index';
 import {getGPURasterMaskPolygonsParameterValues} from '../../../src/raster-analysis/mask-polygons/index';

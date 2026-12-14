@@ -2,24 +2,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type BindingDeclaration} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type BindingDeclaration} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
+  createKernelBindingResolver,
   isRecordingWGSLKernelNodes,
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord
 } from './wgsl-kernel-nodes';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from './analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   GRAPH_CHUNK_MAXIMUM_ROW_COUNT,
   validateGraphChunkBindingRanges,
@@ -183,7 +183,7 @@ export const GRAPH_CHUNK_GROUP_MAXIMUM_STORAGE_BINDING_COUNT = 32;
 export const GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET = 36;
 /** Default independent-row kernels use the standard WebGPU 256-thread workgroup. */
 const GRAPH_CHUNK_GROUP_WORKGROUP_SIZE = 256;
-/** Published getBoundedDispatchLayout requires a power-of-two workgroup greater than one. */
+/** Published planAnalysisDispatch requires a power-of-two workgroup greater than one. */
 const GRAPH_CHUNK_GROUP_MINIMUM_WORKGROUP_SIZE = 2;
 
 /** Immutable node metadata uploaded to a node-owned uniform, never shader/pipeline constants. */
@@ -337,7 +337,7 @@ export function createGraphChunkGroupKernelNode<Parameters>(
     validateCapacity(description.id, `parameterValues[${parameterIndex}]`, value, 0);
     values[GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET + parameterIndex] = value;
   }
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     description.id,
     description.invocationCount,
     workgroupSize,
@@ -411,7 +411,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
   });
   let record = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
   if (record) registerWGSLKernelNodeRecord(graph, record);
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: description.id,
     condition: description.condition,
     kernel: kernelDescription,
@@ -457,26 +458,17 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
         parameters.destroy();
         throw error;
       }
+      const resolveBindings = createKernelBindingResolver(description.bindings, [], {
+        graphChunkGroupParameters: {buffer: parameters, offset: 0, size: values.byteLength}
+      });
       return {
-        encode: ({computePass, getBuffer}) =>
-          kernel.dispatch(computePass, {
-            bindings: Object.fromEntries([
-              ...description.bindings.map(binding => [
-                binding.name,
-                getViewBinding(binding.view, getBuffer)
-              ]),
-              [
-                'graphChunkGroupParameters',
-                {buffer: parameters, offset: 0, size: values.byteLength}
-              ]
-            ]),
-            ...layout
-          }),
+        encode: context =>
+          kernel.dispatch(context.computePass, {bindings: resolveBindings(context), ...layout}),
         destroy: () => {
           kernel.destroy();
           parameters.destroy();
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

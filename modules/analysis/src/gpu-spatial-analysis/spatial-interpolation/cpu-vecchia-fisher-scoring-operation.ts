@@ -12,7 +12,8 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 
 import {snapshotVecchiaFisherScoringOperationProps} from './interpolation-operation-snapshots';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -204,7 +205,7 @@ export function computeVecchiaFisherScoringOnCPU(
 }
 
 /** CPU Fisher evaluation without the GPU-only conditioning capacity. */
-export class CPUVecchiaFisherScoringOperation extends GPUCPUOperation {
+export class CPUVecchiaFisherScoringOperation extends CPUAnalysisOperation {
   constructor(props: VecchiaFisherScoringOperationProps) {
     props = snapshotVecchiaLossProps(props, snapshotVecchiaFisherScoringOperationProps);
     const id = props.id ?? 'vecchia-fisher-scoring';
@@ -213,12 +214,7 @@ export class CPUVecchiaFisherScoringOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         validateRequirement(

@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
-import {GPUCommandGraph, GraphVectorView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {expect, it, vi} from 'vitest';
 import {
@@ -333,9 +337,9 @@ it('VAL-01 names the wrong values format and custom instance before interpreting
 
 it('ENT-02 captures cross-format vector status identity without freezing GPU resources', () => {
   const require = createRequire(import.meta.url);
-  const common = require('@luma.gl/graph/gpu-core') as typeof import('@luma.gl/graph/gpu-core');
+  const common = require('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api');
   const device = createNullWebGPUDevice();
-  const status = new common.GraphVectorView({
+  const status = new common.GPUGraphVectorView({
     id: 'foreign',
     name: 'foreign',
     format: 'uint32',
@@ -481,12 +485,12 @@ void invalidDomainFixtures;
 
 it('ENT-02 selects ordered chunks from an actual CommonJS vector in an ESM predictor', () => {
   const common = createRequire(import.meta.url)(
-    '@luma.gl/graph/gpu-core'
-  ) as typeof import('@luma.gl/graph/gpu-core');
-  expect(common.GraphVectorView).not.toBe(GraphVectorView);
+    '@luma.gl/graph/api'
+  ) as typeof import('@luma.gl/graph/api');
+  expect(common.GPUGraphVectorView).not.toBe(GraphVectorView);
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const queries = new common.GraphVectorView({
+  const queries = new common.GPUGraphVectorView({
     id: 'queries',
     name: 'queries',
     format: 'float32x2',

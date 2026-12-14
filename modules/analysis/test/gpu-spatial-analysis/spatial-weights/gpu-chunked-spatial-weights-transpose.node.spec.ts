@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, getViewBindingRange, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, getViewBindingRange, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   GPUChunkedSpatialWeightsTranspose,

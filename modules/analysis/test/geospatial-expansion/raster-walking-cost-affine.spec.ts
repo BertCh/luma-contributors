@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CPURasterWalkingCostOperation} from '../../src/raster-analysis/cost-distance/cpu-raster-walking-cost-operation';
 import {GPURasterWalkingCostOperation} from '../../src/raster-analysis/cost-distance/gpu-raster-walking-cost-operation';

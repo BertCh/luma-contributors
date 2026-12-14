@@ -13,11 +13,11 @@ import {
   createTransientView,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {
   GPUCardinalityPort,
   GPUOverflowStatusPort
@@ -26,7 +26,7 @@ import {
   createGroupStatisticsKernelNode,
   GROUP_DISPATCH_PARAMETER_BYTE_LENGTH
 } from './group-statistics-kernel';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   getGraphViewChunks,
   getStorageBindingElementLimit,
@@ -255,7 +255,7 @@ export type GPUGroupStatisticsProps<
   keyCount?: number;
   /** Zero to four value columns. */
   columns: readonly GPUGroupStatisticsColumn<Values>[];
-  /** `'sample'` (n - 1, default, as d3 and kepler) or `'population'` (n). Stdev and z-scores follow it. */
+  /** `'sample'` (n - 1, default, as in d3) or `'population'` (n). Stdev and z-scores follow it. */
   variance?: 'sample' | 'population';
   /**
    * Per-frame quantile fractions in [0, 1], `P` entries; a fraction that is NaN or outside
@@ -371,7 +371,7 @@ type GroupStatisticsSnapshot<Props extends GPUGroupStatisticsProps<GroupKeyRows,
   >;
 
 /**
- * Groups rows by a 32- or 64-bit key and computes kepler-style statistics per group and column
+ * Groups rows by a 32- or 64-bit key and computes statistics per group and column
  * entirely on the GPU, into a capacity-bounded table with ascending keys.
  *
  * Statistics: count, sum, mean, minimum, maximum, variance, standard deviation, skewness,
@@ -394,10 +394,10 @@ type GroupStatisticsSnapshot<Props extends GPUGroupStatisticsProps<GroupKeyRows,
  * it after cancellation, preventing overflow of same-sign branches. Groups whose values have
  * binary exponent at most 30 need no scaling. Even powers retain float32 range limits.
  *
- * The official `GPUGroupAggregation` of `@luma.gl/graph/gpu-core` publishes count, sum, mean,
- * minimum and maximum for dense `uint32` keys with float compare-exchange sums. This contributor
- * is separate because it needs sparse and 64-bit keys, order statistics and moments, and sums
- * that do not depend on thread order.
+ * The published `GPUGroupAggregation` of `@luma.gl/graph/gpu-primitives` supplies dense
+ * counts, fixed-order float sums and means, and extrema. This contributor supports sparse
+ * and 64-bit keys, order statistics, moments and fixed-point sums. When a column requests
+ * unique counts without mode, the published count operation aggregates its finite run heads.
  * Order statistics re-sort each requested column by value, then by key, so each group's finite
  * values are ascending; quantiles are direct lookups (`lo + (hi - lo) * frac`, numpy `linear`,
  * the order-statistic policy shared with `GPUColumnQuantiles`: finite values only),

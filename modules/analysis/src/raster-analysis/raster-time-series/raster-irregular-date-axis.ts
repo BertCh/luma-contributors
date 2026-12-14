@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {
+  captureConstructionFields,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveGPUTemporalContext,
   type GPUTemporalContext
@@ -59,26 +62,9 @@ export function captureGPURasterIrregularDateAxis(
     context !== null && typeof context === 'object',
     'dateAxis.temporalContext must describe an irregular Int64 time axis'
   );
-  const temporalContext = captureConstructionFields(context, [
-    'unit',
-    'epoch',
-    'encoding',
-    'timeZone',
-    'axis'
-  ]);
-  const temporalAxis = temporalContext.axis;
-  const capturedAxis =
-    !temporalAxis || typeof temporalAxis !== 'object'
-      ? temporalAxis
-      : temporalAxis.kind === 'regular'
-        ? captureConstructionFields(temporalAxis, ['kind', 'step'])
-        : captureConstructionFields(temporalAxis, ['kind']);
   return Object.freeze({
-    acquisitionTimes: captured.acquisitionTimes,
-    temporalContext: Object.freeze({
-      ...temporalContext,
-      axis: capturedAxis
-    })
+    ...captured,
+    temporalContext: snapshotConstructionTemporalContext(context)
   });
 }
 

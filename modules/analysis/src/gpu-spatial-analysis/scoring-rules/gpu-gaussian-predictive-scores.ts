@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
-  validatePackedView,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {Kernel} from '@luma.gl/graph/api';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -162,7 +162,7 @@ export class GPUGaussianPredictiveScores<
         .map(([name, view]) => [`output.${name}`, view!] as const)
     ] as const) {
       for (const chunk of getGraphViewChunks(view))
-        validatePackedView(chunk, ['float32'], `${id} ${name}`);
+        validateSinglePackedView(chunk, ['float32'], `${id} ${name}`);
     }
     const count = props.means.length;
     validateCapacity(id, 'means.length', count, 1, GRAPH_CHUNK_MAXIMUM_ROW_COUNT);
@@ -340,7 +340,7 @@ fn errorFunction(x: f32) -> f32 {
     };
     if (!this.chunked) return [createWGSLKernelNode(graph, kernelProps)];
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         GAUSSIAN_CHUNK_WORKGROUP_SIZE,
@@ -378,7 +378,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
             ...binding,
             view: chunk.views[binding.name]
           }));
-          return createGPUComputeCommandNode<Parameters>({
+          return {
+            type: 'compute',
             id: `${id}-crps-${chunk.chunkIndex}`,
             workload: {
               operation: 'GPUGaussianPredictiveScores',
@@ -436,7 +437,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
                 destroy: () => kernel.destroy()
               };
             }
-          });
+          } satisfies GPUCommandGraphComputeNode<Parameters>;
         })
     ];
   }

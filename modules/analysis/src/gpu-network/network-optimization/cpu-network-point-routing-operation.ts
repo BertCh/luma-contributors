@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -178,7 +179,7 @@ export function computeNetworkPointRoutingOnCPU(
 }
 
 /** CPU twin; retains turn-order ties, drops GPU storage caps and honors explicit iteration budgets. */
-export class CPUNetworkPointRoutingOperation extends GPUCPUOperation {
+export class CPUNetworkPointRoutingOperation extends CPUAnalysisOperation {
   constructor(props: NetworkPointRoutingOperationProps) {
     const id = props.id ?? 'network-point-routing';
     validateCapacity(id, 'edgeCount', props.edgeCount);
@@ -196,12 +197,7 @@ export class CPUNetworkPointRoutingOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const edgeCosts = getCPUOperationFloat32Rows(id, inputs, 'edgeCosts');
         const queries = getCPUOperationUint32Rows(id, inputs, 'queries', 'uint32x2');

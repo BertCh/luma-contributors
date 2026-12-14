@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {RequireTrajectoryOutput} from '../trajectory-analysis/trajectory-output-choice';
 import {
   validateTrajectoryBindings,
   validateTrajectoryWritableDispatches,
   validateTrajectoryOutputRanges
 } from '../trajectory-analysis/trajectory-binding-validation';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   resolveGPUSpatialContext,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
@@ -16,13 +22,13 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getStorageBindingElementLimit,
@@ -191,10 +197,38 @@ export class GPUTrajectoryPlayhead implements GPUCommandNodeProducer {
   /** Resolved coordinate and metric context; native planar when `props.spatialContext` is omitted. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUTrajectoryPlayheadProps) {
-    this.id = props.id ?? 'trajectory-playhead';
+  constructor(inputProps: GPUTrajectoryPlayheadProps) {
+    const {id, props} = captureContributorProps(inputProps, 'trajectory-playhead', {
+      positions: true,
+      timestamps: true,
+      trackOffsets: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      spatialContext: snapshotConstructionSpatialContext,
+      elevations: true,
+      parameters: true,
+      output: {
+        currentPositions: true,
+        currentElevations: true,
+        headings: true,
+        speeds: true,
+        trackStatus: true,
+        segmentRows: true,
+        segmentFractions: true,
+        activeTracks: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.activeTracks.status'
+            )
+        },
+        drawInstanceCount: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

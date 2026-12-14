@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinGeometry} from './spatial-join-construction-snapshot';
 import {
@@ -24,12 +24,12 @@ export type {
 } from './spatial-join-prepared-planning';
 import {
   createTransientView,
-  GPUBVH,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
 import {
   importGraphBuffer,
   validateCapacity,

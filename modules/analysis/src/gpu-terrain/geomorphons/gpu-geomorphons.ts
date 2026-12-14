@@ -2,24 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
@@ -211,10 +214,20 @@ export class GPUGeomorphons implements GPUCommandNodeProducer {
   /** Row direction the kernel uses: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUGeomorphonsProps) {
-    this.id = props.id ?? 'geomorphons';
+  constructor(inputProps: GPUGeomorphonsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'geomorphons', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      parameters: true,
+      searchRadius: true,
+      skipRadius: true,
+      comparison: true,
+      output: {forms: true, ternary: true, pattern: true, validity: true},
+      cellSizeMode: true,
+      rowDirection: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const skipRadius = props.skipRadius ?? 0;

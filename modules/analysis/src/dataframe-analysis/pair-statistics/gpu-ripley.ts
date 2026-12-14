@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
-  validatePackedUint32View,
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -202,10 +206,26 @@ export class GPURipley implements GPUCommandNodeProducer {
   /** Resolved compile-time rectangle or polygon window. */
   readonly studyWindow: GPUStudyWindow;
 
-  constructor(props: GPURipleyProps) {
-    this.id = props.id ?? 'ripley';
+  constructor(inputProps: GPURipleyProps) {
+    const {id, props} = captureContributorProps(inputProps, 'ripley', {
+      spatialContext: snapshotConstructionSpatialContext,
+      studyWindow: true,
+      positions: true,
+      parameters: true,
+      gridSize: values => Object.freeze([...values] as const),
+      radiusCount: true,
+      mask: true,
+      output: {
+        k: true,
+        l: true,
+        lMinusR: true,
+        pairCorrelation: true,
+        pairCounts: true,
+        radii: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
     this.studyWindow = resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext);
     validatePairStatisticsInputs(id, {...props, parameterLength: GPU_RIPLEY_PARAMETER_LENGTH});
@@ -229,7 +249,7 @@ export class GPURipley implements GPUCommandNodeProducer {
       }
     }
     if (output.pairCounts) {
-      validatePackedUint32View(output.pairCounts, `${id} output.pairCounts`);
+      validateAnalysisIndexView(output.pairCounts, `${id} output.pairCounts`);
       validateRequirement(
         id,
         output.pairCounts.length >= radiusCount,

@@ -6,11 +6,11 @@ import type {GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-ras
 import {validateRasterGrid} from '../raster-band-utils';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import type {
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,

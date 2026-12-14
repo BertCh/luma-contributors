@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getSortedTimeRangeMaximumSearchSteps} from './sorted-range-bounds';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {TIME_WORDS_WGSL} from '../time-window-filter/time-words';

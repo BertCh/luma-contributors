@@ -7,7 +7,7 @@ import {
   GPUCommandGraph,
   gpuGraph,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   computeNetworkTimeRoutingOnCPU,

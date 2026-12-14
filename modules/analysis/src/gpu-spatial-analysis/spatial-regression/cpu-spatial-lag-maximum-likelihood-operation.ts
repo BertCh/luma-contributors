@@ -4,7 +4,8 @@
 
 import {snapshotRegressionOperationProps} from './regression-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -604,7 +605,7 @@ export function computeSpatialLagMaximumLikelihoodOnCPU(
 }
 
 /** CPU whole-CSR twin, with GPU-only size/search caps dropped and identical graph values. */
-export class CPUSpatialLagMaximumLikelihoodOperation extends GPUCPUOperation {
+export class CPUSpatialLagMaximumLikelihoodOperation extends CPUAnalysisOperation {
   constructor(props: SpatialLagMaximumLikelihoodOperationProps) {
     props = snapshotRegressionOperationProps(props);
     validateCompleteRegressionWeights(props.id ?? 'spatial-lag-maximum-likelihood', props.weights);
@@ -627,12 +628,7 @@ export class CPUSpatialLagMaximumLikelihoodOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

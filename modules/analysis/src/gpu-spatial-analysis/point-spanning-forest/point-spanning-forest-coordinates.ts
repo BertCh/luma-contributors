@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createParallelTreeBuilder} from '../../analysis-core/kernels/parallel-merge-tree';
 import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

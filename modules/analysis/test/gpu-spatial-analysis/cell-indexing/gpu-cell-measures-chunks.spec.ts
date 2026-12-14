@@ -10,7 +10,7 @@ import {
 import {s2CellToBoundary, getAngularDistance} from './cell-indexing-oracle';
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   cellArea,
   cellToBoundary,

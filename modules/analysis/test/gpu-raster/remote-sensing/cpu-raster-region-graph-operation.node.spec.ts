@@ -176,6 +176,23 @@ it('matches hand-counted shared edges and distinguishes fixed linkage from adapt
   expect(Array.from(adaptive.weights)).toEqual([NaN, NaN, NaN, NaN, NaN, 3, NaN, 3, NaN]);
 });
 
+it('fixed linkage compares unrounded means even when published weights round to the threshold', () => {
+  // Region 1 has mean 1 + 2^-25, whose float32 representation is exactly 1.
+  const labels = Uint32Array.of(0, 1, 1, 1, 1, 2);
+  const values = Float32Array.of(0, 1, 1, 1, 1 + 2 ** -23, NaN);
+  for (const searchStructure of ['dense', 'boruvka'] as const) {
+    const result = computeRasterRegionGraphOnCPU(labels, values, {
+      ...PROPS,
+      grid: makeGPURasterMetadata({width: 6, height: 1}),
+      searchStructure,
+      mergeThreshold: 1
+    });
+    expect(Array.from(result.weights)).toEqual([NaN, 1, NaN, 1, NaN, NaN, NaN, NaN, NaN]);
+    expect(Array.from(result.mapping)).toEqual([0, 1, 2]);
+    expect(Array.from(result.iterationLimitReached)).toEqual([0]);
+  }
+});
+
 it('excludes background and missing values from means, retaining boundary counts', () => {
   const result = computeRasterRegionGraphOnCPU(
     new Uint32Array([0, 1, 2, 0, 1, 0xffffffff]),

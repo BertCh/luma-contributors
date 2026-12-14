@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {GPUFuzzyContiguity} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-fuzzy-contiguity';
 import {getFuzzyContiguityPairSortNodes} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-fuzzy-contiguity-pair-sort';

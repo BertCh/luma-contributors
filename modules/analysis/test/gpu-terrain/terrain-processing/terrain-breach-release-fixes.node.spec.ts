@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CPUTerrainBreachOperation} from '../../../src/gpu-terrain/terrain-processing/cpu-terrain-breach-operation';
 import {
@@ -56,7 +56,7 @@ it('replays a compiled CPU breach with its original destinations, stride and opt
   });
   const run = async () => {
     const outputs = await compiled.run({inputs});
-    return ['edited', 'pathCells'].map(name => {
+    return (['edited', 'pathCells'] as const).map(name => {
       const vector = outputs[name];
       if (!(vector instanceof CPUVector)) throw new Error(`Expected CPU output ${name}`);
       return Array.from(getCPUVectorRows(vector));

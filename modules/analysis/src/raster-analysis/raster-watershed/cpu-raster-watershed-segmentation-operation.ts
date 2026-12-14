@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -340,7 +340,7 @@ function validateWatershedOptions(
 }
 
 /** CPU twin with binding caller budgets and no GPU flood size or command-node caps. */
-export class CPURasterWatershedSegmentationOperation extends GPUCPUOperation {
+export class CPURasterWatershedSegmentationOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterWatershedSegmentationOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -394,12 +394,14 @@ export class CPURasterWatershedSegmentationOperation extends GPUCPUOperation {
         ...(props.input.validity !== undefined ? {validity: props.input.validity} : {})
       },
       outputs: {
-        [props.output.labels]: gpuGraph.vector('uint32', {
+        [props.output.labels]: {
+          type: 'vector',
+          format: 'uint32',
           length: props.grid.width * props.grid.height
-        }),
-        [props.output.status.converged]: gpuGraph.vector('uint32', {length: 1}),
+        },
+        [props.output.status.converged]: {type: 'vector', format: 'uint32', length: 1},
         ...(iterationLimitReached !== undefined
-          ? {[iterationLimitReached]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[iterationLimitReached]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

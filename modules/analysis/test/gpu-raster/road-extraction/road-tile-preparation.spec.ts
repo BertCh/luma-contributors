@@ -3,7 +3,8 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, GPUElementwise} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUElementwise} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

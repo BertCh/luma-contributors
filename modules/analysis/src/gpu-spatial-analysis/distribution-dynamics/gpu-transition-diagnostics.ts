@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -205,7 +205,7 @@ export class GPUTransitionDiagnostics implements GPUCommandNodeProducer {
     );
     validateCapacity(id, 'conditionCount', this.conditionCount);
     validateCapacity(id, 'minimumTransitions', this.minimumTransitions, 1, 0xffffffff);
-    validatePackedUint32View(props.counts, `${id} counts`);
+    validateAnalysisIndexView(props.counts, `${id} counts`);
     if (props.counts.length < this.conditionCount * classCount * classCount) {
       throw new Error(`${id} counts is too short`);
     }
@@ -226,7 +226,7 @@ export class GPUTransitionDiagnostics implements GPUCommandNodeProducer {
       }
     }
     if (output.stateSparsity) {
-      validatePackedUint32View(output.stateSparsity, `${id} output.stateSparsity`);
+      validateAnalysisIndexView(output.stateSparsity, `${id} output.stateSparsity`);
       if (output.stateSparsity.length < GPU_TRANSITION_STATE_SPARSITY_LENGTH) {
         throw new Error(`${id} output.stateSparsity is too short`);
       }

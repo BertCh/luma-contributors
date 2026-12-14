@@ -6,10 +6,10 @@ import {createHash} from 'node:crypto';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  GraphTextureView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphTextureView as GraphTextureView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
 import {GPUTerrainHorizon} from '../../../src/gpu-terrain/terrain-illumination/gpu-terrain-horizon';

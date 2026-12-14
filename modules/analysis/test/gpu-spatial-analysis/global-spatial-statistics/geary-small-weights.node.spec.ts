@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {computeGlobalSpatialStatisticsOracle} from './global-spatial-statistics-oracle';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUGlobalSpatialStatistics} from '../../../src/gpu-spatial-analysis/global-spatial-statistics/index';
 import {

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {Device, Resource} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView,
-  GraphTextureHandle,
-  GraphTextureView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  GPUGraphTextureHandle as GraphTextureHandle,
+  GPUGraphTextureView as GraphTextureView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, vi} from 'vitest';
 import {RecipeBuilder} from '../../../src/gpu-spatial-analysis/recipes/recipe-utils';
 
@@ -60,8 +61,9 @@ export function auditRecipeResult<Result extends object>(
     traceProducer(this.contributors[this.contributors.length - 1], this.graph);
     return result;
   });
-  const graphAdd = GPUCommandGraph.prototype.add;
-  vi.spyOn(GPUCommandGraph.prototype, 'add').mockImplementation(function (
+  const graphAdd: (node: import('@luma.gl/graph/api').GPUCommandGraphEntry) => void =
+    GPUCommandGraph.prototype.add;
+  spyOnGraphEntries(GPUCommandGraph.prototype).mockImplementation(function (
     this: GPUCommandGraph,
     producer
   ) {

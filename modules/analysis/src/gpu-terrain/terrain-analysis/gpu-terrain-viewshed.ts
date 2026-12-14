@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainOutputSelection} from '../terrain-illumination/terrain-output-selection';
 
 import {
@@ -16,10 +17,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {
   GPURasterBufferToTexture,
   type GPURasterBand,
@@ -30,7 +31,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateFiniteNumber,
@@ -44,10 +45,13 @@ import {
   type GPURasterExtremaPyramidOutput
 } from '../../raster-analysis/raster-pyramid/index';
 import {
+  captureRasterExtremaPyramid,
   createRasterExtremaPyramidNodes,
   validateRasterExtremaPyramidOutput
 } from '../../raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
@@ -351,10 +355,22 @@ export class GPUTerrainViewshed implements GPUCommandNodeProducer {
   /** Min-max pyramid layout when `traversal` is `'pyramid'`. */
   readonly pyramidLayout?: GPURasterExtremaPyramidLayout;
 
-  constructor(props: GPUTerrainViewshedProps) {
-    this.id = props.id ?? 'terrain-viewshed';
+  constructor(inputProps: GPUTerrainViewshedProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-viewshed', {
+      grid: snapshotRasterGrid,
+      cellSizeMode: true,
+      elevation: captureRasterBand,
+      heightReference: true,
+      observerVerticalDatum: true,
+      elevationVerticalDatum: true,
+      parameters: true,
+      output: {visibility: true, visibilityTexture: true},
+      traversal: true,
+      pyramid: captureRasterExtremaPyramid,
+      toleranceParameters: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     if (
       props.heightReference !== undefined &&
       props.heightReference !== 'ground' &&

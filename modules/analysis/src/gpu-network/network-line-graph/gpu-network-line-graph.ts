@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   resolveGPUSpatialContext,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT
@@ -12,12 +17,12 @@ import {
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -186,11 +191,23 @@ export class GPUNetworkLineGraph implements GPUCommandNodeProducer {
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUNetworkLineGraphProps) {
-    this.id = props.id ?? 'network-line-graph';
+  constructor(inputProps: GPUNetworkLineGraphProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-line-graph', {
+      topology: {offsets: true, neighbors: true, weights: true, nodePositions: true},
+      spatialContext: snapshotConstructionSpatialContext,
+      parameters: true,
+      bannedTurns: true,
+      output: {
+        turnPenalties: true,
+        topology: {offsets: true, neighbors: true, weights: true},
+        arcCount: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['overflow'])
+      }
+    });
+    this.id = id;
     this.props = props;
     validateNetworkWritableViews(this.id, props.output);
-    const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

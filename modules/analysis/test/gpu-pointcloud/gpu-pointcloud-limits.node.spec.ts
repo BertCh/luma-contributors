@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPU_POINT_CLOUD_CHANGE_STATUS_INSUFFICIENT_SUPPORT,
   GPU_POINT_CLOUD_CHANGE_STATUS_INVALID_CORE,

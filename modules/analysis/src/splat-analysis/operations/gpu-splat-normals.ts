@@ -4,11 +4,11 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -228,9 +228,7 @@ function validateOutput(
   const writableBuffers = new Map<unknown, string>();
   for (const [name, view] of Object.entries(outputs)) {
     if (!view) continue;
-    const buffer = view.buffer.defaultBuffer
-      ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-      : view.buffer;
+    const buffer = getGraphViewPhysicalBufferIdentity(view);
     const previous = writableBuffers.get(buffer);
     validateRequirement(
       id,

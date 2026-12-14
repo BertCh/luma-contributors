@@ -12,13 +12,13 @@ import {
 
 import {
   createTransientView,
-  GPUReduction,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -756,13 +756,13 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       if (props.statistic !== 'localGeary') {
         throw new Error(`${id} classes applies to localGeary only`);
       }
-      validatePackedUint32View(props.output.classes, `${id} classes`);
+      validateAnalysisIndexView(props.output.classes, `${id} classes`);
     }
     if (props.output.quadrants) {
       if (props.statistic !== 'localBivariateMoran') {
         throw new Error(`${id} quadrants applies to localBivariateMoran only`);
       }
-      validatePackedUint32View(props.output.quadrants, `${id} quadrants`);
+      validateAnalysisIndexView(props.output.quadrants, `${id} quadrants`);
     }
     resolveStopAfterExceedances(
       id,
@@ -771,7 +771,7 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       props.maximumPermutations
     );
     if (props.output.permutationCounts) {
-      validatePackedUint32View(props.output.permutationCounts, `${id} permutationCounts`);
+      validateAnalysisIndexView(props.output.permutationCounts, `${id} permutationCounts`);
     }
     resolveGPUIslandPolicy(id, props.islands);
     if (props.rowTileSize !== undefined) validateCapacity(id, 'rowTileSize', props.rowTileSize);
@@ -810,13 +810,13 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateLocalPermutationSettings(id, props);
-    validatePackedUint32View(props.output.exceedances, `${id} exceedances`);
+    validateAnalysisIndexView(props.output.exceedances, `${id} exceedances`);
     validateSinglePackedView(props.output.pseudoPValues, ['float32'], `${id} pseudoPValues`);
     if (props.output.observed) {
       validateSinglePackedView(props.output.observed, ['float32'], `${id} observed`);
     }
     if (props.output.significant) {
-      validatePackedUint32View(props.output.significant, `${id} significant`);
+      validateAnalysisIndexView(props.output.significant, `${id} significant`);
     }
     if (props.output.adjustedPValues) {
       validateSinglePackedView(props.output.adjustedPValues, ['float32'], `${id} adjustedPValues`);

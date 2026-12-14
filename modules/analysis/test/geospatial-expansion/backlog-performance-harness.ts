@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {getBenchmarkSettings, getBenchmarkDistribution} from '../utils/benchmark-settings';
 import {GPUMarkedPointStatistics} from '../../src/dataframe-analysis/pair-statistics/gpu-marked-point-statistics';

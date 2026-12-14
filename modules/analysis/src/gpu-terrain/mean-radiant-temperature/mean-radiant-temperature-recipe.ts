@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterCellSizeMode} from '../../analysis-core/contracts/raster-grid';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';

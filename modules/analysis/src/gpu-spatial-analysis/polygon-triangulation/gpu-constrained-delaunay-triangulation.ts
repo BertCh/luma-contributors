@@ -3,12 +3,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUPolygonTriangulation,
   type GPUPolygonTriangulationProps,
@@ -94,8 +99,31 @@ export class GPUConstrainedDelaunayTriangulation implements GPUCommandNodeProduc
   readonly props: GPUConstrainedDelaunayTriangulationProps;
   readonly useParallelFlips: boolean;
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPUConstrainedDelaunayTriangulationProps) {
-    this.id = props.id ?? 'constrained-delaunay';
+  constructor(inputProps: GPUConstrainedDelaunayTriangulationProps) {
+    const {id, props} = captureContributorProps(inputProps, 'constrained-delaunay', {
+      positions: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      maximumWork: true,
+      useZOrderHash: true,
+      largePolygonMethod: true,
+      monotoneMinimumVertices: true,
+      monotoneMaximumVertices: true,
+      maximumFlips: true,
+      flipMethod: true,
+      maximumVerticesPerPolygon: true,
+      output: {
+        indices: true,
+        valid: true,
+        triangleCount: true,
+        triangleOffsets: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['converged'])
+      }
+    });
+    this.id = id;
     this.props = props;
     const polygonCount = props.polygonOffsets.length - 1;
     validateRequirement(

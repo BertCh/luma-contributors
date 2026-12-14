@@ -104,3 +104,23 @@ it('an explicit one-round budget publishes the chain incumbents as incomplete', 
   expect(result.complete[0]).toBe(0);
   expect(result.overflow[0]).toBe(0);
 });
+
+it('reuses sparse distance labels without leaking or duplicating improved targets', () => {
+  const offsets = new Uint32Array(65).fill(5);
+  offsets.set([0, 3, 4]);
+  const topology = {
+    offsets,
+    neighbors: Uint32Array.of(62, 2, 1, 62, 62),
+    weights: Float32Array.of(7, 1, 1, 1, 3)
+  };
+  const result = computeNetworkCostTableOnCPU(
+    {topology, costLimit: Float32Array.of(10)},
+    {capacity: 7}
+  );
+  expect(result.targets).toEqual(Uint32Array.of(0, 1, 2, 62, 1, 62, 2));
+  expect(result.costs).toEqual(Float32Array.of(0, 1, 1, 2, 0, 1, 0));
+  expect(result.offsets.slice(0, 5)).toEqual(Uint32Array.of(0, 4, 6, 7, 7));
+  expect(result.requiredCount[0]).toBe(69);
+  expect(result.overflow[0]).toBe(1);
+  expect(result.converged[0]).toBe(1);
+});

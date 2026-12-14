@@ -2,14 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRasterAlgebraInputBindings} from './raster-algebra-input';
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
+import {
+  captureRasterAlgebraStack,
+  validateRasterAlgebraInputBindings
+} from './raster-algebra-input';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCommandNodeBudget,
@@ -128,10 +137,30 @@ export class GPURasterCellStatistics implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPURasterCellStatisticsProps;
 
-  constructor(props: GPURasterCellStatisticsProps) {
-    this.id = props.id ?? 'raster-cell-statistics';
+  constructor(inputProps: GPURasterCellStatisticsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-cell-statistics', {
+      stack: captureRasterAlgebraStack,
+      grid: snapshotRasterGrid,
+      layerCount: true,
+      cellCount: true,
+      noDataValue: true,
+      mask: true,
+      parameters: true,
+      output: {
+        mean: true,
+        minimum: true,
+        maximum: true,
+        range: true,
+        sum: true,
+        standardDeviation: true,
+        majority: true,
+        minority: true,
+        variety: true,
+        validCount: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {layerCount, cellCount, output} = props;
     validateRasterAlgebraCount(id, 'layerCount', layerCount, 1, MAXIMUM_LAYER_COUNT);
     validateRasterAlgebraCount(id, 'cellCount', cellCount, 0, 0xffffffff);

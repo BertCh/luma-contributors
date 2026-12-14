@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUSplatCoverage,
   getGPUSplatCoverageParameterValues,

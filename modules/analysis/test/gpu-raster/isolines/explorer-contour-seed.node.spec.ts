@@ -9,7 +9,7 @@ import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {computeDistanceFieldOnCPU} from '../distance-field/distance-field-oracle';
 
 // The seed upload precedes layer construction. Keep the explorer's deck.gl version out
-// of the shared Node worker, where other specs use the kepler deck.gl version.
+// of the shared Node worker, where other specs load deck.gl.
 vi.mock('../../../../../examples/deck/spatial-analysis-explorer/spatial-analysis-layers', () => {
   class UnusedLayer {
     constructor() {

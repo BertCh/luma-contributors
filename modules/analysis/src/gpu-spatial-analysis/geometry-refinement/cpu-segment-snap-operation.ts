@@ -8,7 +8,8 @@ import {
 } from '../../analysis-core/operations/compact-host-offsets';
 
 import {canExhaustivelySnap, MAXIMUM_SEGMENT_SNAP_EXHAUSTIVE_WORK} from './gpu-segment-snap';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
@@ -248,7 +249,7 @@ export function computeSegmentSnapOnCPU(
 }
 
 /** CPU segment snap twin; fixed slots and uint32 required-count limits are retained. */
-export class CPUSegmentSnapOperation extends GPUCPUOperation {
+export class CPUSegmentSnapOperation extends CPUAnalysisOperation {
   constructor(props: SegmentSnapOperationProps & {storage?: 'compact' | 'resident-capacity'}) {
     const storage = props.storage;
     props = snapshotSegmentSnapOperationProps(props);
@@ -293,12 +294,7 @@ export class CPUSegmentSnapOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const referencePositions = getCPUOperationFloat32Rows(

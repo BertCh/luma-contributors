@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -175,7 +175,7 @@ export function computeBrownianBridgeUtilizationOnCPU(
 }
 
 /** CPU bridge operation, preferred for small grids; no GPU fix-count or midpoint-count cap. */
-export class CPUBrownianBridgeUtilizationOperation extends GPUCPUOperation {
+export class CPUBrownianBridgeUtilizationOperation extends CPUAnalysisOperation {
   constructor(props: BrownianBridgeUtilizationOperationProps) {
     props = {...props, gridSize: [...props.gridSize], output: {...props.output}};
     const operation = new GPUBrownianBridgeUtilizationOperation(props);
@@ -205,9 +205,11 @@ export class CPUBrownianBridgeUtilizationOperation extends GPUCPUOperation {
       id,
       inputs: operation.inputs,
       outputs: {
-        [props.output.density]: gpuGraph.vector('float32', {
+        [props.output.density]: {
+          type: 'vector',
+          format: 'float32',
           length: props.gridSize[0] * props.gridSize[1]
-        })
+        }
       },
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');

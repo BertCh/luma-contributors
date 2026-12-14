@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGather} from '@luma.gl/graph/gpu-core';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {
   getGPUDenseNetworkControlValues,

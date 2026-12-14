@@ -11,14 +11,14 @@ import {
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {dggs} from '@luma.gl/shaders';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {getUint64LowerBoundShaderModule} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
   createPublishNode,
@@ -334,25 +334,25 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
       ['output.status.requiredCount', output.status.requiredCount]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
         if (view.length < 1) {
           throw new Error(`${id} ${name} must contain one uint32 row`);
         }
       }
     }
     if (props.groups) {
-      validatePackedUint32View(props.groups, `${id} groups`);
+      validateAnalysisIndexView(props.groups, `${id} groups`);
       if (props.groups.length !== rows) {
         throw new Error(`${id} groups length must equal the cell row count`);
       }
     }
-    validatePackedUint32View(output.rows, `${id} output.rows`);
+    validateAnalysisIndexView(output.rows, `${id} output.rows`);
     const capacity = output.rows.length;
     if (capacity < 1) {
       throw new Error(`${id} output capacity must be at least 1`);
     }
     validateSinglePackedView(output.cells, ['uint32x2'], `${id} output.cells`);
-    validatePackedUint32View(output.edgeIndices, `${id} output.edgeIndices`);
+    validateAnalysisIndexView(output.edgeIndices, `${id} output.edgeIndices`);
     validateSinglePackedView(output.endpoints, ['float32x4'], `${id} output.endpoints`);
     validateCapacity(
       id,
@@ -374,7 +374,7 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
       if (!props.groups) {
         throw new Error(`${id} output.groups needs the groups input`);
       }
-      validatePackedUint32View(output.groups, `${id} output.groups`);
+      validateAnalysisIndexView(output.groups, `${id} output.groups`);
       if (output.groups.length !== capacity) {
         throw new Error(`${id} output.groups must have the same length as output.rows`);
       }

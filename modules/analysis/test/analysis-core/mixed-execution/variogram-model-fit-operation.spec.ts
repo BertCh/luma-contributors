@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// A contributor inside a published luma.gl GPUGraph beside GPUCPUOperation stages, and its CPU twin
+// A contributor inside a published luma.gl GPUGraph beside CPUAnalysisOperation stages, and its CPU twin
 // in the same graph: the pilot of dev-docs/contributor-contract.md section 14.
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
+import {gpuGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {getCPUOperationFloat32Rows} from '../../../src/analysis-core/operations/cpu-operation-rows';
@@ -202,7 +203,7 @@ it('CPU stages before and after the GPU fit see its values, and the CPU twin agr
       id: `mixed-${location}`,
       inputs: getInputs(),
       operations: [
-        new GPUCPUOperation({
+        new CPUAnalysisOperation({
           id: 'scale-semivariances',
           inputs: {semivariances: 'semivariances'},
           outputs: {scaled: gpuGraph.vector('float32', {length: BIN_COUNT})},
@@ -218,7 +219,7 @@ it('CPU stages before and after the GPU fit see its values, and the CPU twin agr
         location === 'gpu'
           ? new GPUVariogramModelFitOperation(props)
           : new CPUVariogramModelFitOperation(props),
-        new GPUCPUOperation({
+        new CPUAnalysisOperation({
           id: 'select-model',
           inputs: {parameters: 'parameters'},
           outputs: {best: gpuGraph.vector('float32x4', {length: 1})},

@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   GPUIterationBatch,
-  setGPUComputeDispatchWorkgroups,
-  type GPUCommandNode,
+  type GPUCommandGraphNode as GPUCommandNode,
   type GPUIterationBatchProps,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUParameterBuffer,
   importGraphBuffer,
@@ -551,33 +550,32 @@ export function createCentralityContinuationGraphs(
       views: ReturnType<typeof createViews>,
       continuationWord: GraphDataView<'uint32'>,
       boundary: number
-    ) =>
-      setGPUComputeDispatchWorkgroups(
-        createWGSLKernelNode(graph, {
-          id: `${id}-acknowledge-${boundary}`,
-          operation: 'NetworkCentralityContinuation',
-          variant: 'acknowledge-iteration',
-          invocationCount: 1,
-          bindings: [
-            {name: 'control', view: views.state.control, type: 'u32', access: 'read'},
-            {
-              name: 'boundarySlot',
-              view: getDispatchSlot(graph, views.state, boundary),
-              type: 'u32',
-              access: 'read'
-            },
-            {name: 'signal', view: views.signal, type: 'u32', access: 'read_write'},
-            {name: 'continuationWord', view: continuationWord, type: 'u32', access: 'read_write'}
-          ],
-          body: `let boundary = boundarySlot[boundarySlotOffset + ${FRONTIER_SLOT_ROUND}u];
+    ) => ({
+      ...createWGSLKernelNode(graph, {
+        id: `${id}-acknowledge-${boundary}`,
+        operation: 'NetworkCentralityContinuation',
+        variant: 'acknowledge-iteration',
+        invocationCount: 1,
+        bindings: [
+          {name: 'control', view: views.state.control, type: 'u32', access: 'read'},
+          {
+            name: 'boundarySlot',
+            view: getDispatchSlot(graph, views.state, boundary),
+            type: 'u32',
+            access: 'read'
+          },
+          {name: 'signal', view: views.signal, type: 'u32', access: 'read_write'},
+          {name: 'continuationWord', view: continuationWord, type: 'u32', access: 'read_write'}
+        ],
+        body: `let boundary = boundarySlot[boundarySlotOffset + ${FRONTIER_SLOT_ROUND}u];
   let count = control[controlOffset + ${FRONTIER_PHASE_HEADER_WORDS}u + boundary];
   signal[signalOffset] = count;
   signal[signalOffset + 1u] = control[controlOffset + ${FRONTIER_CONTROL_PARAMETER_0}u];
   signal[signalOffset + 2u] = boundary & 1u;
   continuationWord[continuationWordOffset] = count;`
-        }),
-        [1, 1, 1]
-      );
+      }),
+      dispatchWorkgroups: [1, 1, 1] as const
+    });
     buildGraph('initialize-search', (graph, views) => [
       ...(hasBetweenness
         ? [
@@ -668,14 +666,12 @@ export function createCentralityContinuationGraphs(
           // A stamped queue contains at most one entry per expanded node. On this route its
           // nonempty dispatch is exactly (1, 1, 1); the batch scalar supplies the empty case.
           // Keep the same kernel, CSR and queue writes, including the slot for the next round.
-          const directRound = setGPUComputeDispatchWorkgroups(
-            {
-              ...frontierRound,
-              condition: undefined,
-              resources: frontierRound.resources?.filter(resource => resource.usage !== 'indirect')
-            },
-            [1, 1, 1]
-          );
+          const directRound = {
+            ...frontierRound,
+            condition: undefined,
+            resources: frontierRound.resources?.filter(resource => resource.usage !== 'indirect'),
+            dispatchWorkgroups: [1, 1, 1] as const
+          };
           return [directRound, acknowledgeIteration(graph, views, continuationWord, round + 1)];
         };
         const windows = new Map<number, GPUIterationBatch>();

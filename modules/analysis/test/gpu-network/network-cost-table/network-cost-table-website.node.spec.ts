@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {computeNetworkCostTableOnCPU} from '../../../src/gpu-network/network-cost-table/cpu-network-cost-table-operation';
 import type {GPUNetworkCostTable} from '../../../src/gpu-network/network-cost-table/gpu-network-cost-table';
@@ -64,7 +69,7 @@ it('marks the truncated node-143 demo row incomplete and reports 32 targets at f
   try {
     for (const capacity of [3000, 7834]) {
       const graph = new GPUCommandGraph(device);
-      const add = vi.spyOn(graph, 'add');
+      const add = spyOnGraphEntries(graph);
       const arrays = new Map<SceneBuffer, SceneArray>();
       const createBuffer = (
         id: string,

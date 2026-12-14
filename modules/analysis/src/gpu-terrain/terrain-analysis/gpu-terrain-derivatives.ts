@@ -8,10 +8,10 @@ import {validateTerrainBindings} from '../terrain-processing/terrain-binding-pre
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {
   GPURasterBufferToTexture,
   GPURasterGradient,
@@ -24,7 +24,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   captureGraphCommandNodes,

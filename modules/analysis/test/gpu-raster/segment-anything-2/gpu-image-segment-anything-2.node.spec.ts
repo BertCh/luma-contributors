@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import type {GPUGraphVectorFormat, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphVectorFormat, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {

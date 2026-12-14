@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {runInNewContext} from 'node:vm';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getCoreDefaultBuffer} from '../../src/analysis-core/graph-support/buffer-identity';
 import {readPackedBuffer} from '../../src/analysis-core/kernels/packed-readback';

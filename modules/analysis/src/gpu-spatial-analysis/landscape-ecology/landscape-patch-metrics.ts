@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURasterPatchMetrics} from '../../raster-analysis/raster-patches/gpu-raster-patch-metrics';
 import {
   getPatchRunSegmentsBody,

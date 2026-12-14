@@ -11,13 +11,13 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {Device} from '@luma.gl/core/api';
 import {
   createFillNode,
   createWGSLKernelNode,

@@ -2,21 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {captureRasterExtremaPyramid} from '../../raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid';
 import {
   validateTerrainBindings,
   getTerrainPyramidParameterScratch
 } from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCommandNodeBudget,
   validateGraphViewsBelongToGraph,
@@ -24,6 +26,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPU_TERRAIN_VISIBILITY} from '../terrain-analysis/gpu-terrain-viewshed';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
@@ -124,10 +128,37 @@ export class GPUPointHorizonVisibility implements GPUCommandNodeProducer {
   /** Upper bound on all command nodes returned by getCommandNodes; maximum 32,768. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUPointHorizonVisibilityProps) {
-    this.id = props.id ?? 'point-horizon-visibility';
+  constructor(inputProps: GPUPointHorizonVisibilityProps) {
+    const {id, props} = captureContributorProps(inputProps, 'point-horizon-visibility', {
+      projection: true,
+      rowDirection: true,
+      heightReference: true,
+      observerVerticalDatum: true,
+      elevationVerticalDatum: true,
+      traversal: true,
+      pyramid: captureRasterExtremaPyramid,
+      azimuthCount: true,
+      firstAzimuthIndex: true,
+      azimuthBinCount: true,
+      maximumDistance: true,
+      minimumDistance: true,
+      cellSize: true,
+      stepFactor: true,
+      nearFactor: true,
+      cellSteps: true,
+      minimumStep: true,
+      maximumLatitude: true,
+      segmentTolerance: true,
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      observers: true,
+      targets: true,
+      parameters: true,
+      output: {visibility: true, details: true},
+      targetsPerDispatch: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     this.model = resolvePointHorizonModel(id, props.grid, props, {});
     validatePointHorizonVerticalDatum(id, props, props.elevation, this.model.heightReference);

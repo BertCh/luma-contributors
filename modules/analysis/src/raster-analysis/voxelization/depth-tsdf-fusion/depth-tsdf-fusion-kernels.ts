@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUReduction, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,

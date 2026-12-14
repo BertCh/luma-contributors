@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -112,8 +114,18 @@ export class GPURasterSieve implements GPUCommandNodeProducer {
   /** Resolved connectivity. */
   readonly connectivity: GPURasterSieveConnectivity;
 
-  constructor(props: GPURasterSieveProps) {
-    const id = props.id ?? 'raster-sieve';
+  constructor(inputProps: GPURasterSieveProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-sieve', {
+      grid: snapshotRasterGrid,
+      labels: true,
+      mask: true,
+      status: {converged: true, overflow: true, componentCount: true},
+      patchCapacity: true,
+      parameters: true,
+      mode: true,
+      connectivity: true,
+      output: {labels: true, patchTargets: true, sievedCount: true}
+    });
     this.id = id;
     this.props = props;
     this.mode = props.mode ?? 'remove';

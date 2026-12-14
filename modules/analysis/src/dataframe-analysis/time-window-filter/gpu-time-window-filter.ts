@@ -5,22 +5,23 @@
 import {SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT} from '../temporal-reduction/sorted-range-bounds';
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GPUGather,
-  GraphVectorView,
-  GPUVisibilityWorkflow,
-  validatePackedUint32View,
-  validatePackedView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUVisibilityPredicate,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation, GPUGather} from '@luma.gl/graph/gpu-primitives';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
+import {
+  validateAnalysisIndexView,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {type AnalysisVisibilityPredicate} from '../../analysis-core/kernels/analysis-port-types';
 import type {
   GPUCompactOutput,
   GPUUint32Rows
 } from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createFillNode,
@@ -143,7 +144,7 @@ export type GPUTimeWindowFilterProps = {
    */
   window: GraphDataView<'float32'> | GraphDataView<'uint32'>;
   /** Optional extra source-aligned predicate masks (bounds, LOD, selection) ANDed with time. */
-  additionalPredicates?: readonly GPUVisibilityPredicate[];
+  additionalPredicates?: readonly AnalysisVisibilityPredicate[];
   /** Caller identities aligned with input rows. Must be supplied together with output.ids. */
   sourceIds?: GPUUint32Rows;
   /** Optional dense track IDs per row, for example the track that owns each segment. */
@@ -283,18 +284,18 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
     ] as const) {
       const isTimeWords = isWordMode && (name === 'timestamps' || name === 'endTimestamps');
       for (const chunk of view ? getGraphViewChunks(view as GraphDataView | GraphVectorView) : []) {
-        validatePackedView(chunk, [isTimeWords ? 'uint32x2' : 'float32'], `${id} ${name}`);
+        validateSinglePackedView(chunk, [isTimeWords ? 'uint32x2' : 'float32'], `${id} ${name}`);
       }
       if (name !== 'timestamps') {
         validateGraphViewTopology(id, name, props.timestamps, view);
       }
     }
     for (const chunk of output.clipFractions ? getGraphViewChunks(output.clipFractions) : []) {
-      validatePackedView(chunk, ['float32x2'], `${id} output.clipFractions`);
+      validateSinglePackedView(chunk, ['float32x2'], `${id} output.clipFractions`);
     }
     validateGraphViewTopology(id, 'output.clipFractions', props.timestamps, output.clipFractions);
     for (const chunk of output.outputMask ? getGraphViewChunks(output.outputMask) : []) {
-      validatePackedUint32View(chunk, `${id} output.outputMask`);
+      validateAnalysisIndexView(chunk, `${id} output.outputMask`);
     }
     validateGraphViewTopology(id, 'output.outputMask', props.timestamps, output.outputMask);
 
@@ -302,7 +303,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       if (props.window.format !== 'uint32') {
         throw new Error(`${id} uint32x2 word timestamps require a packed uint32 word window`);
       }
-      validatePackedView(props.window, ['uint32'], `${id} window`);
+      validateSinglePackedView(props.window, ['uint32'], `${id} window`);
       if (props.window.length < GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH) {
         throw new Error(
           `${id} window must hold ${GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH} uint32 values`
@@ -312,7 +313,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       if (props.window.format !== 'float32') {
         throw new Error(`${id} float32 timestamps require a float32 window`);
       }
-      validatePackedView(props.window, ['float32'], `${id} window`);
+      validateSinglePackedView(props.window, ['float32'], `${id} window`);
       if (props.window.length < GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH) {
         throw new Error(
           `${id} window must hold ${GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH} float32 values`
@@ -330,7 +331,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
         throw new Error(`${id} ${name} length must equal timestamps length`);
       }
       for (const chunk of view ? getGraphViewChunks(view) : [])
-        validatePackedUint32View(chunk, `${id} ${name}`);
+        validateAnalysisIndexView(chunk, `${id} ${name}`);
     }
     if (props.endTimestampsLow && !props.endTimestamps) {
       throw new Error(`${id} endTimestampsLow requires endTimestamps`);
@@ -342,7 +343,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       throw new Error(`${id} trackIds and output.trackVisibleCounts must be given together`);
     }
     if (output.trackVisibleCounts) {
-      validatePackedUint32View(output.trackVisibleCounts, `${id} output.trackVisibleCounts`);
+      validateAnalysisIndexView(output.trackVisibleCounts, `${id} output.trackVisibleCounts`);
       if (output.trackVisibleCounts.length < 1) {
         throw new Error(`${id} output.trackVisibleCounts must contain at least one track`);
       }
@@ -359,7 +360,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       'sourceIds and output.ids must be supplied together; use output.rows for row indices'
     );
     if (output.ids) {
-      validatePackedUint32View(output.ids, `${id} output.ids`);
+      validateAnalysisIndexView(output.ids, `${id} output.ids`);
       validateRequirement(
         id,
         output.ids.length === output.rows.length,
@@ -369,7 +370,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
     }
     this.validateSorted();
     if (output.drawInstanceCount) {
-      validatePackedUint32View(output.drawInstanceCount, `${id} output.drawInstanceCount`);
+      validateAnalysisIndexView(output.drawInstanceCount, `${id} output.drawInstanceCount`);
       if (output.drawInstanceCount.length < 1) {
         throw new Error(`${id} output.drawInstanceCount must contain one uint32 row`);
       }
@@ -513,13 +514,13 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       }
     }
     if (output.rowRange) {
-      validatePackedUint32View(output.rowRange, `${id} output.rowRange`);
+      validateAnalysisIndexView(output.rowRange, `${id} output.rowRange`);
       if (output.rowRange.length < 2) {
         throw new Error(`${id} output.rowRange must contain two uint32 rows`);
       }
     }
     if (output.drawFirstInstance) {
-      validatePackedUint32View(output.drawFirstInstance, `${id} output.drawFirstInstance`);
+      validateAnalysisIndexView(output.drawFirstInstance, `${id} output.drawFirstInstance`);
       if (output.drawFirstInstance.length < 1) {
         throw new Error(`${id} output.drawFirstInstance must contain one uint32 row`);
       }
@@ -528,7 +529,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       throw new Error(`${id} validateOrder and output.orderViolations must be given together`);
     }
     if (output.orderViolations) {
-      validatePackedUint32View(output.orderViolations, `${id} output.orderViolations`);
+      validateAnalysisIndexView(output.orderViolations, `${id} output.orderViolations`);
       if (output.orderViolations.length < 1) {
         throw new Error(`${id} output.orderViolations must contain one uint32 row`);
       }

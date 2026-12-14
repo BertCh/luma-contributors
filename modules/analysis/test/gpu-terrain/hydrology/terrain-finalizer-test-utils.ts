@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {ShaderFactory} from '@luma.gl/core';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 
 /** Inject exactly one permitted weak-exchange failure per invocation before the real atomic. */
 export function injectSpuriousFailure<Parameters>(

@@ -5,15 +5,15 @@
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   createPublishNode
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView,

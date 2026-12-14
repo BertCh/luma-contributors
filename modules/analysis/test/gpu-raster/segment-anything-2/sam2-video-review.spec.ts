@@ -7,11 +7,11 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   type CompiledGPUCommandGraph,
-  type GPUCommandNode,
+  type GPUCommandGraphNode as GPUCommandNode,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {createFillNode} from '@luma-contributors/analysis/analysis-core';
 import {expect, it} from 'vitest';
 import {GPUImageSegmentAnything2} from '../../../src/raster-analysis/segment-anything-2/gpu-image-segment-anything-2';

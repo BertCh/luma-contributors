@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {CommandBuffer, Device} from '@luma.gl/core';
-import {
-  GPUCommandGraphSubmissionPacer,
-  type CompiledGPUCommandGraph,
-  type GPUCommandGraphEncodeOptions
-} from '@luma.gl/graph/gpu-core';
+import type {CommandBuffer, Device} from '@luma.gl/core/api';
+import {GPUCommandGraphSubmissionPacer} from '@luma.gl/graph/api/diagnostics';
+import {type CompiledGPUCommandGraph, type GPUCommandGraphEncodeOptions} from '@luma.gl/graph/api';
 import {
   submitGPUCommandGraphWithTimings,
   type GPUCommandGraphTimedSubmission

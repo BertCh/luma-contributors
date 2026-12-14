@@ -6,9 +6,9 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUFlagOffsets,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUFlagOffsets} from '@luma.gl/graph/gpu-primitives';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getSortedSegmentSumNodes} from '../../../src/analysis-core/kernels/sorted-segment-sums';
 import {

@@ -8,7 +8,7 @@ import {
   readOPTICSStatus
 } from './optics-status-test-utils';
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPUTimeWordsRelative} from '../../../src/dataframe-analysis/time-words-relative/gpu-time-words-relative';

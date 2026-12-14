@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {Buffer, Texture} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {validateMaximumCount} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {auditKernelCase} from './kernel-audit-runner';
@@ -267,7 +267,10 @@ for (const [name, create] of resourceFactories) {
     try {
       const before = getAuditResourceCounts(context).deviceResources;
       const resource = create(context.device);
-      expect(getAuditResourceCounts(context).deviceResources - before).toBe(1);
+      // NullTexture also owns a default sampler created through the device.
+      expect(getAuditResourceCounts(context).deviceResources - before).toBe(
+        name === 'texture' ? 2 : 1
+      );
       resource.destroy();
       expect(getAuditResourceCounts(context).deviceResources).toBe(before);
     } finally {

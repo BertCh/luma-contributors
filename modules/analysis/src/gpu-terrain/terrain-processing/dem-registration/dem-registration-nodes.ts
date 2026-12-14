@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getBinarySearchWGSL} from '../../../analysis-core/kernels/binary-search-wgsl';
 import {

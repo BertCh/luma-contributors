@@ -17,9 +17,9 @@ import {
   COLUMN_MOMENT_WGSL,
   getColumnMomentStorageWGSL,
   getColumnPairWGSL,
-  getReadColumnExtentWGSL,
   getReadColumnMomentWGSL,
-  getReadColumnSumWGSL
+  getReadColumnSumWGSL,
+  READ_COMPLETE_COLUMN_EXTENT_WGSL
 } from './column-components-wgsl';
 
 // Model scratch: validity, convergence, limit flag, iteration count, valid count, followed by
@@ -60,7 +60,7 @@ export function getColumnPCAFitWGSL(
       getColumnPairWGSL(columnCount) +
       getColumnPCAModelWGSL(columnCount, componentCount) +
       COLUMN_EXTENT_WGSL +
-      getReadColumnExtentWGSL('extents') +
+      READ_COMPLETE_COLUMN_EXTENT_WGSL +
       COLUMN_MOMENT_WGSL +
       getColumnMomentStorageWGSL(columnCount, true) +
       getReadColumnMomentWGSL('moments') +
@@ -77,7 +77,7 @@ var matrix: array<f32, ${square}>;
 var magnitude = 0.0;
 for (var pairIndex = 0u; pairIndex < PAIR_COUNT; pairIndex++) {
   let columns = getColumnPair(pairIndex);
-  let extent = readColumnExtent(pairIndex);
+  let extent = readCompleteColumnExtent(columns);
   let moment = readColumnMoment(pairIndex);
   let firstFrame = getColumnFrame(extent.x, extent.z);
   let secondFrame = getColumnFrame(extent.y, extent.w);

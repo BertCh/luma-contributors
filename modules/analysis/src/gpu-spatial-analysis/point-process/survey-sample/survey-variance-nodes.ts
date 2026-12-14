@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {fp64arithmetic} from '@luma.gl/shaders';
 import {getDenseCholeskyWGSL} from '../../../analysis-core/kernels/dense-solve-wgsl';
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../../analysis-core/kernels/scaled-planar-distance-wgsl';

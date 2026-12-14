@@ -6,14 +6,14 @@ import {
   createClassificationKernelNode,
   type ClassificationKernelProps
 } from './classification-kernel-node';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   CLASS_BREAKS_EXTREMES,
@@ -56,7 +56,7 @@ export function getExactNaturalBreaksNodes<Parameters>(
   const id = `${props.id}-exact-natural-breaks`;
   const rowCount = values.length;
   const stride = rowCount + 1;
-  const referenceLayout = getBoundedDispatchLayout(
+  const referenceLayout = planAnalysisDispatch(
     'GPUClassBreaks',
     rowCount,
     64,

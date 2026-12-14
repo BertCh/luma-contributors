@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUClassBreaks} from '../../dataframe-analysis/column-classification/gpu-class-breaks';
 import {
   CLASS_BREAKS_STATE_LENGTH,

@@ -5,7 +5,7 @@
 // Written, not yet run: needs a WebGPU device (`yarn test-headless`/browser project).
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {Buffer, Device} from '@luma.gl/core';
 import {expect, it} from 'vitest';
 import {

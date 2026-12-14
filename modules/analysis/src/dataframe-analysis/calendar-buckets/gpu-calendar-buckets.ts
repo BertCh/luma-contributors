@@ -14,14 +14,14 @@ import {
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
-  GraphDataView,
-  type GraphVectorView,
+  GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   type WGSLKernelBinding
@@ -473,7 +473,7 @@ export class GPUCalendarBuckets<
     );
     for (const chunk of chunkPlan.chunks) {
       if (chunk.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           chunk.length,
           WORKGROUP_SIZE,

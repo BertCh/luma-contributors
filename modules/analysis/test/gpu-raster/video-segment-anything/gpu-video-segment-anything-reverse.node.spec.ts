@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import type {GPUGraphVectorFormat, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphVectorFormat,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {planEfficientTAMFrame} from '../../../src/raster-analysis/video-segment-anything/efficienttam-frame';
 import {getGPUVideoSegmentAnythingOutputSizes} from '../../../src/raster-analysis/video-segment-anything/efficienttam-parameters';

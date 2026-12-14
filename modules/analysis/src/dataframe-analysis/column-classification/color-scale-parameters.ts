@@ -57,8 +57,7 @@ export type GPUColorScaleSettings = {
   /** Packed `rgba8` colour (`r | g << 8 | b << 16 | a << 24`) for no-data rows. Default `0`. */
   noDataColor?: number;
   /**
-   * Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale, as kepler
-   * does with a small positive floor. `NaN` treats such rows as no-data. Default `1e-5`.
+   * Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale. `NaN` treats such rows as no-data. Default `1e-5`.
    */
   logFloor?: number;
   /** Exponent of the `pow` scale. Default `1`. */

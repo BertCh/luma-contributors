@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {GPUMatMul, GPUScan} from '@luma.gl/graph/gpu-core';
+import {GPUMatMul, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {NEURAL_POWER_OF_TWO_SCALE_WGSL} from '../../analysis-core/neural-kernels/neural-kernel';
 import {createLightGlueDispatch, getLightGlueDispatchWriter} from './lightglue-dispatch';

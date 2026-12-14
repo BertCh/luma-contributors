@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../operations/cpu-analysis-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -354,7 +354,7 @@ export function computePoseLeastSquaresOnCPU(
 }
 
 /** Float64 CPU twin for CPU-resident pose batches; same ports as the GPU operation. */
-export class CPUPoseLeastSquaresOperation extends GPUCPUOperation {
+export class CPUPoseLeastSquaresOperation extends CPUAnalysisOperation {
   constructor(props: PoseLeastSquaresOperationProps) {
     const {id, inputs, output, shape} = getPoseLeastSquaresOperationPorts(props);
     validateCPUPoseLeastSquaresShape(id, shape);
@@ -362,11 +362,13 @@ export class CPUPoseLeastSquaresOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [output.step]: gpuGraph.vector('float32', {
+        [output.step]: {
+          type: 'vector',
+          format: 'float32',
           length: shape.batchCount * POSE_STEP_COMPONENT_COUNT
-        }),
-        [output.diagnostics]: gpuGraph.vector('float32x4', {length: shape.batchCount}),
-        [output.flags]: gpuGraph.vector('uint32', {length: shape.batchCount})
+        },
+        [output.diagnostics]: {type: 'vector', format: 'float32x4', length: shape.batchCount},
+        [output.flags]: {type: 'vector', format: 'uint32', length: shape.batchCount}
       },
       execute: ({inputs: values}) => {
         const result = computePoseLeastSquaresOnCPU(

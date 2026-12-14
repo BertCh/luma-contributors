@@ -2,21 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
-  createGPUComputeCommandNode,
-  createGPUCopyCommandNode,
-  createGPURenderCommandNode,
-  type GraphVectorView,
+  createTransientView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GPUCopyCommandNode,
-  type GPURenderCommandNode,
-  type GraphDataView,
-  validatePackedView as validatePackedGraphView
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUCommandGraphCopyNode as GPUCopyCommandNode,
+  type GPUCommandGraphRenderNode as GPURenderCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import type {GPUCompactOutput} from './gpu-contributor-types';
 import type {GPUSpatialParameterArray} from '../contracts/parameter-schema';
 import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
@@ -584,10 +581,7 @@ export function validateGraphViewTopology(
 }
 
 /**
- * Throws unless `view` is one packed, uint32-aligned view of one of `formats`. Like the published
- * `validatePackedView` from `@luma.gl/graph/gpu-core` (same arguments), but it also accepts a
- * `GraphVectorView` argument and rejects a chunked vector with a short `must be one packed view`
- * message before the published check runs.
+ * Requires a single packed view with a uint32-aligned byte offset.
  *
  * @param view View to check.
  * @param formats Accepted formats.
@@ -647,10 +641,11 @@ export function validateSinglePackedView<Format extends GPUVectorFormat>(
     return fail('VIEW_FORMAT', 'must be one packed view', 'vector', {viewType: 'data', formats});
   if (!isGraphDataView(view))
     return fail('VIEW_FORMAT', 'must be a graph data view', view, {viewType: 'data', formats});
-  const label = separatePath || identityOrPath ? `${identityId} ${path}` : String(nameOrIdentity);
-  try {
-    validatePackedGraphView(view, formats, label);
-  } catch {
+  if (
+    !formats.some(format => view.format === format) ||
+    view.byteStride !== view.rowByteLength ||
+    view.byteOffset % 4 !== 0
+  ) {
     const {format} = view;
     const received = formats.some(acceptedFormat => acceptedFormat === format)
       ? {
@@ -932,11 +927,11 @@ export function captureGraphCommandNodes<Parameters>(
   const nodes: GPUCommandNode<Parameters>[] = [];
   const recorders = {
     addComputePass: (node: Omit<GPUComputeCommandNode<Parameters>, 'type'>) =>
-      nodes.push(createGPUComputeCommandNode(node)),
+      nodes.push({...node, type: 'compute'}),
     addRenderPass: (node: Omit<GPURenderCommandNode<Parameters>, 'type'>) =>
-      nodes.push(createGPURenderCommandNode(node)),
+      nodes.push({...node, type: 'render'}),
     addCopyPass: (node: Omit<GPUCopyCommandNode<Parameters>, 'type'>) =>
-      nodes.push(createGPUCopyCommandNode(node))
+      nodes.push({...node, type: 'copy'})
   };
   const previousDescriptors = Object.keys(recorders).map(
     name => [name, Object.getOwnPropertyDescriptor(graph, name)] as const
@@ -1146,4 +1141,38 @@ export function getGraphOutputViews(output: object): GraphDataView[] {
   return Object.entries(output)
     .flatMap(([name, value]) => (name === 'status' ? Object.values(value ?? {}) : [value]))
     .filter((value): value is GraphDataView => isGraphDataView(value));
+}
+
+/** Check a row index or status slot before binding it as an array of unsigned words. */
+export function validateAnalysisIndexView(view: GraphDataView, name: string): void {
+  validateSinglePackedView(view, ['uint32'], name);
+}
+
+/** Detect shared bytes, including aliased imports of the same physical allocation. */
+export function analysisViewsOverlap(left: GraphDataView, right: GraphDataView): boolean {
+  if (
+    !left.length ||
+    !right.length ||
+    getGraphViewPhysicalBufferIdentity(left) !== getGraphViewPhysicalBufferIdentity(right)
+  )
+    return false;
+  const end = (view: GraphDataView) =>
+    view.byteOffset + view.byteStride * (view.length - 1) + view.rowByteLength;
+  return left.byteOffset < end(right) && right.byteOffset < end(left);
+}
+
+/** Allocate analysis scratch with one packed region per nonempty chunk and one shared empty binding. */
+export function createAnalysisScratchVector<Parameters, Format extends GPUVectorFormat>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  template: GraphVectorView<Format>
+): GraphVectorView<Format> {
+  let empty: GraphDataView<Format> | undefined;
+  const data = template.data.map((chunk, index) => {
+    if (chunk.length)
+      return createTransientView(graph, `${id}-chunk-${index}`, template.format, chunk.length);
+    empty ??= createTransientView(graph, `${id}-empty`, template.format, 0);
+    return empty;
+  });
+  return new GraphVectorView({...template, id, name: id, data});
 }

@@ -5,8 +5,8 @@ import {expect, it} from 'vitest';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   GPUTerrainFlowOperation,
   type TerrainFlowOperationProps

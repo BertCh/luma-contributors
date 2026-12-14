@@ -4,7 +4,9 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, GPUGridAggregation, GPUGridBinning} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUGridAggregation} from '@luma.gl/graph/gpu-primitives';
+import {GPUGridBinning} from '@luma.gl/graph/gpu-geospatial';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {

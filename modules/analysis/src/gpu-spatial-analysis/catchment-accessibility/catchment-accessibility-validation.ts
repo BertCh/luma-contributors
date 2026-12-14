@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';

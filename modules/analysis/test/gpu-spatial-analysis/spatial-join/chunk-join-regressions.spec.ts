@@ -4,10 +4,14 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GPUCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createSaturatedCountScanNodes} from '../../../src/analysis-core/kernels/scan-total';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 import {GPUBoundsFilter} from '../../../src/gpu-spatial-analysis/bounds-filter/gpu-bounds-filter';

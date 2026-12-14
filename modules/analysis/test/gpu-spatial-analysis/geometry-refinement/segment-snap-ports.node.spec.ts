@@ -5,7 +5,7 @@ import {expect, it} from 'vitest';
 import {computeSegmentSnapOnCPU} from '../../../src/gpu-spatial-analysis/geometry-refinement/cpu-segment-snap-operation';
 import {decodeGPUSegmentSnapIssueCode} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-segment-snap';
 import {GPUSegmentSnap} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-segment-snap';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   recordWGSLKernelNodes,

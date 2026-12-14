@@ -4,16 +4,15 @@
 
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import type {VertexFormat} from '@luma.gl/core';
+import type {VertexFormat} from '@luma.gl/core/api';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {
   createTransientView,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding,

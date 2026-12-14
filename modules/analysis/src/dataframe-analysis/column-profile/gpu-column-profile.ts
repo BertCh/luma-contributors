@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -117,7 +118,7 @@ export type GPUColumnProfileProps = {
 };
 
 /**
- * Fused per-column statistics panel (the kepler and Studio dataset stats panel), recomputed on the
+ * Fused per-column statistics panel, recomputed on the
  * GPU every frame: count, null count, minimum, maximum, sum, mean, variance, standard deviation,
  * an equal-width histogram, a HyperLogLog distinct estimate, and top-K category counts.
  *
@@ -135,7 +136,7 @@ export type GPUColumnProfileProps = {
  * mean updates at the scale of the deviations when the column has a large common offset.
  * Histogram counts, registers, and category counts are integer
  * atomics and are exact. Histogram bins have the convention of the official `GPUHistogram` of
- * `@luma.gl/graph/gpu-core`: bin `floor((v - minimum) / (maximum - minimum) * binCount)`, so a
+ * `@luma.gl/graph/api`: bin `floor((v - minimum) / (maximum - minimum) * binCount)`, so a
  * value on a bin edge is in the upper bin and the maximum is in the last one. The bin is decided
  * by correctly rounded float32 products (`k * range <= (v - minimum) * binCount < (k + 1) * range`)
  * instead of one division, so it is the same on every adapter and a CPU mirror reproduces it with
@@ -172,10 +173,35 @@ export class GPUColumnProfile implements GPUCommandNodeProducer {
   readonly topCategoryCount: number;
   private readonly columns: readonly ColumnProfileColumn[];
 
-  constructor(props: GPUColumnProfileProps) {
-    this.id = props.id ?? 'column-profile';
+  constructor(inputProps: GPUColumnProfileProps) {
+    const {id, props} = captureContributorProps(inputProps, 'column-profile', {
+      columns: columns =>
+        Object.freeze(
+          columns.map(column => {
+            const {kind} = column;
+            return Object.freeze(
+              kind === 'category'
+                ? {kind, values: column.values, categoryCount: column.categoryCount}
+                : {kind, values: column.values}
+            );
+          })
+        ),
+      mask: true,
+      parameters: true,
+      histogramBinCount: true,
+      hyperLogLogPrecision: true,
+      topCategoryCount: true,
+      output: {
+        statistics: true,
+        counts: true,
+        histograms: true,
+        hyperLogLogRegisters: true,
+        topCategories: true,
+        topCategoryCounts: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     const {output} = props;
     const columnCount = props.columns.length;
     validateCapacity(id, 'column count', columnCount, 1, GPU_COLUMN_PROFILE_MAXIMUM_COLUMN_COUNT);

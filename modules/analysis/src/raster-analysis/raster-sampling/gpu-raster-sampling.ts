@@ -2,20 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {validateRasterWritableBuffers} from '../raster-algebra/raster-algebra-utils';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateGraphOutputsDisjointFromInputs,
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   isRasterAlgebraBand,
@@ -105,10 +112,19 @@ export class GPURasterSampling implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPURasterSamplingProps;
 
-  constructor(props: GPURasterSamplingProps) {
-    this.id = props.id ?? 'raster-sampling';
+  constructor(inputProps: GPURasterSamplingProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-sampling', {
+      grid: snapshotRasterGrid,
+      values: captureRasterAlgebraInput,
+      noDataValue: true,
+      mask: true,
+      positions: true,
+      pointCount: true,
+      parameters: true,
+      output: {values: true, validity: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterDescription(id, props.grid, props.noDataValue);
     validateRasterAlgebraInput(id, 'values', props.values, props.grid, pixelCount);

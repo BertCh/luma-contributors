@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateParameterTarget} from '../raster-band-utils';
 import type {
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createRasterTimeSeriesNodes,
   planRasterTimeSeriesChunks,
@@ -27,6 +28,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
 import {
+  captureGPURasterIrregularDateAxis,
   getGPURasterDateAxisBinding,
   getGPURasterDateAxisDeclarations,
   resolveGPURasterIrregularDateAxis,
@@ -144,8 +146,22 @@ export class GPURasterWhittakerSmoother<Rows extends RasterScalarView = GraphDat
   readonly reweightFunction: GPURasterWhittakerReweightFunction;
   private readonly ticksPerYear: number;
 
-  constructor(props: GPURasterWhittakerSmootherProps<Rows> & {values: Rows}) {
-    validateGraphPorts(props.id ?? 'raster-whittaker-smoother', props, {
+  constructor(inputProps: GPURasterWhittakerSmootherProps<Rows> & {values: Rows}) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-whittaker-smoother', {
+      cellCount: true,
+      sliceCount: true,
+      values: true,
+      mask: true,
+      qualityWeights: true,
+      parameters: true,
+      differenceOrder: true,
+      reweightPassCount: true,
+      reweightFunction: true,
+      dateAxis: (axis, contributorId) => captureGPURasterIrregularDateAxis(contributorId, axis),
+      output: {smoothed: true, status: true}
+    });
+    this.id = id;
+    validateGraphPorts(id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
       qualityWeights: {required: false, viewType: 'either', formats: ['float32']},
@@ -159,8 +175,6 @@ export class GPURasterWhittakerSmoother<Rows extends RasterScalarView = GraphDat
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
     this.props = props;
-    const id = props.id ?? 'raster-whittaker-smoother';
-    this.id = id;
     const differenceOrder = props.differenceOrder ?? 2;
     this.differenceOrder = differenceOrder;
     const reweightPassCount = props.reweightPassCount ?? 3;

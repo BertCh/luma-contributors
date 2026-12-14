@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUFlagOffsets,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUFlagOffsets} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLDispatchGate,
   type WGSLKernelBinding

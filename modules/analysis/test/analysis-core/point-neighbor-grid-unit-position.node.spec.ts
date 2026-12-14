@@ -9,7 +9,7 @@
 // transcription tied to the WGSL text. The headless twin is
 // test/gpu-spatial-analysis/spatial-clustering/spatial-clustering-projected-origin.spec.ts.
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {POINT_NEIGHBOR_GRID_UNIT_POSITION_WGSL} from '../../src/analysis-core/kernels/point-neighbor-grid-index';
 import {

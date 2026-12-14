@@ -5,7 +5,8 @@
 import {validateSamplingSeed} from './sampling-seed';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotContinuousSampleFrame} from './continuous-sample-frame-construction';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
@@ -358,7 +359,7 @@ export function computeContinuousSpatialSampleOnCPU(
 }
 
 /** CPU twin; enumerate complete waves without the GPU's candidate or reference-tier work caps. */
-export class CPUContinuousSpatialSampleOperation extends GPUCPUOperation {
+export class CPUContinuousSpatialSampleOperation extends CPUAnalysisOperation {
   constructor(props: ContinuousSpatialSampleOperationProps) {
     props = snapshotContinuousSampleOperation(props);
     const id = props.id ?? 'continuous-spatial-sample';
@@ -373,12 +374,7 @@ export class CPUContinuousSpatialSampleOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const legacySites =

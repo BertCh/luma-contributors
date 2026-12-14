@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createExtendedSeasonalBreakNodes} from './seasonal-break-extended';
 import type {
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createRasterTimeSeriesNodes,
   planRasterTimeSeriesChunks,
@@ -28,6 +29,7 @@ import {
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {RASTER_FINITE_WGSL, getRasterLeastSquaresWGSL} from './raster-kernel-utils';
 import {
+  captureGPURasterIrregularDateAxis,
   getGPURasterDateAxisBinding,
   getGPURasterDateAxisDeclarations,
   resolveGPURasterIrregularDateAxis,
@@ -105,7 +107,59 @@ export class GPURasterSeasonalBreak<Rows extends RasterTimeSeriesScalarView = Gr
   readonly estimatedCommandNodeCount: number;
   private readonly ticksPerYear: number;
   constructor(props: GPURasterSeasonalBreakProps<Rows> & {values: Rows}) {
-    validateGraphPorts(props.id ?? 'raster-seasonal-break', props, {
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'values',
+      'mask',
+      'period',
+      'minimumSegmentLength',
+      'minimumBICGain',
+      'seasonality',
+      'fitMethod',
+      'maximumIterations',
+      'tolerance',
+      'missingPolicy',
+      'monitoring',
+      'dateAxis',
+      'output'
+    ]);
+    this.id = captured.id ?? 'raster-seasonal-break';
+    validateRequirement(
+      this.id,
+      captured.output !== null && typeof captured.output === 'object',
+      'output must be a map'
+    );
+    validateRequirement(
+      this.id,
+      captured.monitoring === undefined ||
+        (captured.monitoring !== null && typeof captured.monitoring === 'object'),
+      'monitoring must be a map'
+    );
+    props = Object.freeze({
+      ...captured,
+      monitoring:
+        captured.monitoring &&
+        captureConstructionFields(captured.monitoring, [
+          'historyLength',
+          'threshold',
+          'minimumConsecutive'
+        ]),
+      dateAxis:
+        captured.dateAxis === undefined
+          ? undefined
+          : captureGPURasterIrregularDateAxis(this.id, captured.dateAxis),
+      output: captureConstructionFields(captured.output, [
+        'coefficients',
+        'components',
+        'breakIndex',
+        'improvement',
+        'status',
+        'diagnostics'
+      ])
+    });
+    validateGraphPorts(this.id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
       'dateAxis.acquisitionTimes': {
@@ -121,7 +175,6 @@ export class GPURasterSeasonalBreak<Rows extends RasterTimeSeriesScalarView = Gr
       'output.diagnostics': {required: false, viewType: 'either', formats: ['float32']}
     });
     this.props = props;
-    this.id = props.id ?? 'raster-seasonal-break';
     validateOption(this.id, 'seasonality', props.seasonality ?? 'harmonic', ['harmonic', 'dummy']);
     validateOption(this.id, 'fitMethod', props.fitMethod ?? 'joint', ['joint', 'iterative']);
     validateOption(this.id, 'missingPolicy', props.missingPolicy ?? 'omit', [

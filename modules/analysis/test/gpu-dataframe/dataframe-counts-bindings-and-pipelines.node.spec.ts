@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUColumnProfile} from '../../src/dataframe-analysis/column-profile/gpu-column-profile';
 import {GPU_COLUMN_PROFILE_STATISTIC_COUNT} from '../../src/dataframe-analysis/column-profile/column-profile-parameters';

@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUGroupAggregation,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {GUARDED_ATAN2_WGSL} from '../../analysis-core/kernels/wgsl-common';

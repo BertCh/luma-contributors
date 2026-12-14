@@ -17,15 +17,14 @@ import {
   createTransientView,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   getGraphOutputViews,
   validateCapacity,
   validateCommandNodeBudget,
-  validateFiniteNumber,
   validateSinglePackedView,
   validateRequirement,
   validateViewLength
@@ -38,7 +37,8 @@ import {validateGraphChunkBindingRanges} from '../analysis-core/kernels/graph-ch
 import {
   getRasterBandViews,
   snapshotRasterBand,
-  validateRasterTextureBand,
+  canReuseRasterBufferBand,
+  validateRasterInputBand,
   validateRasterBandBelongsToGraph,
   getRasterBufferBandNodes,
   validateRasterGridAxisAligned,
@@ -52,8 +52,11 @@ import {
   getRasterRowAreaScaleWGSL,
   getRasterEffectiveAxisAlignmentWGSL
 } from './raster-grid/raster-cell-area-scale';
-import {validateRasterExpansionGraph} from './raster-expansion-utils';
-import {GPURaster, type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {
+  RASTER_BAND_CANONICALIZATION_NODE_COUNT,
+  validateRasterExpansionGraph
+} from './raster-expansion-utils';
+import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterFractionalCoverageProps} from './gpu-raster-fractional-coverage';
 import {
   validateRasterFractionalBindingByteLength,
@@ -157,8 +160,6 @@ const SUMMARY_WORDS = 12;
 const MOMENT_STRIPE_COUNT = 256;
 /** Ten base kernels, including the segment offsets and three legacy publication kernels. */
 const BASE_COMMAND_NODE_COUNT = 10;
-/** Published texture gather or radius-zero buffer canonicalization. */
-const BAND_COMMAND_NODE_ALLOWANCE = 1;
 /** Each of the three full-width keys uses a gather and a published packed sort, including its scans. */
 const SORT_COMMAND_NODE_ALLOWANCE = 3 * (1 + 128);
 /** The published automatic sort uses local bitonic sorting through 256 rows, radix above it. */
@@ -198,15 +199,12 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
-      input: snapshotRasterBand(captured.input),
+      input: Object.freeze(snapshotRasterBand(captured.input)),
       output: snapshotRasterFractionalDistributionOutput(this.id, captured.output),
       coverage: snapshotRasterFractionalDistributionCoverage(captured.coverage)
     });
     this.props = props;
-    validateRasterTextureBand(this.id, props.input, props.grid);
-    validateFiniteNumber(this.id, 'input.scale', props.input.scale ?? 1);
-    validateFiniteNumber(this.id, 'input.offset', props.input.offset ?? 0);
-    new GPURaster({id: `${this.id} input`, metadata: props.grid, bands: [props.input]});
+    validateRasterInputBand(this.id, props.input, props.grid);
     if (props.input.storage.kind === 'buffer') {
       validateSinglePackedView(
         props.input.storage.values,
@@ -227,7 +225,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     const statusEntries = getRasterFractionalDistributionZoneStatusEntries(zoneStatus);
     this.estimatedCommandNodeCount =
       BASE_COMMAND_NODE_COUNT +
-      BAND_COMMAND_NODE_ALLOWANCE +
+      (canReuseRasterBufferBand(props.input) ? 0 : RASTER_BAND_CANONICALIZATION_NODE_COUNT) +
       SORT_COMMAND_NODE_ALLOWANCE +
       Number(Boolean(props.observationWeights || props.cellAreas)) +
       statusEntries.length;
@@ -438,7 +436,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
         'reduce tuple capacity, zoneCount or grid dimensions'
       );
     }
-    const band = getRasterBufferBandNodes(graph, id, props.input, props.grid, true);
+    const band = getRasterBufferBandNodes(graph, id, props.input, props.grid, 'reuse-canonical');
     const records = createTransientView(graph, `${id}-records`, 'uint32', capacity * RECORD_WORDS);
     const control = createTransientView(graph, `${id}-control`, 'uint32', 3);
     const centeredValues = createTransientView(graph, `${id}-centered-values`, 'float32', capacity);

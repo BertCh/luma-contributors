@@ -4,7 +4,7 @@
 
 import {Texture, type Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {
@@ -610,6 +610,25 @@ it('classifies portable box spans before any overlap comparison', async () => {
   expect([...gpu['count']]).toEqual([1]);
   expect([...gpu['invalidCount']]).toEqual([1]);
   expect([...gpu['complete']]).toEqual([0]);
+});
+
+it.each([2 ** -62, 1, 2 ** 59])('hard NMS resolves a rounded span tie at scale %s', async scale => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // The three outer boxes round to the same spans. Only the inset one
+  // covers less than four times the inner area and suppresses the inner box.
+  for (const inset of [2 ** -24, 0, -(2 ** -24)]) {
+    const ids = await compareBoxOperations(device, operationProps(2, 2), {
+      boxes: {
+        format: 'float32x4',
+        values: Float32Array.from([inset, inset, 2, 2, 1, 1, 2, 2], value => value * scale)
+      },
+      scores: {format: 'float32', values: Float32Array.of(2, 1)},
+      classIds: {format: 'uint32', values: Uint32Array.of(0, 0)},
+      parameters: {format: 'float32', values: pack(0.25)}
+    });
+    expect(ids).toEqual(inset > 0 ? [0] : [0, 1]);
+  }
 });
 
 it.each([

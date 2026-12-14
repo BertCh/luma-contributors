@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUMask,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUMask} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   addPreparedRecipe,

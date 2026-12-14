@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUSegmentRingAssembly} from '../../../src/analysis-core/ring-assembly/index';
 import {
   createWGSLKernelNode,

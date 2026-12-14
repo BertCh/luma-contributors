@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPUSpatialWeightsTransform,
@@ -133,7 +133,7 @@ it('B4 documented transpose admits independently sized output chunks above the t
   }).outputText;
   const addTranspose = new Function('require', 'exports', `${javascript}\nreturn addTranspose;`)(
     (name: string) => {
-      if (name === '@luma.gl/graph/gpu-core') return {createTransientView};
+      if (name === '@luma.gl/graph/api') return {createTransientView};
       if (name === '@luma-contributors/analysis/gpu-spatial-analysis')
         return {GPUChunkedSpatialWeightsTranspose};
       throw new Error(`unexpected snippet import ${name}`);

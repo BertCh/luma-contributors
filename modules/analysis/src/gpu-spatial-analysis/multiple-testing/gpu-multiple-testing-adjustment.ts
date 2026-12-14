@@ -5,13 +5,13 @@
 import {
   createTransientView,
   getViewBindingRange,
-  GPUSort,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   type WGSLKernelBinding
@@ -304,7 +304,7 @@ export class GPUMultipleTestingAdjustment implements GPUCommandNodeProducer {
     for (const name of MULTIPLE_TESTING_COUNT_OUTPUT_NAMES) {
       const view = props.output[name];
       if (view) {
-        validatePackedUint32View(view, `${id} output.${name}`);
+        validateAnalysisIndexView(view, `${id} output.${name}`);
         validateRequirement(
           id,
           view.length === 1,

@@ -9,7 +9,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/map-coloring/gpu-map-coloring';
 import {GPUMapColoringOperation} from '../../../src/gpu-spatial-analysis/map-coloring/gpu-map-coloring-operation';
 import {createFillNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';

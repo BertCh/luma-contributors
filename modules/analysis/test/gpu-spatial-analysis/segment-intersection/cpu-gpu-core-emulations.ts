@@ -10,7 +10,7 @@
 // Each produces one compute node whose encode step does the work directly on the executor memory.
 // The upstream primitives are trusted (repo rule); these mirror their documented contracts only.
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 type CPUBuffer = {backing: ArrayBuffer};
 type EncodeContext = {getBuffer: (view: GraphDataView) => CPUBuffer};

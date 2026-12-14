@@ -13,7 +13,7 @@ import {
   type GPUShapeDescriptorsProps,
   type GPUShapeDescriptorsOutput
 } from './gpu-shape-descriptors';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 /** Graph names in place of polygon/parameter views, with explicit output row count. */
 export type ShapeDescriptorsOperationProps = Pick<

@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUVisibilityWorkflow,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import {
   createPublishNode,
   createWGSLKernelNode,
@@ -24,7 +24,7 @@ import type {
   GPUPackedGeometryPort,
   GPUMultipartPointGeometryPort
 } from '../../analysis-core/contracts/index';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   isGraphVectorView,

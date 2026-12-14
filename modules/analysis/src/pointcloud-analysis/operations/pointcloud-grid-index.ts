@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
-import {GPUSort} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {createTransientView} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -333,7 +333,7 @@ export function validatePointCloudGridIndexBindings<Parameters>(
  * use the returned coordinate source and declarations for both grid construction and queries.
  * Full-range raster callers use exact half-open world-space faces in their sorted keys.
  *
- * This stays a local index because the published `GPUGridIndex` (`@luma.gl/graph/gpu-core`) cannot
+ * This stays a local index because the published `GPUGridIndex` (`@luma.gl/graph/api`) cannot
  * serve the five callers. Missing, to be requested upstream:
  * 1. A cell size. `GPUGridIndex` takes `bounds` and `gridSize` and divides the extent, so cell
  *    edges are `(max - min) / gridSize`, not `origin + k * cellSize` in float32. Point-cloud

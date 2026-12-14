@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -254,7 +255,7 @@ export function computeKrigingVarianceReductionOnCPU(
 }
 
 /** Runs the CPU implementation on the same graph values as the GPU operation. */
-export class CPUKrigingVarianceReductionOperation extends GPUCPUOperation {
+export class CPUKrigingVarianceReductionOperation extends CPUAnalysisOperation {
   constructor(props: KrigingVarianceReductionOperationProps) {
     const operation = captureVarianceReductionOperation(props);
     const {id, observationCount, candidateCount, targetCount, maximumIterations, inputs, outputs} =
@@ -268,12 +269,7 @@ export class CPUKrigingVarianceReductionOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: values}) {
         const observationPositions = getCPUOperationFloat32Rows(
           id,

@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSpatialTwoStageLeastSquaresOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-two-stage-least-squares-operation';
 import {CPUSpatialTwoStageLeastSquaresOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-spatial-two-stage-least-squares-operation';

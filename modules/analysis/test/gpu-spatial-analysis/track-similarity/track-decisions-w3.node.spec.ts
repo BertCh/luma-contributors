@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   computeTrackSimilarityOnCPU,
@@ -168,7 +168,7 @@ it('checks pair evidence byte layouts and keeps uncapped measures usable', async
 });
 
 it('rejects each inactive search destination and names its metric', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
   const {GPUTrackSimilaritySearch} = await import(
     '../../../src/gpu-spatial-analysis/track-similarity'
@@ -219,7 +219,7 @@ it('supports empty inputs in the named CPU operation and GPU construction', asyn
     '../../../src/gpu-spatial-analysis/track-similarity'
   );
   const {runOperationGraph} = await import('../../utils/mixed-execution-test-utils');
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
   const device = createNullWebGPUDevice();
   try {

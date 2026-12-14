@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getClassBreaksProvenance,
   resolveClassBreaksMethods,
@@ -345,7 +346,7 @@ export function computeClassBreaksOnCPU(
  * Empty non-custom input is supported: NaN edges, classCount [0], zero classCounts.
  * GPU lowering requires at least one row; guard empty inputs before adding the GPU operation.
  */
-export class CPUClassBreaksOperation extends GPUCPUOperation {
+export class CPUClassBreaksOperation extends CPUAnalysisOperation {
   /** Compiled methods for the packed CPU computation, including packed source chunks. */
   readonly methods: readonly GPUClassBreaksMethod[];
   /** Natural-breaks metadata; CPU always uses the exact float64 reference. */
@@ -369,12 +370,7 @@ export class CPUClassBreaksOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const input = inputs['values'];
         if (input === undefined || typeof input === 'number')

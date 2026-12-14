@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCompaction, GPUReduction} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_BACKGROUND_LABEL,

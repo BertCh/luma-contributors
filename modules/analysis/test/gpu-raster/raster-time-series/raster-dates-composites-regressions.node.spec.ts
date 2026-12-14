@@ -4,8 +4,8 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {executeKernel} from './streaming-moments-w5.test-utils';

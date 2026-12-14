@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPURasterRegistration} from '../remote-sensing/gpu-raster-registration';
 import {SIMILARITY_PHASE_UPSAMPLE_FACTOR} from './similarity-registration-parameters';

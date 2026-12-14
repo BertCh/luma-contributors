@@ -5,9 +5,9 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  type GraphDataView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUCalendarBuckets} from '../../../src/dataframe-analysis/calendar-buckets/gpu-calendar-buckets';

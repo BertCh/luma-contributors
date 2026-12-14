@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {Texture} from '@luma.gl/core';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {GPUSegmentRingAssembly} from '../../../src/analysis-core/ring-assembly/index';

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -331,7 +332,7 @@ export function computeOrdinaryLeastSquaresOnCPU(
 }
 
 /** CPU twin; drops the shader predictor cap and tile budget, retaining every output layout. */
-export class CPUOrdinaryLeastSquaresOperation extends GPUCPUOperation {
+export class CPUOrdinaryLeastSquaresOperation extends CPUAnalysisOperation {
   constructor(props: OrdinaryLeastSquaresOperationProps) {
     props = snapshotOrdinaryLeastSquaresOperationProps(props);
     const id = props.id ?? 'ordinary-least-squares';
@@ -348,12 +349,7 @@ export class CPUOrdinaryLeastSquaresOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

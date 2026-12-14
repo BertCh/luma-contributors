@@ -3,13 +3,11 @@
 
 import {
   createTransientView,
-  GPUGather,
-  GPUGroupAggregation,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGather, GPUGroupAggregation, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding

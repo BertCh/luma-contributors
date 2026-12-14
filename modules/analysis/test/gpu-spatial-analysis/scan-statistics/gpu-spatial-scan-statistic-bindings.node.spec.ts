@@ -7,9 +7,9 @@ import {
   addGPUCommandNodes,
   type GPUCommandGraph,
   type GPUCommandGraphComputeNode,
-  GraphBufferHandle,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, test} from 'vitest';
 import {
   GPUSpatialScanStatistic,

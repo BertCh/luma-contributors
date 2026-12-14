@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {expect, it} from 'vitest';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCoverageSimplification} from '../../../src/gpu-spatial-analysis/polygon-coverage-simplification';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOutputOracleFixture} from '../outline-geometry/output-oracle-fixture';

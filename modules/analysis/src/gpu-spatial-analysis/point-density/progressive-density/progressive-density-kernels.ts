@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_BITS_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUPointDensity} from '../gpu-point-density';

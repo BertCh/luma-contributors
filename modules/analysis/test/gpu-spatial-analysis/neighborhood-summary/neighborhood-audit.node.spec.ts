@@ -7,8 +7,8 @@ import {
   CPUNeighborhoodSummaryOperation
 } from '../../../src/gpu-spatial-analysis/neighborhood-summary/cpu-neighborhood-summary-operation';
 import {computeNeighborhoodSummaryOracle, createWeights} from './neighborhood-summary-oracle';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {
   createNullWebGPUDevice,

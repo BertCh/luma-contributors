@@ -46,6 +46,16 @@ const LEAF_PARENT_PREFIX = Array<number>(29).fill(3);
 
 export const S2_MINIMIZATION_FIXTURES: readonly CoveringFixture[] = [
   {
+    name: 'a deeper singleton survives a shallower promotion after an empty level',
+    inputKeys: [fixtureS2Key(2, 1, 0), fixtureS2Key(0, 2, 1, 3), fixtureS2Key(2, 1, 3)],
+    outputKeys: [fixtureS2Key(0, 2, 1, 3), fixtureS2Key(2, 1)],
+    maximumCellCount: 2,
+    minimumLevel: 1,
+    approximation: 1,
+    coverageLevel: 3,
+    addedLeafCount: 8
+  },
+  {
     name: 'one promotion covers mixed-depth descendants of the same parent',
     inputKeys: [fixtureS2Key(1, 2, 3, 1), fixtureS2Key(3, 1), fixtureS2Key(1, 2, 0)],
     outputKeys: [fixtureS2Key(1, 2), fixtureS2Key(3, 1)],

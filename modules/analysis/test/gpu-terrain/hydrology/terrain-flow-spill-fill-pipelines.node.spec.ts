@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createTerrainFlowSpillFillNodes} from '../../../src/gpu-terrain/hydrology/terrain-flow-spill-fill';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';

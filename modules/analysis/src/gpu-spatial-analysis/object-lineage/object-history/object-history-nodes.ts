@@ -4,11 +4,10 @@
 
 import {
   createTransientView,
-  GPUGather,
-  GPUUint32Gather,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGather, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import {allocateScratchResource} from '../../../analysis-core/kernels/allocate-scratch-resource';
 import {
   createFillNode,

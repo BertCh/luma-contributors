@@ -8,9 +8,9 @@ import {
   GPUGraph,
   GPUGraphCompiler,
   gpuGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getWGSLKernelNodeRecord,

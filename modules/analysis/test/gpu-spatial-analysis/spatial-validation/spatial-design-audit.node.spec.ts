@@ -6,7 +6,7 @@ import {
   computeSpatialCrossValidationOnCPU,
   CPUSpatialCrossValidationOperation
 } from '../../../src/gpu-spatial-analysis/spatial-validation/cpu-spatial-cross-validation-operation';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps

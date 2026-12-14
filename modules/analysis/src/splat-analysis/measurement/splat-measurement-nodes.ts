@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUBVH,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';

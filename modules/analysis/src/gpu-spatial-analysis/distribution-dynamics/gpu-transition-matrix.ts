@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -131,7 +131,7 @@ export function validateTransitionMatrixOutput(
     cellCount,
     TRANSITION_MATRIX_MAXIMUM_COUNT
   );
-  validatePackedUint32View(output.counts, `${id} output.counts`);
+  validateAnalysisIndexView(output.counts, `${id} output.counts`);
   if (output.counts.length < cellCount) {
     throw new Error(`${id} output.counts is too short`);
   }
@@ -142,13 +142,13 @@ export function validateTransitionMatrixOutput(
     }
   }
   if (output.rowTotals) {
-    validatePackedUint32View(output.rowTotals, `${id} output.rowTotals`);
+    validateAnalysisIndexView(output.rowTotals, `${id} output.rowTotals`);
     if (output.rowTotals.length < conditionCount * classCount) {
       throw new Error(`${id} output.rowTotals is too short`);
     }
   }
   if (output.ignored) {
-    validatePackedUint32View(output.ignored, `${id} output.ignored`);
+    validateAnalysisIndexView(output.ignored, `${id} output.ignored`);
     if (output.ignored.length < 1) {
       throw new Error(`${id} output.ignored must hold one row`);
     }
@@ -269,20 +269,20 @@ export class GPUTransitionMatrix implements GPUCommandNodeProducer {
     if (!props.conditionClasses && this.conditionCount !== 1) {
       throw new Error(`${id} conditionCount needs conditionClasses`);
     }
-    validatePackedUint32View(props.classes, `${id} classes`);
+    validateAnalysisIndexView(props.classes, `${id} classes`);
     const rows = props.classes.length / periodCount;
     if (!Number.isInteger(rows) || rows < 1) {
       throw new Error(`${id} classes length must be a multiple of periodCount`);
     }
     this.rowCount = rows;
     if (props.conditionClasses) {
-      validatePackedUint32View(props.conditionClasses, `${id} conditionClasses`);
+      validateAnalysisIndexView(props.conditionClasses, `${id} conditionClasses`);
       if (props.conditionClasses.length !== rows * periodCount) {
         throw new Error(`${id} conditionClasses length must equal classes length`);
       }
     }
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       if (props.mask.length !== rows) {
         throw new Error(`${id} mask length must equal the row count`);
       }

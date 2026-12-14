@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import type {
   OperationRunSpec,
@@ -53,7 +54,7 @@ it('reads the retained route prefix and reports the independent search certifica
   const values = {routeCount: 3, congestion: 0};
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph<void>(device);
-  const add = vi.spyOn(graph, 'add');
+  const add = spyOnGraphEntries(graph);
   const buffers: Buffer[] = [];
   const results = new Map<unknown, Readback>();
   const allocate = <Format extends RunFormat>(id: string, format: Format, length: number) => {

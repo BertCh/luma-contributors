@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {AnalysisValidationError} from './analysis-validation-error';
 
 /** Bytes from a GPU read, or numeric words (ordinary arrays retain numeric-word semantics). */

@@ -6,7 +6,7 @@ import {
   GPU_SPLAT_SIMPLIFY_PARAMETER_LENGTH,
   type GPUSplatSimplifyProps
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 type Format = 'float32' | 'float32x3' | 'float32x4' | 'unorm8x4' | 'uint32';
 

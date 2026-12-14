@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getUint64LowerBoundShaderModule} from '../../src/analysis-core/kernels/binary-search-wgsl';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';

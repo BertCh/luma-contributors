@@ -5,12 +5,11 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLDispatchGate,
   getWGSLKernelBinding,

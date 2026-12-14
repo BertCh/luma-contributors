@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   isRecordingWGSLKernelNodes,
@@ -129,7 +129,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   ${props.guardIndex === false ? '' : 'if (index >= cellParameters[0]) { return; }'}
   ${body}
 }`;
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     operation,
     Math.max(invocationCount, 1),
     CELL_ROW_WORKGROUP_SIZE,
@@ -170,7 +170,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   if (kernelRecord) registerWGSLKernelNodeRecord(graph, kernelRecord);
   return {
     uploads: parameters.nodes,
-    node: createGPUComputeCommandNode<Parameters>({
+    node: {
+      type: 'compute',
       id,
       kernel: kernelDescription,
       resources: bindings.map(binding => ({
@@ -205,6 +206,6 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           destroy: () => kernel.destroy()
         };
       }
-    })
+    } satisfies GPUCommandGraphComputeNode<Parameters>
   };
 }

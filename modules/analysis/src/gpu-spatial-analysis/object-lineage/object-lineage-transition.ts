@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {CONFLATION_GROUP_MEMBERSHIP_WGSL} from '../feature-conflation/feature-conflation-components';
 import {CONFLATION_PARAMETER_CHECK_WGSL} from '../feature-conflation/feature-conflation-parameters';
 import {

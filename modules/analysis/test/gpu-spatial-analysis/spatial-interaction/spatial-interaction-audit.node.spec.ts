@@ -10,8 +10,8 @@ import {
   GPUSpatialInteractionOperation,
   type SpatialInteractionOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-interaction/gpu-spatial-interaction-operation';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {
   createNullWebGPUDevice,

@@ -8,7 +8,11 @@ import {
   validatePointCloudPackedViews
 } from '../../src/pointcloud-analysis/operations/pointcloud-kernel-nodes';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPU_POINT_CLOUD_MAXIMUM_GRID_AXIS_CELLS,
   GPUPointCloudChange,
@@ -203,6 +207,73 @@ it('validates chunk topology and logical output overlap while allowing consecuti
         output: {...props.output, heights: createHeightProps(graph, [2]).output.heights}
       })
   ).toThrow(/chunk topology/);
+});
+
+it('checks all input chunks against sorted output ranges without rejecting shared reads', () => {
+  const graph = new GPUCommandGraph(device);
+  const backing = createTransientView(graph, 'logical-ranges', 'uint32', 512);
+  const slice = (start: number, length = 1) =>
+    graph.createDataView(backing.buffer, {format: 'uint32', byteOffset: start * 4, length});
+  const outputs = Object.fromEntries(
+    Array.from({length: 128}, (_, index) => [`result${index}`, slice(510 - index * 4)])
+  );
+  const inputs = {first: slice(3, 3), second: slice(4), empty: slice(6, 0), end: slice(511)};
+  expect(() => validatePointCloudPackedViews('ranges', inputs, outputs, [])).not.toThrow();
+  for (const index of [0, 63, 127]) {
+    expect(() =>
+      validatePointCloudPackedViews(
+        'ranges',
+        {...inputs, overlap: slice(509 - index * 4, 2)},
+        outputs,
+        []
+      )
+    ).toThrow(`ranges input overlap and result${index} logical byte ranges must not overlap`);
+  }
+});
+
+it('detects a cross-chunk read/write collision outside the current dispatch', () => {
+  const graph = new GPUCommandGraph(device);
+  const props = createHeightProps(graph, [1, 1]);
+  const overlap = graph.createDataView(props.positions.data[1].buffer, {
+    format: 'float32',
+    length: 1,
+    byteOffset: 8
+  });
+  const heights = createVectorView('collision', 'float32', [overlap, props.output.heights.data[1]]);
+  expect(() => new GPUPointCloudHeight({...props, output: {...props.output, heights}})).toThrow(
+    'runtime-height input positions chunk 1 and heights chunk 0 logical byte ranges must not overlap'
+  );
+});
+
+it('rejects separate native buffer wrappers for read and write in the same dispatch', () => {
+  const graph = new GPUCommandGraph(device);
+  const descriptor = {byteLength: 512, usage: Buffer.STORAGE};
+  const source = device.createBuffer(descriptor);
+  const destination = device.createBuffer(descriptor);
+  const handle = {};
+  try {
+    Object.defineProperty(source, 'handle', {value: handle});
+    Object.defineProperty(destination, 'handle', {value: handle});
+    const read = graph.createDataView(graph.importBuffer({id: 'read', ...descriptor}, source), {
+      format: 'float32',
+      length: 1
+    });
+    const write = graph.createDataView(
+      graph.importBuffer({id: 'write', ...descriptor}, destination),
+      {
+        format: 'float32',
+        byteOffset: 256,
+        length: 1
+      }
+    );
+    expect(() => validatePointCloudPackedViews('ranges', {read}, {write}, [])).not.toThrow();
+    expect(() => validatePointCloudPackedViews('ranges', {read}, {write})).toThrow(
+      /must not share a physical storage buffer/
+    );
+  } finally {
+    destination.destroy();
+    source.destroy();
+  }
 });
 
 it('preflights later aligned binding ranges before any graph mutation', () => {

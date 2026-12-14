@@ -4,9 +4,9 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import type {GPUCompactPairPort} from '../../analysis-core/contracts/ports';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
 import {

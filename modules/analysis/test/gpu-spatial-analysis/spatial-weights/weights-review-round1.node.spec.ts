@@ -3,7 +3,7 @@
 import {expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

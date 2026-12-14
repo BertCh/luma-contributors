@@ -4,7 +4,12 @@
 
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {createTransientView, GPUCommandGraph, GPUCPUOperation} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  gpuCommandGraphContribution
+} from '@luma.gl/graph/api';
+import {CPUAnalysisOperation} from '@luma-contributors/analysis/analysis-core';
 import typescript from 'typescript';
 import {expect, it} from 'vitest';
 import {getRepositoryCompilerOptions} from '../../analysis-core/doc-program';
@@ -38,10 +43,7 @@ import {
 import type {GPUAnalysisPackage} from '../../../src/gpu-spatial-analysis/ontology/index';
 import {FITTING_KERNEL_OPERATORS} from '../../../src/gpu-spatial-analysis/ontology/fitting-kernel-catalog';
 import {SPATIOTEMPORAL_REVIEW_OPERATORS} from '../../../src/gpu-spatial-analysis/ontology/spatiotemporal-review-catalog';
-import {
-  describeOutputs,
-  searchGPUAnalysisTasks
-} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+import {describeOutputs, searchGPUAnalysisTasks} from '@luma-contributors/analysis/catalog';
 
 it.each([
   ['planar', {coordinateSpace: 'planar', metric: 'native'}, true],
@@ -780,6 +782,12 @@ it('registers raster reconstruction diagnostics and their named graph operation'
 });
 
 it('DST-11 ranks task aliases and keeps upstream tasks outside the analysis census', () => {
+  const initial = searchGPUAnalysisTasks('change point');
+  expect(Object.isFrozen(initial[0].identity)).toBe(true);
+  expect(searchGPUAnalysisTasks('change point', {question: 'prepare-data'})).toEqual(
+    initial.filter(result => result.questions.includes('prepare-data'))
+  );
+  expect(searchGPUAnalysisTasks('ChangePoint')).toEqual(initial);
   expect(searchGPUAnalysisTasks('find similar pixels')[0]?.identity.exportName).toBe(
     'GPURasterEmbeddingNearestPixels'
   );
@@ -833,6 +841,121 @@ it('UCO-17 describes reserved and readable output lengths explicitly', () => {
   ).toThrow(/chunk.*substring/);
 });
 
+it('finds hydroclimate indices by acronym among local estimates', () => {
+  const options = {question: 'what-is-at-each-place'} as const;
+  expect(searchGPUAnalysisTasks('ET0', options).map(result => result.identity.exportName)).toEqual([
+    'GPURasterHargreaves',
+    'GPURasterPenmanMonteith'
+  ]);
+  expect(searchGPUAnalysisTasks('VHI', options)[0]?.identity.exportName).toBe(
+    'GPURasterVegetationHealth'
+  );
+  expect(searchGPUAnalysisTasks('snowmelt', options)[0]?.identity.exportName).toBe(
+    'GPURasterSnowBalance'
+  );
+});
+
+it('finds sediment transport, water quality and landscape measures by task', () => {
+  expect(
+    searchGPUAnalysisTasks('bedload', {question: 'how-it-moves'})[0]?.identity.exportName
+  ).toBe('GPURasterPlaneBedLoad');
+  const options = {question: 'what-is-at-each-place'} as const;
+  expect(searchGPUAnalysisTasks('Kd490', options)[0]?.identity.exportName).toBe(
+    'GPURasterDiffuseAttenuation'
+  );
+  expect(searchGPUAnalysisTasks('quantity disagreement', options)[0]?.identity.exportName).toBe(
+    'GPURasterMapDisagreement'
+  );
+});
+
+it('finds InSAR decomposition by the change it measures', () => {
+  const [match] = searchGPUAnalysisTasks('vertical ground motion', {question: 'what-changed'});
+  expect(match.identity.exportName).toBe('GPURasterEastUpDecomposition');
+  const plan = describeOutputs(
+    {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterEastUpDecomposition'
+    },
+    'default',
+    {cellCount: 4}
+  );
+  expect(plan.outputs.map(({path}) => path)).toEqual([
+    'output.eastDisplacement',
+    'output.upDisplacement',
+    'output.geometrySeparation',
+    'output.validity'
+  ]);
+});
+
+it.each([
+  ['raster-hydroclimate', 18],
+  ['raster-river-hydraulics', 6],
+  ['raster-water-optics', 6],
+  ['raster-landscape-windows', 4],
+  ['raster-radar-deformation', 6]
+] as const)('plans %s bands with one shared validity mask per grid', (primaryCapability, count) => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const operators = queryGPUAnalysisOperators({
+    package: packageName,
+    primaryCapability,
+    input: 'surface',
+    output: 'surface',
+    tier: 'scale'
+  });
+  expect(operators).toHaveLength(count);
+  for (const operator of operators) {
+    expect(operator.status).toEqual([]);
+    expect(operator.evidence.contract).toBe(`${operator.exportName}Props`);
+    const plan = describeOutputs(operator, 'default', {cellCount: 35});
+    expect(plan.declaration).toBe('declared');
+    const values = plan.outputs.slice(0, -1);
+    if (primaryCapability === 'raster-landscape-windows') {
+      expect(operator.limits).toContainEqual(
+        expect.objectContaining({name: 'MAXIMUM_LANDSCAPE_WINDOW_RADIUS', maximum: 8})
+      );
+      expect(values.pop()).toMatchObject({
+        format: 'uint32',
+        activeLength: 35,
+        status: ['output.validity']
+      });
+      expect(values).toHaveLength(2);
+    }
+    expect(values.length).toBeGreaterThan(0);
+    for (const value of values) {
+      expect(value).toMatchObject({
+        format: 'float32',
+        capacity: 35,
+        activeLength: 35,
+        status: ['output.validity'],
+        optional: false
+      });
+    }
+    expect(plan.outputs.at(-1)).toMatchObject({
+      path: 'output.validity',
+      format: 'uint32',
+      capacity: 35,
+      activeLength: 35,
+      optional: false
+    });
+  }
+});
+
+it('exposes water balance fields and rejects empty raster plans', () => {
+  const identity = {
+    package: '@luma-contributors/analysis/raster-analysis',
+    exportName: 'GPURasterRootZoneBalance'
+  } as const;
+  expect(
+    describeOutputs(identity, 'default', {cellCount: 1}).outputs.map(({path}) => path)
+  ).toEqual([
+    'output.depletion',
+    'output.deepPercolation',
+    'output.actualEvapotranspiration',
+    'output.validity'
+  ]);
+  expect(() => describeOutputs(identity, 'default', {cellCount: 0})).toThrow(/cellCount/);
+});
+
 it('describes tiled raster prediction windows and optional labels', () => {
   const identity = {
     package: '@luma-contributors/analysis/raster-analysis',
@@ -876,6 +999,8 @@ it('FRM-13 links graph forms and array references to public qualified exports', 
   }
   const expectedCpuForms = Object.entries(ENTRY_POINTS).flatMap(([packageName, entry]) =>
     Object.keys(entry)
+      // The shared callback base is infrastructure, like GPUContributorOperation.
+      .filter(name => entry[name] !== CPUAnalysisOperation)
       .filter(
         name =>
           /^CPU\w+Operation$/.test(name) || name === 'createCPUPointsInPolygonsChoroplethOperation'
@@ -920,7 +1045,7 @@ it('publishes resolvable CPU twins and covers every public CPU operation class',
       expect(operation).toBe(gpuSpatialAnalysis.createCPUPointsInPolygonsChoroplethOperation);
     } else {
       expect(
-        typeof operation === 'function' && operation.prototype instanceof GPUCPUOperation
+        typeof operation === 'function' && operation.prototype instanceof CPUAnalysisOperation
       ).toBe(true);
       operations.add(operation);
     }
@@ -928,7 +1053,9 @@ it('publishes resolvable CPU twins and covers every public CPU operation class',
   const exportedOperations = new Set(
     Object.values(publicEntries)
       .flatMap(entry => Object.values(entry))
-      .filter(value => typeof value === 'function' && value.prototype instanceof GPUCPUOperation)
+      .filter(
+        value => typeof value === 'function' && value.prototype instanceof CPUAnalysisOperation
+      )
   );
   expect(exportedOperations.size).toBeGreaterThan(0);
   expect(operations).toEqual(exportedOperations);
@@ -1031,6 +1158,30 @@ const ENTRY_POINTS: Record<string, Record<string, unknown>> = {
   '@luma-contributors/analysis/splat-analysis': splatAnalysis,
   '@luma-contributors/analysis/geospatial-analysis': geospatialAnalysis
 };
+
+it('exposes command definitions alongside graph builders without duplicating catalog entries', () => {
+  for (const [packageName, entry] of Object.entries(ENTRY_POINTS)) {
+    for (const name of Object.keys(entry)) {
+      if (!/^add[A-Z]/.test(name) || name === 'addWords') continue;
+      const commandName = name.replace(/^add(GPU)?/, 'gpu');
+      const definition = entry[commandName] as Record<symbol, unknown>;
+      expect(definition?.[gpuCommandGraphContribution], `${packageName}:${commandName}`).toBeTypeOf(
+        'function'
+      );
+      const identity = {package: packageName as GPUAnalysisPackage, exportName: name};
+      const command = {...identity, exportName: commandName};
+      expect(getGPUAnalysisOperator(command)).toBe(getGPUAnalysisOperator(identity));
+      expect(getGPUAnalysisOperatorForms(command)).toBe(getGPUAnalysisOperatorForms(identity));
+    }
+  }
+  expect(() => getGPUAnalysisOperator('gpuVisibilityGraphRecipe')).toThrow(/ambiguous/);
+  expect(queryGPUAnalysisOperators({search: 'gpuHotSpotAnalysisRecipe'})).toEqual([
+    getGPUAnalysisOperator('addHotSpotAnalysisRecipe')
+  ]);
+  expect(searchGPUAnalysisTasks('gpuHotSpotAnalysisRecipe')[0]?.identity.exportName).toBe(
+    'addHotSpotAnalysisRecipe'
+  );
+});
 
 /** Classes that declare getCommandNodes, and add*Recipe functions, exported by an entry point. */
 function listExportedContributors(entry: Record<string, unknown>): string[] {
@@ -1919,7 +2070,7 @@ it('discovers bounded absolute pose consensus for paired points', () => {
 });
 
 it('keeps the original exports unchanged and adds the other entry points beside them', () => {
-  // Consumers (the website inventory generator, the kepler catalog bindings) enumerate these.
+  // Consumers (the website inventory generator, the catalog) enumerate these.
   expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(265);
   expect(GPU_SPATIAL_ANALYSIS_CAPABILITIES).toHaveLength(49);
   expect(GPU_SPATIAL_ANALYSIS_AUDIT.operatorCount).toBe(265);
@@ -2052,7 +2203,12 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       1 + // GPUNetworkAudit.
       1 + // GPULinkClosureCriticality.
       54 + // Other splat analysis.
-      40 // Spatial perception registrations.
+      40 + // Spatial perception registrations.
+      18 + // Hydroclimate rasters.
+      6 + // River hydraulics.
+      6 + // Water optics.
+      4 + // Landscape windows.
+      6 // Radar interferometry.
   );
   expect(
     all
@@ -2072,7 +2228,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   ).toEqual(GPU_SPATIAL_ANALYSIS_OPERATORS);
   const capabilities = getGPUAnalysisCapabilityCatalog();
   // One more for phase-resolving nearshore waves.
-  expect(capabilities).toHaveLength(380 + 1 + 29 + 1); // Wave refraction and spatial perception.
+  expect(capabilities).toHaveLength(380 + 1 + 29 + 1 + 5); // Includes five environmental raster families.
   expect(capabilities.slice(0, 49).map(({id}) => id)).toEqual(
     GPU_SPATIAL_ANALYSIS_CAPABILITIES.map(({id}) => id)
   );
@@ -2844,4 +3000,22 @@ it('registers depth-guided image dehazing as a GPU raster transform with fixed o
   expect(queryGPUAnalysisOperators({input: 'surface', output: 'summary'})).toEqual(
     expect.arrayContaining([expect.objectContaining({exportName})])
   );
+});
+
+it('finds every catalog identity by its case-insensitive export name', () => {
+  const missing = queryGPUAnalysisOperators().filter(
+    operator =>
+      !searchGPUAnalysisTasks(operator.exportName.toLowerCase()).some(
+        result =>
+          result.score === 100 &&
+          result.identity.package === operator.package &&
+          result.identity.exportName === operator.exportName
+      )
+  );
+  expect(missing.map(operator => operator.exportName).slice(0, 10)).toEqual([]);
+  expect(searchGPUAnalysisTasks('gpurasterndvi')[0]?.owner).toBe('upstream');
+  expect(searchGPUAnalysisTasks('gpuhotspotanalysisrecipe')[0]).toMatchObject({
+    identity: {exportName: 'addHotSpotAnalysisRecipe'},
+    score: 100
+  });
 });

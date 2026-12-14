@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   addGPUParquetEncodedPageBatchToGraph,
   planGPUParquetEncodedPageBatch,
@@ -29,6 +29,8 @@ import {
   validateCapacity,
   validateCommandNodeBudget,
   validateGPUStorageBindingByteLength,
+  validateGraphOutputsDisjointFromInputs,
+  validateGraphViewsBelongToGraph,
   validateRequirement,
   validateSinglePackedView,
   validateStatusFields,
@@ -113,6 +115,8 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
   private readonly rowCount: number;
   private readonly pageBatch: GPUGeoParquetTableProps['pageBatch'];
   private readonly inputBuffer: Buffer;
+  private readonly decodedPages?: readonly GPUParquetDecodedPage[];
+  private readonly decodedViews: (GraphDataView | undefined)[] = [];
   private readonly nativeOffsetIndex: NonNullable<GPUGeoParquetTableProps['nativeOffsetIndex']>;
   private readonly columnLayout: ColumnLayout;
   private readonly scalarColumns: readonly {
@@ -127,6 +131,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
       'id',
       'pageBatch',
       'inputBuffer',
+      'decodedBatch',
       'geo',
       'geometryColumn',
       'rowCount',
@@ -183,6 +188,32 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
         `${name} must use storage separate from inputBuffer`
       );
     }
+    const {decodedBatch} = captured;
+    if (decodedBatch) {
+      validateRequirement(
+        id,
+        decodedBatch.inputBuffer === inputBuffer && decodedBatch.pages.length === pages.length,
+        'decodedBatch must share the inputBuffer and page count of pageBatch'
+      );
+      this.decodedPages = decodedBatch.pages.map((page, index) => {
+        validateRequirement(
+          id,
+          page.mode === 'gpu' && page.plan === pages[index],
+          'decodedBatch must use the same pageBatch template in decoder order'
+        );
+        const {values, repetitionLevels, definitionLevels} = page;
+        this.decodedViews.push(repetitionLevels, definitionLevels);
+        if (values.layout === 'split-uint64') {
+          this.decodedViews.push(values.low, values.high);
+        } else {
+          this.decodedViews.push(values.values);
+          if (values.layout === 'byte-array')
+            this.decodedViews.push(values.lengths, values.offsets);
+        }
+        return page;
+      });
+      validateGraphOutputsDisjointFromInputs(id, this.outputViews, this.decodedViews);
+    }
     this.estimatedCommandNodeCount = getGeoParquetCommandNodeBudget(id, pageBatch);
   }
 
@@ -204,6 +235,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
       graph.device === this.inputBuffer.device,
       'inputBuffer must belong to the graph device'
     );
+    validateGraphViewsBelongToGraph(id, graph, this.decodedViews);
     validateGraphChunkBindingRanges(graph, id, this.outputViews);
     const scratchBytes =
       columnLayout.encoding === 'WKB'
@@ -237,10 +269,11 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
 
     let attributes: GPUParquetDecodedPage[] = [];
     const nodes = captureGraphCommandNodes(graph, () => {
-      const decoded = addGPUParquetEncodedPageBatchToGraph(graph, this.pageBatch, this.inputBuffer);
-      const pages = decoded.pages.filter(
-        (page): page is GPUParquetDecodedPage => page.mode === 'gpu'
-      );
+      const pages =
+        this.decodedPages ??
+        addGPUParquetEncodedPageBatchToGraph(graph, this.pageBatch, this.inputBuffer).pages.filter(
+          (page): page is GPUParquetDecodedPage => page.mode === 'gpu'
+        );
       const selectFixedPages = (columnIndex: number) =>
         pages.filter(
           (page): page is GPUParquetDecodedPage & {values: GPUParquetFixedPageValues} =>

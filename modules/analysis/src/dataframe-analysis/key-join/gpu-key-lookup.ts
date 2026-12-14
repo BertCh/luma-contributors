@@ -11,16 +11,15 @@ import {
 
 import {
   createTransientView,
-  GPUScan,
-  GPUUint32Gather,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,

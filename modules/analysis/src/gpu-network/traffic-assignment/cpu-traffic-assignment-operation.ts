@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement,
@@ -227,18 +228,13 @@ export function computeTrafficAssignmentOnCPU(
 }
 
 /** CPU operation using the same logical graph names as GPUTrafficAssignmentOperation. */
-export class CPUTrafficAssignmentOperation extends GPUCPUOperation {
+export class CPUTrafficAssignmentOperation extends CPUAnalysisOperation {
   constructor(originalProps: TrafficAssignmentOperationProps) {
     const {id, props, inputs, outputs} = getTrafficAssignmentOperationPorts(originalProps, false);
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: values}) {
         const topology = {
           offsets: getCPUOperationUint32Rows(id, values, 'offsets'),

@@ -4,7 +4,7 @@
 
 import {registerPolygonConsumerGPUTests} from '../zonal-statistics/polygon-consumer-status-fixtures';
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import type {GPUCompactOutput} from '../../../src/analysis-core/kernels/gpu-contributor-types';

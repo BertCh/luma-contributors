@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUGroupAggregation,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {DECODE_ORDERED_KEY_WGSL, GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';

@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSnapshotArena, GPUSnapshotTap} from '../../../src/computation-record';
 import {addVisibilityGraphCSRRecipe} from '../../../src/gpu-spatial-analysis/urban-morphology/visibility-graph-csr';

@@ -8,18 +8,18 @@ import {
 } from '../../analysis-core/kernels/scan-total';
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {createScanExactPopulationTotalNodes} from './scan-exact-population-total';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraphNodeCondition,
-  type GraphBufferUse,
+  type GPUGraphBufferUse as GraphBufferUse,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLDispatchGate,
@@ -814,7 +814,7 @@ function createSpatialScanCommandContext<Parameters>(
   const gatedInvocationCounts = [listLength, zones, zoneBlocks];
   const gatedWorkgroupSizes = gatedInvocationCounts.map(getAutomaticWGSLKernelWorkgroupSize);
   const gateLayouts = gatedInvocationCounts.map((count, slot) =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       OPERATION,
       Math.max(count, 1),
       gatedWorkgroupSizes[slot],

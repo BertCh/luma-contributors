@@ -3,10 +3,10 @@
 
 import {
   createTransientView,
-  GPUTranspose,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateDisjointWritableViews,

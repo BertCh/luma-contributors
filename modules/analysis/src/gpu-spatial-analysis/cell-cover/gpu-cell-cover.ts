@@ -8,14 +8,14 @@ import {
   validateCellDispatchOutputs
 } from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {clamp} from '@math.gl/core/matrix';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {getCellKeyLayout} from '../cell-aggregation/cell-keys';
 import {
   validateCellIndexResolution,
@@ -29,7 +29,7 @@ import {
   GPU_CELL_COVER_S2_MAXIMUM_FRONTIER,
   GPU_CELL_COVER_S2_MAXIMUM_FEATURE_COUNT
 } from './s2-cell-cover';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUPolygonGeometryFields} from '../../analysis-core/contracts/index';
 import {
   GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,

@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   getViewBindingRange,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from './gpu-contributor-utils';
 import {
   getGraphViewChunks,
   isGraphVectorView,
@@ -20,7 +20,7 @@ import {
   validateRequirement
 } from './gpu-contributor-utils';
 import {createSpatialStatisticsParameterNodes} from './spatial-statistics-parameter-nodes';
-import {getCoreDefaultBuffer} from '../graph-support/buffer-identity';
+import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
 
 /** Row bases, lengths and totals are stored in uint32 shader parameters without wrapping. */
 export const GRAPH_CHUNK_MAXIMUM_ROW_COUNT = 0xffffffff;
@@ -96,7 +96,7 @@ export function planGraphChunkDispatch(
         0,
         GRAPH_CHUNK_MAXIMUM_ROW_COUNT
       );
-      validatePackedView(chunk, [view.format], `${id} ${name} chunk ${chunkIndex}`);
+      validateSinglePackedView(chunk, [view.format], `${id} ${name} chunk ${chunkIndex}`);
       validateRequirement(
         id,
         chunk.length === templateChunks[chunkIndex].length,
@@ -164,9 +164,9 @@ type WritableChunkRanges = {
  * co-bound subset without that option to validate its aligned bindings as well.
  * `strictAlignedBindings` takes precedence if both options are supplied.
  *
- * Imported handles are grouped by their current underlying core buffer, unwrapping DynamicBuffer
- * defaults with the shared analysis helper. Transient and unbound handles retain graph identity;
- * allocations or rebindings chosen later must preserve separation. Sorting per buffer costs
+ * Compare current physical defaults, including dormant views that graph encoding never binds.
+ * Disjoint ranges still need one graph import per active writable allocation at encode time.
+ * Transient and unbound handles retain graph identity. Sorting per buffer costs
  * O(C log C), without an all-pairs scan or repeating packed fields once per chunk. No resources
  * or nodes are declared.
  */
@@ -175,16 +175,14 @@ export function validateDisjointWritableViews(
   outputs: GraphChunkDispatchViews,
   options: {strictAlignedBindings?: boolean; separateDispatches?: boolean} = {}
 ): void {
-  const rangesByBuffer = new Map<Buffer | GraphDataView['buffer'], WritableChunkRanges[]>();
+  const rangesByBuffer = new Map<object, WritableChunkRanges[]>();
   for (const [name, output] of Object.entries(outputs)) {
     const isVector = isGraphVectorView(output);
     for (const [chunkIndex, view] of output ? getGraphViewChunks(output).entries() : []) {
       if (isVector && view.length === 0 && !options.strictAlignedBindings) {
         continue;
       }
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const range = getViewBindingRange(view);
       const rangeName = `${name} chunk ${chunkIndex}`;
       const ranges = rangesByBuffer.get(buffer) ?? [];

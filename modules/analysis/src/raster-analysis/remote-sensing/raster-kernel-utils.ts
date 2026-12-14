@@ -5,10 +5,10 @@
 import {GET_QUIET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {
   validateSinglePackedView,
   validateGraphViewsBelongToGraph
@@ -17,6 +17,7 @@ import {
   type RasterWritableDispatch,
   validateRasterWritableDispatches
 } from '../raster-time-series/raster-time-series-chunks-b';
+import {rasterBinding} from '../raster-grid/raster-binding';
 import {validateRasterStorageBindings} from './raster-binding-validation';
 import {
   createWGSLKernelNode,
@@ -56,18 +57,7 @@ export function validateRasterGraph<Parameters>(
   validateGraphViewsBelongToGraph(id, graph, [...inputs, ...outputs]);
   validateRasterStorageBindings(graph, id, [...inputs, ...outputs]);
 }
-export function rasterBinding(name: string, view: GraphDataView, write = false): WGSLKernelBinding {
-  return {
-    name,
-    view,
-    type: view.format.startsWith('uint32')
-      ? 'u32'
-      : view.format.startsWith('sint32')
-        ? 'i32'
-        : 'f32',
-    access: write ? 'read_write' : 'read'
-  };
-}
+export {rasterBinding};
 export const RASTER_FINITE_WGSL = `${GET_QUIET_NAN_WGSL}${IS_FINITE_BITS_WGSL}
 fn finite(value: f32) -> bool { return isFiniteBits(value); }
 fn missing() -> f32 { return getQuietNaN(); }`;

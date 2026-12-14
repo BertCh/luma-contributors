@@ -13,12 +13,12 @@ import {
 
 import {
   createTransientView,
-  GPUGridIndex,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -768,12 +768,12 @@ fn estimateKriging(center: vec2f, localCenter: vec2f, origin: vec2f, excludeRow:
   if (valid) {
     let clampedMin = max(queryMin, DOMAIN_MIN);
     let clampedMax = min(queryMax, DOMAIN_MAX);
-    var columnLow = getCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
-    var rowLow = getCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
+    var columnLow = getAnalysisGridCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
+    var rowLow = getAnalysisGridCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
     columnLow = columnLow - min(columnLow, 1u);
     rowLow = rowLow - min(rowLow, 1u);
-    let columnHigh = min(getCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
-    let rowHigh = min(getCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
+    let columnHigh = min(getAnalysisGridCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
+    let rowHigh = min(getAnalysisGridCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
     ${scan(`if (sample == excludeRow) {
           continue;
         }

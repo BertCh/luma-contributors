@@ -4,7 +4,11 @@
 
 import {expect, expectTypeOf, it} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUSplatDepth,
   GPUSplatFrame,

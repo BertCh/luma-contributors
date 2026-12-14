@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUGridIndexView, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {
   GPUCandidateStatusPort,
   GPUOverflowStatusPort,
@@ -236,7 +237,10 @@ export type GPURegionStatisticsGridIndex = {
    * points) or in a separate graph that is encoded only when positions change. Must be
    * two-dimensional.
    */
-  index: GPUGridIndexView;
+  index: Pick<
+    GPUGridIndex,
+    'gridSize' | 'bounds' | 'cellOffsets' | 'objectIds' | 'count' | 'overflow'
+  >;
   /**
    * Compile-time maximum candidate rows gathered per encoding. Clamped to the source row count.
    * Cells intersecting the region hold the candidates, so size it for the cells the region can

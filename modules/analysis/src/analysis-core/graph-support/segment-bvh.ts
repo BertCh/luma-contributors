@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUBVH,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {SPREAD_BITS_WGSL} from '../kernels/wgsl-common';
 import {createWGSLKernelNode, type WGSLKernelBinding} from '../kernels/wgsl-kernel-nodes';
 import {getBoundsReductionNodes} from './bounds-reduction';

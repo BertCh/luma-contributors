@@ -5,7 +5,10 @@
 import {readFileSync} from 'node:fs';
 import {afterEach, expect, it} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
-import type {GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUImageSkySegmentation,
   GPURasterGuidedFilter,

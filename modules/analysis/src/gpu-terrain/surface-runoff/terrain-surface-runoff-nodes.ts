@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  type GPUReductionOperation,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {type AnalysisReductionOperation} from '../../analysis-core/kernels/analysis-port-types';
 import {
   GPURasterTextureToBuffer,
   type GPURasterBand,
@@ -142,7 +142,7 @@ export function getSurfaceRunoffNodes<Parameters>(
     name: string,
     input: GraphDataView<'float32'>,
     result: GraphDataView<'float32'>,
-    operation: GPUReductionOperation
+    operation: AnalysisReductionOperation
   ) =>
     new GPUReduction({
       id: `${id}-${name}`,
@@ -386,7 +386,7 @@ export function getSurfaceRunoffNodes<Parameters>(
     const appendGatedReduction = (
       name: string,
       result = extremum,
-      operation: GPUReductionOperation = 'max'
+      operation: AnalysisReductionOperation = 'max'
     ) => {
       const reduction = reduce(name, terms, result, operation);
       validateRequirement(

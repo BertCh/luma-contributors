@@ -235,12 +235,8 @@ function validateOpenUnitInterval(functionName: string, name: string, value: num
 
 // `GPUAnalysisClassEncoding` (from the contract) says how a producer writes the class values of a
 // scheme; the library has more than one encoding of the same concept:
-// - `contributor-integer`: what the GPU contributors write, and what the Kepler lattice recipe
-//   table (`recipe-hot-spot-lattice`, column `bin`) passes through.
-// - `catalog-text`: the text columns of the CPU-reference Kepler bindings `hotspot-gi-star`
-//   (`classification`) and `local-moran-statistics` (`cluster`).
-// - `catalog-signed-label`: the Kepler cluster tables (`cluster` column, `int32`), which map the
-//   contributors' unsigned noise label to `-1`.
+// GPU contributors write integer classes. Catalog tables may use text labels for
+// local statistics and signed integers for clusters, with -1 for noise.
 
 /**
  * Noise label written by the density clustering contributors (`GPUDBSCAN`,
@@ -250,7 +246,7 @@ function validateOpenUnitInterval(functionName: string, name: string, value: num
  */
 const CONTRIBUTOR_NOISE_LABEL = 0xffffffff;
 
-/** Noise label of the Kepler cluster tables. Source: `catalog-platform3-b-clusters.ts:164`. */
+/** Noise label of the signed cluster tables. */
 const CATALOG_NOISE_LABEL = -1;
 
 /**
@@ -271,8 +267,7 @@ export function getGPUAnalysisResultClasses(
     case 'hot-spot-confidence-bins':
       // Contributor: `bins` is sint32 in -3..3, +-3, +-2, +-1 for 99, 95 and 90% hot (+) or cold
       // (-), 0 otherwise (`gpu-hot-spot-analysis.ts:66-70`, WGSL `select(level, -level, z < 0)` at
-      // `:413`). The lattice recipe table writes the same integers
-      // (`catalog-platform5-recipes-hot-spot.ts:116-150`, column `bin` at `:278`).
+      // `:413`). The lattice recipe table writes the same integers.
       if (encoding === 'contributor-integer') {
         return [
           {value: 3, label: 'Hot spot, 99% confidence', tone: 'strong-high'},
@@ -284,8 +279,8 @@ export function getGPUAnalysisResultClasses(
           {value: -3, label: 'Cold spot, 99% confidence', tone: 'strong-low'}
         ];
       }
-      // Kepler `hotspot-gi-star`: text `hot-99|hot-95|hot-90|cold-90|cold-95|cold-99|
-      // not-significant` (`catalog-platform3-b-statistics.ts:580-589`).
+      // Catalog `hotspot-gi-star`: text `hot-99|hot-95|hot-90|cold-90|cold-95|cold-99|
+      // not-significant`.
       if (encoding === 'catalog-text') {
         return [
           {value: 'hot-99', label: 'Hot spot, 99% confidence', tone: 'strong-high'},
@@ -316,8 +311,7 @@ export function getGPUAnalysisResultClasses(
           {value: 0, label: 'Not significant or not analysed', tone: 'neutral'}
         ];
       }
-      // Kepler `local-moran-statistics`: text `HH|HL|LH|LL|not-significant|not-tested`
-      // (`catalog-platform3-b-statistics.ts:441-455`). `not-tested` is a row without a p-value
+      // Catalog `local-moran-statistics`: text `HH|HL|LH|LL|not-significant|not-tested`. `not-tested` is a row without a p-value
       // (zero permutations or no neighbours); the contributor folds it into 0.
       if (encoding === 'catalog-text') {
         return [
@@ -357,8 +351,7 @@ export function getGPUAnalysisResultClasses(
           {value: 0, label: 'Cluster 0 (clusters are numbered from 0)', tone: 'category'}
         ];
       }
-      // Kepler cluster tables: int32 `cluster`, first cluster 0, noise -1
-      // (`catalog-platform3-b-clusters.ts:103, 164, 191`).
+      // signed cluster tables: int32 `cluster`, first cluster 0, noise -1.
       if (encoding === 'catalog-signed-label') {
         return [
           {value: CATALOG_NOISE_LABEL, label: 'Noise', tone: 'excluded'},
@@ -369,8 +362,7 @@ export function getGPUAnalysisResultClasses(
     case 'significance-flag':
       // Contributors write a uint32 mask of 1 (significant) and 0
       // (`gpu-local-permutation-test.ts:222-223`, `gpu-geographically-weighted-regression.ts:102`);
-      // the Kepler `local-lisa` table writes a boolean `significant`
-      // (`catalog-platform5-lisa.ts:268`), which `classifyGPUAnalysisResultValues` reads as 1 or 0.
+      // the catalog `local-lisa` table writes a boolean `significant`, which `classifyGPUAnalysisResultValues` reads as 1 or 0.
       if (encoding === 'contributor-integer') {
         return [
           {value: 1, label: 'Significant', tone: 'high'},
@@ -381,7 +373,7 @@ export function getGPUAnalysisResultClasses(
     case 'validity-flag':
       // Contributors write a uint32 mask of 1 (kept) and 0 (excluded or invalid)
       // (`point-dbscan.ts:171` effectiveMask, `gpu-quantile-lisa.ts:237` valid-mask,
-      // `gpu-network-k-function.ts:519` validFlags). Kepler writes a boolean (`is_core` is a
+      // `gpu-network-k-function.ts:519` validFlags). Catalog tables use a boolean (`is_core` is a
       // different concept and is not covered here).
       if (encoding === 'contributor-integer') {
         return [

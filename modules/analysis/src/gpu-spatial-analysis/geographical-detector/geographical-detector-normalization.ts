@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 /** Shared power-of-two scaling leaves ratios unchanged and lifts tiny SSDs before squaring. @internal */

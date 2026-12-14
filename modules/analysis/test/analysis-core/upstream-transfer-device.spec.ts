@@ -3,8 +3,9 @@
 
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGraph, GPUCPUOperation, GPUCopyOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPUData, GPUVector, CPUData, CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuCopy, gpuGraph} from '@luma.gl/graph/api';
+import {CPUAnalysisOperation} from '../../src/analysis-core/operations/cpu-analysis-operation';
+import {GPUData, GPUVector, CPUData, CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 
@@ -46,7 +47,7 @@ it('LUMA-114 packed GPU boundary with strided CPU control preserves chunks and s
         length: index === 0 ? 2 : 1,
         byteOffset: 4,
         byteStride,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
   );
   const input = new GPUVector({
@@ -60,12 +61,12 @@ it('LUMA-114 packed GPU boundary with strided CPU control preserves chunks and s
   const descriptor = gpuGraph.vector('float32x2', {length: 3, chunkLengths: [2, 1]});
   graph.addInput('input', descriptor);
   graph.addInput('control', descriptor);
-  graph.add(new GPUCopyOperation({input: 'input', output: 'gpu-stage'}));
+  graph.add(gpuCopy, {input: 'input', output: 'gpu-stage'});
   const snapshots: Float32Array[][] = [];
   const returnedArrays: Float32Array[][] = [];
   const controlSnapshots: (Float32Array | Int32Array | Uint32Array)[][] = [];
   graph.add(
-    new GPUCPUOperation({
+    new CPUAnalysisOperation({
       id: 'snapshot',
       inputs: {rows: 'input', copied: 'gpu-stage', control: 'control'},
       outputs: {middle: descriptor},
@@ -105,12 +106,13 @@ it('LUMA-114 packed GPU boundary with strided CPU control preserves chunks and s
       }
     })
   );
-  graph.add(new GPUCopyOperation({input: 'middle', output: 'result'}));
+  graph.add(gpuCopy, {input: 'middle', output: 'result'});
   const compiled = graph.compile(device, {outputs: ['result']});
   try {
     for (let iteration = 0; iteration < 2; iteration++) {
       const outputs = await compiled.run({inputs: {input, control}});
       const result = outputs['result'];
+      if (!(result instanceof GPUVector)) throw new Error('Expected GPU vector output');
       try {
         expect(result.data.map(chunk => chunk.length)).toEqual([2, 1]);
         const readbacks = [];

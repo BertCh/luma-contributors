@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {compactCells, getPentagons, polygonToCells, uncompactCells} from 'h3-js';
 import {expect, it, vi} from 'vitest';
 import {getS2ChildIndex, getS2IndexFromCell} from '@math.gl/dggs/s2';

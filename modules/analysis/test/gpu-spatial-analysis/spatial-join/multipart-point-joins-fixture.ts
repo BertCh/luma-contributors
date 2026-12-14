@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 import type {Buffer} from '@luma.gl/core';
 import {expect} from 'vitest';
 import {

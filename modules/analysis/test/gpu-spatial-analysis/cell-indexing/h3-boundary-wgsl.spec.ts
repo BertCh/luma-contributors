@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2016-2024 Uber Technologies, Inc.
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {dggs, fp64} from '@luma.gl/shaders';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {

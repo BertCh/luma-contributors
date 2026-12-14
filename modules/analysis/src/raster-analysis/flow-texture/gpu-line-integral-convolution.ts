@@ -9,19 +9,21 @@ import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
-  validatePackedUint32View,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
+import {
+  validateAnalysisIndexView,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPURasterBufferToTexture} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateGraphOutputsDisjointFromInputs,
@@ -163,17 +165,17 @@ export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
     if (!Number.isInteger(stepCount) || stepCount < 0 || stepCount > MAXIMUM_STEP_COUNT) {
       throw new Error(`${id} stepCount must be an integer in [0, ${MAXIMUM_STEP_COUNT}]`);
     }
-    validatePackedView(props.velocities, ['float32x2'], `${id} velocities`);
+    validateSinglePackedView(props.velocities, ['float32x2'], `${id} velocities`);
     if (props.velocities.length !== props.fieldWidth * props.fieldHeight) {
       throw new Error(`${id} velocities must have fieldWidth * fieldHeight rows`);
     }
-    validatePackedView(props.parameters, ['float32'], `${id} parameters`);
+    validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     if (props.parameters.length < GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH) {
       throw new Error(
         `${id} parameters must contain ${GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH} float32 rows`
       );
     }
-    validatePackedUint32View(props.uint32Parameters, `${id} uint32Parameters`);
+    validateAnalysisIndexView(props.uint32Parameters, `${id} uint32Parameters`);
     if (props.uint32Parameters.length < GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH) {
       throw new Error(
         `${id} uint32Parameters must contain ${GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH} uint32 rows`
@@ -182,12 +184,12 @@ export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
     const pixelCount = validateRasterGrid(id, props.grid);
     packLineIntegralConvolutionGrid(id, props.grid, [props.grid.affine[2], props.grid.affine[5]]);
     const {output} = props;
-    validatePackedView(output.values, ['float32'], `${id} output.values`);
+    validateSinglePackedView(output.values, ['float32'], `${id} output.values`);
     if (output.values.length !== pixelCount) {
       throw new Error(`${id} output.values must have grid width * height rows`);
     }
     if (output.speeds) {
-      validatePackedView(output.speeds, ['float32'], `${id} output.speeds`);
+      validateSinglePackedView(output.speeds, ['float32'], `${id} output.speeds`);
       if (output.speeds.length !== pixelCount) {
         throw new Error(`${id} output.speeds must have grid width * height rows`);
       }

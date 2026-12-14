@@ -10,13 +10,13 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {Device} from '@luma.gl/core/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -161,7 +161,7 @@ export class GPULineNoding implements GPUCommandNodeProducer {
       throw new Error(`${id} lines must be linestring geometry`);
     }
     validateSinglePackedView(lines.positions, ['float32x2'], `${id} lines.positions`);
-    validatePackedUint32View(lines.lineOffsets, `${id} lines.lineOffsets`);
+    validateAnalysisIndexView(lines.lineOffsets, `${id} lines.lineOffsets`);
     if (lines.lineOffsets.length < 2 || lines.positions.length < 1) {
       throw new Error(`${id} lines require at least one line and one vertex`);
     }
@@ -177,7 +177,7 @@ export class GPULineNoding implements GPUCommandNodeProducer {
       ['sourceRingIds', output.sourceRingIds],
       ['sourceEdgeIds', output.sourceEdgeIds]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.${name}`);
+      validateAnalysisIndexView(view, `${id} output.${name}`);
       if (view.length !== capacity) {
         throw new Error(`${id} output.${name} length must equal output.endpoints length`);
       }
@@ -193,7 +193,7 @@ export class GPULineNoding implements GPUCommandNodeProducer {
     }
     for (const [name, view] of Object.entries(output.status)) {
       if (view) {
-        validatePackedUint32View(view, `${id} output.status.${name}`);
+        validateAnalysisIndexView(view, `${id} output.status.${name}`);
         if (view.length < 1) {
           throw new Error(`${id} output.status.${name} must contain one row`);
         }

@@ -3,14 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
+import {
+  NETWORK_COST_PREFIX_WGSL,
+  NETWORK_COST_WORKGROUP_SIZE as WORKGROUP_SIZE
+} from './network-cost-prefix';
 
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/index';
 import {
   getGPUNetworkTopologyViews,
@@ -41,8 +45,6 @@ const OPERATION = 'GPUNetworkCostTable';
 const DEFAULT_LOCAL_ITERATIONS = 16;
 /** Matches the `GPUNetworkReachability` default, which the estimate of command nodes must mirror. */
 const DEFAULT_MAXIMUM_ITERATIONS = 64;
-/** Workgroup size of the per-lane count, scan and fill kernels. Fixed, so slot order is fixed. */
-const WORKGROUP_SIZE = 256;
 /** Start node of an unused lane: no expanded node. */
 const NO_START = 0xffffffff;
 /** Words of the GPU state buffer: entry cursor, row cursor, converged flag, spare. */
@@ -496,7 +498,7 @@ var<workgroup> partials: array<u32, ${WORKGROUP_SIZE}>;`,
           invocationCount: WORKGROUP_SIZE,
           guardIndex: false,
           declarations: `${declarations}
-var<workgroup> prefix: array<u32, ${WORKGROUP_SIZE}>;`,
+${NETWORK_COST_PREFIX_WGSL}`,
           // Every thread reads the cursors before the first barrier; only thread 0 writes them,
           // after the last one.
           body: `let firstRow = state[stateOffset + ROW_CURSOR];
@@ -507,26 +509,15 @@ var<workgroup> prefix: array<u32, ${WORKGROUP_SIZE}>;`,
     if (lane < LANE_COUNT) {
       count = laneCounts[laneCountsOffset + lane];
     }
-    prefix[localInvocationIndex] = count;
-    workgroupBarrier();
-    for (var stride = 1u; stride < ${WORKGROUP_SIZE}u; stride = stride * 2u) {
-      var addend = 0u;
-      if (localInvocationIndex >= stride) {
-        addend = prefix[localInvocationIndex - stride];
-      }
-      workgroupBarrier();
-      prefix[localInvocationIndex] += addend;
-      workgroupBarrier();
-    }
+    let prefix = getCostPrefix(localInvocationIndex, count);
     if (lane < LANE_COUNT) {
-      let start = addSaturated(base, prefix[localInvocationIndex] - count);
+      let start = addSaturated(base, prefix.x - count);
       laneBases[laneBasesOffset + lane] = start;
       if (firstRow + lane < NODE_COUNT) {
         offsets[offsetsOffset + firstRow + lane] = min(start, CAPACITY);
       }
     }
-    base = addSaturated(base, prefix[${WORKGROUP_SIZE - 1}u]);
-    workgroupBarrier();
+    base = addSaturated(base, prefix.y);
   }
   if (localInvocationIndex == 0u) {
     state[stateOffset + ENTRY_CURSOR] = base;
@@ -556,7 +547,7 @@ var<workgroup> prefix: array<u32, ${WORKGROUP_SIZE}>;`,
           invocationCount: laneCount * WORKGROUP_SIZE,
           guardIndex: false,
           declarations: `${declarations}
-var<workgroup> prefix: array<u32, ${WORKGROUP_SIZE}>;`,
+${NETWORK_COST_PREFIX_WGSL}`,
           body: `let lane = index / ${WORKGROUP_SIZE}u;
   var base = laneBases[laneBasesOffset + lane];
   for (var chunk = 0u; chunk < NODE_COUNT; chunk += ${WORKGROUP_SIZE}u) {
@@ -566,25 +557,14 @@ var<workgroup> prefix: array<u32, ${WORKGROUP_SIZE}>;`,
       cost = scratch[scratchOffset + lane * NODE_COUNT + node];
     }
     let isIncluded = isTableEntry(cost);
-    prefix[localInvocationIndex] = select(0u, 1u, isIncluded);
-    workgroupBarrier();
-    for (var stride = 1u; stride < ${WORKGROUP_SIZE}u; stride = stride * 2u) {
-      var addend = 0u;
-      if (localInvocationIndex >= stride) {
-        addend = prefix[localInvocationIndex - stride];
-      }
-      workgroupBarrier();
-      prefix[localInvocationIndex] += addend;
-      workgroupBarrier();
-    }
-    let rank = prefix[localInvocationIndex] - 1u;
+    let prefix = getCostPrefix(localInvocationIndex, select(0u, 1u, isIncluded));
+    let rank = prefix.x - 1u;
     // The base saturates, so test the slot without adding past the capacity.
     if (isIncluded && base < CAPACITY && rank < CAPACITY - base) {
       targets[targetsOffset + base + rank] = node;
       costs[costsOffset + base + rank] = cost;
     }
-    base = addSaturated(base, prefix[${WORKGROUP_SIZE - 1}u]);
-    workgroupBarrier();
+    base = addSaturated(base, prefix.y);
   }`
         })
       );

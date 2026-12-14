@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createRasterTimeSeriesNodes,
   planRasterTimeSeriesChunks,
@@ -25,6 +26,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {RASTER_FINITE_WGSL, getRasterLeastSquaresWGSL} from './raster-kernel-utils';
 import {
+  captureGPURasterIrregularDateAxis,
   getGPURasterDateAxisBinding,
   getGPURasterDateAxisDeclarations,
   resolveGPURasterIrregularDateAxis,
@@ -59,7 +61,7 @@ export type GPURasterTemporalProps<Rows extends RasterScalarView = GraphDataView
     status: RasterTimeSeriesView<'uint32', Rows>;
   };
 };
-/** Time slices: each invocation sorts or fits its slices in a private array of this length (256 floats is 1 KiB), and slice indices stay exact in float32. */
+/** Median needs a private value and index per slice (2 KiB at 256 slices). */
 export const MAXIMUM_TEMPORAL_SLICE_COUNT = 256;
 /** Savitzky-Golay window: the design matrix of window by (order + 1) floats lives in private memory. */
 const MAXIMUM_SAVITZKY_GOLAY_WINDOW = 15;
@@ -68,7 +70,8 @@ const MAXIMUM_SAVITZKY_GOLAY_WINDOW = 15;
  * polynomial with QR over valid observations, rather than renormalizing signed coefficients.
  * Status 1=insufficient support, 2=rank failure. Dates use original indices; extrema take the
  * earliest tie and odd medians take the middle stable-sorted observation. Mean, even median
- * and SG have no unique source and write 0xffffffff. *
+ * and SG have no unique source and write 0xffffffff. Mean and extrema stream the slices
+ * once with constant private storage. Only median maintains a sorted window.
  * Cell-major views accept matching chunks of complete cell records; shared tables stay packed.
  */
 export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
@@ -80,7 +83,39 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
   readonly estimatedCommandNodeCount: number;
   private readonly ticksPerYear: number;
   constructor(props: GPURasterTemporalProps<Rows> & {values: Rows}) {
-    validateGraphPorts(props.id ?? 'raster-temporal', props, {
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'values',
+      'mask',
+      'operation',
+      'windowLength',
+      'polynomialOrder',
+      'edgeMode',
+      'dateAxis',
+      'output'
+    ]);
+    this.id = captured.id ?? 'raster-temporal';
+    validateRequirement(
+      this.id,
+      captured.output !== null && typeof captured.output === 'object',
+      'output must be a map'
+    );
+    props = Object.freeze({
+      ...captured,
+      dateAxis:
+        captured.dateAxis === undefined
+          ? undefined
+          : captureGPURasterIrregularDateAxis(this.id, captured.dateAxis),
+      output: captureConstructionFields(captured.output, [
+        'values',
+        'validCount',
+        'chosenSlice',
+        'status'
+      ])
+    });
+    validateGraphPorts(this.id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
       'dateAxis.acquisitionTimes': {
@@ -94,7 +129,6 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
     this.props = props;
-    this.id = props.id ?? 'raster-temporal';
     this.ticksPerYear = props.dateAxis
       ? resolveGPURasterIrregularDateAxis(this.id, props.dateAxis, props.sliceCount)
       : 0;
@@ -181,7 +215,8 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id} = this;
-    const smoothing = props.operation === 'savitzky-golay';
+    const {operation} = props;
+    const smoothing = operation === 'savitzky-golay';
     validateRasterGraph(id, graph, this.getInputs(), this.getOutputs());
     if (smoothing && props.dateAxis) validateGPURasterDateAxisGraph(id, graph, props.dateAxis);
     const useDates = smoothing && props.dateAxis !== undefined;
@@ -227,19 +262,65 @@ outputcounts[outputcountsOffset + index] = count; outputchosenSlice[outputchosen
 var value = missing(); var status = 1u;
 if (count >= ${order + 1}u) { let fit = leastSquares(design, response); status = 2u; if (fit.valid) { value = fit.coefficients[0]; status = 0u; } }
 outputvalues[outputvaluesOffset + index] = value; outputstatus[outputstatusOffset + index] = status;`
-        : `var observations: array<f32, ${props.sliceCount}>; var dates: array<u32, ${props.sliceCount}>; var count = 0u; var total = 0.0;
-for (var slice = 0u; slice < ${props.sliceCount}u; slice++) {
-  let source = index * ${props.sliceCount}u + slice; let value = values[valuesOffset + source];
-  if (!finite(value) ${props.mask ? '|| mask[maskOffset + source] == 0u' : ''}) { continue; }
-  var position = count;
-  loop { if (position == 0u) { break; } if (observations[position - 1u] <= value) { break; } observations[position] = observations[position - 1u]; dates[position] = dates[position - 1u]; position--; }
-  observations[position] = value; dates[position] = slice; count++; total = total * (1.0 - 1.0 / f32(count)) + value / f32(count);
-}
-var result = missing(); var chosen = 0xffffffffu;
-if (count > 0u) {
-${props.operation === 'mean' ? 'result = total;' : props.operation === 'minimum' ? 'result = observations[0]; chosen = dates[0];' : props.operation === 'maximum' ? 'result = observations[count - 1u]; chosen = dates[count - 1u]; for (var position = 0u; position < count; position++) { if (observations[position] == result) { chosen = min(chosen, dates[position]); } }' : 'result = observations[count / 2u]; if (count % 2u == 0u) { result = result * 0.5 + observations[count / 2u - 1u] * 0.5; } else { chosen = dates[count / 2u]; }'}
-}
-outputvalues[outputvaluesOffset + index] = result; outputcounts[outputcountsOffset + index] = count; outputchosenSlice[outputchosenSliceOffset + index] = chosen; outputstatus[outputstatusOffset + index] = select(1u, 0u, count > 0u);`
+        : getCompositeBody(operation, props.sliceCount, Boolean(props.mask))
     });
   }
+}
+
+function getCompositeBody(
+  operation: Exclude<GPURasterTemporalProps['operation'], 'savitzky-golay'>,
+  sliceCount: number,
+  masked: boolean
+): string {
+  let declarations = '';
+  let update: string;
+  let finalize = '';
+  if (operation === 'median') {
+    declarations = `var observations: array<f32, ${sliceCount}>;
+var dates: array<u32, ${sliceCount}>;`;
+    update = `var position = count;
+  loop {
+    if (position == 0u || observations[position - 1u] <= value) { break; }
+    observations[position] = observations[position - 1u];
+    dates[position] = dates[position - 1u];
+    position--;
+  }
+  observations[position] = value;
+  dates[position] = slice;`;
+    finalize = `if (count > 0u) {
+  result = observations[count / 2u];
+  if (count % 2u == 0u) {
+    result = result * 0.5 + observations[count / 2u - 1u] * 0.5;
+  } else {
+    chosen = dates[count / 2u];
+  }
+}`;
+  } else if (operation === 'mean') {
+    // Preserve the original running mean and evaluation order, including the first sample.
+    declarations = 'var total = 0.0;';
+    update = 'total = total * (1.0 - 1.0 / f32(count + 1u)) + value / f32(count + 1u);';
+    finalize = 'if (count > 0u) { result = total; }';
+  } else {
+    // Strict comparisons keep the first accepted acquisition on ties.
+    update = `if (count == 0u || value ${operation === 'minimum' ? '<' : '>'} result) {
+    result = value;
+    chosen = slice;
+  }`;
+  }
+  return `var count = 0u;
+var result = missing();
+var chosen = 0xffffffffu;
+${declarations}
+for (var slice = 0u; slice < ${sliceCount}u; slice++) {
+  let source = index * ${sliceCount}u + slice;
+  let value = values[valuesOffset + source];
+  if (!finite(value) ${masked ? '|| mask[maskOffset + source] == 0u' : ''}) { continue; }
+  ${update}
+  count++;
+}
+${finalize}
+outputvalues[outputvaluesOffset + index] = result;
+outputcounts[outputcountsOffset + index] = count;
+outputchosenSlice[outputchosenSliceOffset + index] = chosen;
+outputstatus[outputstatusOffset + index] = select(1u, 0u, count > 0u);`;
 }

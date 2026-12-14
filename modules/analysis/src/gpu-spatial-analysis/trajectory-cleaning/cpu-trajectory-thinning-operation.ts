@@ -4,7 +4,8 @@
 
 import {snapshotConstructionSpatialContext} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotThinningOutput} from './thinning-output-aliases';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -169,7 +170,7 @@ export function computeTrajectoryThinningOnCPU(
  * CPU thinning operation. The bounded anchor chain publishes its search-loss flag under
  * the required `output.status.candidateOverflow` graph value.
  */
-export class CPUTrajectoryThinningOperation extends GPUCPUOperation {
+export class CPUTrajectoryThinningOperation extends CPUAnalysisOperation {
   constructor(props: TrajectoryThinningOperationProps) {
     const id = props.id ?? 'trajectory-thinning';
     props = {
@@ -215,12 +216,7 @@ export class CPUTrajectoryThinningOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const trackOffsets = getCPUOperationUint32Rows(id, inputs, 'trackOffsets');

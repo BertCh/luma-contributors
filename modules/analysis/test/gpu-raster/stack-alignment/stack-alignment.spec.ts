@@ -5,7 +5,7 @@
 import type {NumericRasterData} from '@loaders.gl/core/loader-utils';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {compileProjectionProgram} from '@luma.gl/graph/gpu-project';
 import {
   GPURaster,

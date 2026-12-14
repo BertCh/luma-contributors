@@ -3,7 +3,7 @@
 import {Buffer as NodeBuffer} from 'node:buffer';
 import {runInNewContext} from 'node:vm';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {decodeNetworkLouvainStatus} from '../../../src/gpu-network/network-optimization/cpu-network-louvain-operation';
 import {
   decodeGPUKShortestPaths,

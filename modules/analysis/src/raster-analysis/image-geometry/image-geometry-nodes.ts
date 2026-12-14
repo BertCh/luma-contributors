@@ -4,11 +4,10 @@
 
 import {
   createTransientView,
-  GPUMatMul,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateGraphViewsBelongToGraph,
@@ -57,21 +56,6 @@ export function createImageGeometryNodes<Parameters>(
   const nodes: GPUCommandNode<Parameters>[] = [];
   for (const step of steps) {
     const nodeId = `${id}-${step.name}`;
-    if ('matrix' in step) {
-      const {source, weights, destination, rows, inner, columns} = step.matrix;
-      nodes.push(
-        ...new GPUMatMul({
-          id: nodeId,
-          left: resolve(source) as GraphDataView<'float32'>,
-          right: resolve(weights) as GraphDataView<'float32'>,
-          output: resolve(destination) as GraphDataView<'float32'>,
-          m: rows,
-          k: inner,
-          n: columns
-        }).getCommandNodes(graph)
-      );
-      continue;
-    }
     const {cooperative, workgroupSize = IMAGE_GEOMETRY_WORKGROUP_SIZE, ...kernel} = step.kernel;
     nodes.push(
       createWGSLKernelNode(graph, {

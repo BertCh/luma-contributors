@@ -3,7 +3,7 @@
 
 import {expect} from 'vitest';
 import {createPanelAuditInput, expectPanelAuditRows} from './panel-audit.test-utils';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function createConstantPanelLagInput() {
   const input = createPanelAuditInput();

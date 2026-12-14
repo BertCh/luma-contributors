@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
@@ -139,9 +139,10 @@ it('F2 publishes a monotonic truncated CSR and preserves the first slot across a
     const fillSource = fill.source
       .replace('WEIGHTS_ROWS: u32 = 65537u', 'WEIGHTS_ROWS: u32 = 3u')
       .replace('NEIGHBOR_SPACE: u32 = 65536u', 'NEIGHBOR_SPACE: u32 = 258u')
-      .replace(/    prefix\[localInvocationIndex\] = select[^\n]*\n[\s\S]*?\n    }\n/, '')
-      .replaceAll('prefix[localInvocationIndex]', '(localInvocationIndex + 1u)')
-      .replaceAll('prefix[255u]', 'min(256u, NEIGHBOR_SPACE - chunk)');
+      .replace(
+        'getCostPrefix(localInvocationIndex, select(0u, 1u, isIncluded))',
+        'vec2<u32>(localInvocationIndex + 1u, min(256u, NEIGHBOR_SPACE - chunk))'
+      );
     const neighbors = Uint32Array.of(99);
     const weights = Float32Array.of(99);
     const distances = Float32Array.of(99);

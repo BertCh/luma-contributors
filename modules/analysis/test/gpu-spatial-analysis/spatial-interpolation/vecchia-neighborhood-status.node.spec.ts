@@ -6,7 +6,7 @@ import {
   expectVecchiaMarginalTotals,
   expectVecchiaSuppressedTotals
 } from './vecchia-marginal-expectations';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUMatVec, type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {GPUMatVec} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../kernels/construction-snapshot';
 import {validateCapacity} from '../../kernels/gpu-contributor-utils';
 import {createWGSLKernelNode, getWGSLKernelBinding} from '../../kernels/wgsl-kernel-nodes';

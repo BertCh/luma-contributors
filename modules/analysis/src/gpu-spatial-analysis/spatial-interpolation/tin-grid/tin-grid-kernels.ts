@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {RasterGridAffine} from '../../../analysis-core/contracts/raster-grid';
 import type {GPUDelaunayTessellationOutput} from '../../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {

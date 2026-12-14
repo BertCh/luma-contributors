@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {GPULocalKriging} from '../spatial-interpolation/gpu-local-kriging';
@@ -71,6 +71,8 @@ export function getNestedValidationNodes<Parameters>(
     1,
     Math.ceil(GPU_NESTED_VALIDATION_MAXIMUM_ROW_COUNT / REGRESSION_TILE_MINIMUM_DEFAULT_ROW_COUNT)
   );
+  const hasKriging = props.candidates.some(candidate => candidate.mode === 'ordinary-kriging');
+  const hasRBF = props.candidates.some(candidate => candidate.mode === 'rbf');
   const slotCount = props.foldCount * (1 + candidateCount * (innerCount + 1));
   validateGraphChunkBindingRanges(graph, id, {
     positions: props.positions,
@@ -151,11 +153,11 @@ export function getNestedValidationNodes<Parameters>(
     type: WGSLKernelBinding['type'] = view.format.startsWith('uint32') ? 'u32' : 'f32'
   ): WGSLKernelBinding => ({name, view, access, type});
   const declarations = `${GET_NAN_WGSL}\n${IS_FINITE_BITS_WGSL}`;
-  const view = <Format extends 'float32' | 'uint32' | 'float32x4'>(
+  const view = <Format extends 'float32' | 'uint32' | 'float32x2' | 'float32x4'>(
     name: string,
     format: Format,
     length: number
-  ) => createTransientView(graph, `${id}-${name}`, format, length);
+  ) => createContributorTransientView(graph, `${id}-${name}`, format, length);
   const kernel = (
     name: string,
     count: number,
@@ -243,41 +245,59 @@ if (train != 0u && test != 0u) { atomicOr(&status[statusOffset], 1u); }`
       'float32',
       candidateCount * innerCount * rows
     );
-    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex++) {
-      const candidate = props.candidates[candidateIndex];
-      for (let split = 0; split <= innerCount; split++) {
+    for (let split = 0; split <= innerCount; split++) {
+      // All candidates in a split share training data and held-out queries. Both solvers
+      // reject nonfinite queries before neighbor search, so unscored rows need no fit.
+      const splitName = `${prefix}-split-${split}`;
+      const queries = view(`internal-${splitName}-queries`, 'float32x2', rows);
+      const observations = hasKriging
+        ? view(`internal-${splitName}-observations`, 'float32x4', rows)
+        : undefined;
+      const values = hasRBF ? view(`internal-${splitName}-values`, 'float32', rows) : undefined;
+      kernel(
+        `${splitName}-mask`,
+        rows,
+        [
+          binding('parameters', parameters(stageSlots[fold][0][split])),
+          binding('mask', split === innerCount ? validTraining : inner.training),
+          binding('testing', split === innerCount ? testing : inner.testing),
+          binding('response', props.response),
+          binding('positions', props.positions),
+          binding('queries', queries, 'read_write'),
+          ...(observations ? [binding('observations', observations, 'read_write')] : []),
+          ...(values ? [binding('values', values, 'read_write')] : [])
+        ],
+        `let maskRow = parameters[parametersOffset + 2u] * ${rows}u + index;
+let sampleMask = mask[maskOffset + maskRow];
+let heldOut = testing[testingOffset + maskRow] != 0u;
+queries[queriesOffset + index * 2u] = select(getNaN(), positions[positionsOffset + index * 2u], heldOut);
+queries[queriesOffset + index * 2u + 1u] = select(getNaN(), positions[positionsOffset + index * 2u + 1u], heldOut);
+${
+  observations
+    ? `observations[observationsOffset + index * 4u] = response[responseOffset + index];
+observations[observationsOffset + index * 4u + 1u] = 0.0;
+observations[observationsOffset + index * 4u + 2u] = 0.0;
+observations[observationsOffset + index * 4u + 3u] = f32(sampleMask);`
+    : ''
+}
+${values ? 'values[valuesOffset + index] = select(getNaN(), response[responseOffset + index], sampleMask != 0u);' : ''}`
+      );
+      for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex++) {
+        const candidate = props.candidates[candidateIndex];
         const stage = `${prefix}-candidate-${candidateIndex}-split-${split}`;
         const stageParameters = binding(
           'parameters',
           parameters(stageSlots[fold][candidateIndex][split])
         );
-        const values = view(
-          `${stage}-values`,
-          candidate.mode === 'ordinary-kriging' ? 'float32x4' : 'float32',
-          rows
-        );
         const result = view(`${stage}-result`, 'float32x4', rows);
         const resultStatus = view(`${stage}-status`, 'uint32', rows);
-        kernel(
-          `${stage}-mask`,
-          rows,
-          [
-            stageParameters,
-            binding('mask', split === innerCount ? validTraining : inner.training),
-            binding('response', props.response),
-            binding('values', values, 'read_write')
-          ],
-          candidate.mode === 'ordinary-kriging'
-            ? `values[valuesOffset + index * 4u] = response[responseOffset + index]; values[valuesOffset + index * 4u + 1u] = 0.0; values[valuesOffset + index * 4u + 2u] = 0.0; values[valuesOffset + index * 4u + 3u] = f32(mask[maskOffset + parameters[parametersOffset + 2u] * ${rows}u + index]);`
-            : `values[valuesOffset + index] = select(getNaN(), response[responseOffset + index], mask[maskOffset + parameters[parametersOffset + 2u] * ${rows}u + index] != 0u);`
-        );
         if (candidate.mode === 'ordinary-kriging') {
           nodes.push(
             ...new GPULocalKriging({
               id: `${id}-${stage}-fit`,
               positions: props.positions,
-              observations: values as GraphDataView<'float32x4'>,
-              supports: props.positions,
+              observations: observations!,
+              supports: queries,
               mode: 'ordinary',
               covariance: candidate.covariance,
               sampleIndex: 'brute-force',
@@ -290,8 +310,8 @@ if (train != 0u && test != 0u) { atomicOr(&status[statusOffset], 1u); }`
             ...new GPULocalRBF({
               id: `${id}-${stage}-fit`,
               positions: props.positions,
-              values: values as GraphDataView<'float32'>,
-              queries: props.positions,
+              values: values!,
+              queries,
               ...candidate,
               neighborCount: props.neighborCount ?? 16,
               output: {values: result, status: resultStatus}

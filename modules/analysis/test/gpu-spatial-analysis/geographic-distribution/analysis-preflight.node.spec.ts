@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {
-  createGPUCopyCommandNode,
-  createTransientView,
-  GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUCatchmentAccessibility} from '../../../src/gpu-spatial-analysis/catchment-accessibility/gpu-catchment-accessibility';
 import {
@@ -27,7 +24,10 @@ import {
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/contracts/network-topology';
 import {getSpatialAnalysisPackedKernelNodes} from '../../../src/gpu-spatial-analysis/geographic-distribution/spatial-analysis-packed-kernel';
-import type {GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {addPatchProximityRecipe} from '../../../src/gpu-spatial-analysis/landscape-ecology/patch-proximity';
 import {addBuildingTessellationRecipe} from '../../../src/gpu-spatial-analysis/urban-morphology/building-tessellation';
 import {RecipeTestFixture} from '../recipes/recipe-harness';
@@ -116,21 +116,20 @@ it.each([
         )
       : first;
     let encodings = 0;
-    graph.add(
-      createGPUCopyCommandNode({
-        id: 'import-resolution-regression',
-        resources: [
-          {buffer: first, usage: 'copy-source'},
-          {buffer: second, usage: 'copy-destination'}
-        ],
-        // A recording copy avoids GPU compilation while exercising the real graph import resolver.
-        compile: () => ({
-          encode: () => {
-            encodings++;
-          }
-        })
+    graph.add({
+      type: 'copy',
+      id: 'import-resolution-regression',
+      resources: [
+        {buffer: first, usage: 'copy-source'},
+        {buffer: second, usage: 'copy-destination'}
+      ],
+      // A recording copy avoids GPU compilation while exercising the real graph import resolver.
+      compile: () => ({
+        encode: () => {
+          encodings++;
+        }
       })
-    );
+    } satisfies GPUCommandGraphCopyNode);
     compiled = graph.compile();
     const encode = () => compiled!.encode(device.createCommandEncoder(), {parameters: undefined});
     if (duplicate) {

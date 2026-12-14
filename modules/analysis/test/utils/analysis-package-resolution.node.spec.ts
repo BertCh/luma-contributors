@@ -62,7 +62,7 @@ it('ENT-11 maps exactly the manifest production entries and rejects private sour
       )
     )
   ).toEqual(expected);
-  const importer = join(ROOT, 'modules/kepler/src/production-probe.ts');
+  const importer = join(ROOT, 'modules/acoustics/src/production-probe.ts');
   for (const [specifier, [source]] of Object.entries(expected)) {
     expect(
       typescript.resolveModuleName(specifier, importer, options, typescript.sys).resolvedModule
@@ -114,7 +114,7 @@ it('resolves the example catalog and refuses its retired public path', async () 
     logLevel: 'silent'
   });
   try {
-    const importer = join(ROOT, 'examples/deck/kepler-compute/src/analysis-runtime.ts');
+    const importer = join(ROOT, 'examples/deck/react-spatial-analysis/src/catalog.tsx');
     const resolveId = (specifier: string) =>
       server.environments['client']!.pluginContainer.resolveId(specifier, importer);
     await expect(resolveId('@luma-contributors/analysis/catalog')).resolves.toMatchObject({
@@ -148,7 +148,7 @@ it('ENT-11 keeps private analysis helpers available to the actual lenses test co
       )
     );
   }
-  expect(options.paths?.['@luma-contributors/kepler']).toBeDefined();
+  expect(options.paths?.['@luma-contributors/lenses']).toBeDefined();
 });
 
 it.each([
@@ -192,16 +192,17 @@ it.each([
     'tsconfig.json',
     '// JSONC and inherited compiler options\n{"extends":"./tsconfig.base.json"}'
   );
-  write(
-    'test/kepler-compute-example-specs.json',
-    '{"excludedFromRuns":{},"excludedFromTypecheck":{}}'
-  );
+  write('test/spec-exclusions.json', '{"excludedFromRuns":{},"excludedFromTypecheck":{}}');
   const source = `import {testValue} from '@luma-contributors/analysis/testing';
     import {helperValue} from '@luma-contributors/analysis/test/utils/helper';
     import {inheritedValue} from 'fixture/inherited';
     export const result: number = testValue + helperValue + inheritedValue;
     export const mode: string = import.meta.env.MODE;`;
-  for (const family of ['analysis/analysis-core', 'lenses/lens-family', 'kepler/kepler-family']) {
+  for (const family of [
+    'analysis/analysis-core',
+    'lenses/lens-family',
+    'acoustics/acoustics-family'
+  ]) {
     const [packageName, testFamily] = family.split('/');
     write(`modules/${packageName}/test/${testFamily}/probe.node.spec.ts`, source);
   }
@@ -235,7 +236,7 @@ it.each([
   ).toEqual([
     'tests: analysis-analysis-core',
     'tests: lenses-lens-family',
-    'tests: kepler-kepler-family'
+    'tests: acoustics-acoustics-family'
   ]);
   for (const stage of stages.filter(stage =>
     stage.files.some(file => file.endsWith('/probe.node.spec.ts'))
@@ -308,7 +309,7 @@ it('review B2 resolves private test imports through the real Vite resolver with 
     ]) {
       for (const importer of [
         'modules/lenses/test/computation-lenses/record-structure.node.spec.ts',
-        'modules/kepler/test/curated/curated-bindings-clusters.node.spec.ts'
+        'modules/acoustics/test/package-root.node.spec.ts'
       ]) {
         const resolved = await server.environments['ssr']!.pluginContainer.resolveId(
           `@luma-contributors/analysis/${suffix}`,
@@ -324,7 +325,7 @@ it('review B2 resolves private test imports through the real Vite resolver with 
 
 it.each([
   'modules/lenses/test/computation-lenses/record-structure.node.spec.ts',
-  'modules/kepler/test/curated/curated-bindings-clusters.node.spec.ts'
+  'modules/acoustics/test/package-root.node.spec.ts'
 ])('W5-01 discovers the editor test project for %s', importer => {
   const importerPath = join(ROOT, importer);
   const configurationPath = typescript.findConfigFile(
@@ -387,7 +388,7 @@ it('review S1 resolves checkout config aliases when launched from a package dire
     try {
       for (const importer of [
         'modules/lenses/test/computation-lenses/record-structure.node.spec.ts',
-        'modules/kepler/test/curated/curated-bindings-clusters.node.spec.ts'
+        'modules/acoustics/test/package-root.node.spec.ts'
       ]) for (const [suffix, target] of [
         ['testing', 'modules/analysis/src/testing/index.ts'],
         ['test/utils/gpu-contributor-test-utils', 'modules/analysis/test/utils/gpu-contributor-test-utils.ts']
@@ -400,7 +401,7 @@ it('review S1 resolves checkout config aliases when launched from a package dire
     } finally {await server.close();}
   `
     ],
-    {cwd: join(ROOT, 'modules/kepler'), encoding: 'utf8', timeout: 15000}
+    {cwd: join(ROOT, 'modules/acoustics'), encoding: 'utf8', timeout: 15000}
   );
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
   expect(result.stdout).toContain('package-directory aliases passed');

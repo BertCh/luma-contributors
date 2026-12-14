@@ -4,7 +4,8 @@
 
 import {validateS2CoveringOptions} from './s2-covering-option-validation';
 import {snapshotS2CapOperationProps} from './s2-covering-construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -182,7 +183,7 @@ export function computeS2CapCoveringOnCPU(
 }
 
 /** Complete CPU cover unless an explicit level-synchronous frontier budget is supplied. */
-export class CPUS2CapCoveringOperation extends GPUCPUOperation {
+export class CPUS2CapCoveringOperation extends CPUAnalysisOperation {
   constructor(props: S2CapCoveringOperationProps) {
     props = snapshotS2CapOperationProps(props);
     const operation = new GPUS2CapCoveringOperation(props);
@@ -198,12 +199,7 @@ export class CPUS2CapCoveringOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const caps = getCPUOperationFloat32Rows(id, inputs, 'caps', 'float32x4');
         if (caps.length !== props.capCount * 4)

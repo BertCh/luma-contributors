@@ -4,10 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
-  type GPUGraphPrimitive,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphCommandProducer as GPUGraphPrimitive
+} from '@luma.gl/graph/api';
 import {afterAll, expect, it} from 'vitest';
 import {
   GPULineSimplificationOperation,
@@ -187,6 +186,8 @@ it('B3 empty lowering preserves a parameterized graph primitive contract', () =>
     },
     port => ports[port as keyof typeof ports]
   );
-  const nodes: readonly GPUCommandNode<{frame: number}>[] = primitive.getCommandNodes(graph);
-  expect(nodes.map(node => node.id)).toEqual(['line-simplification-empty-converged']);
+  const nodes = primitive.getCommandNodes(graph);
+  expect(nodes.map(node => 'id' in node && node.id)).toEqual([
+    'line-simplification-empty-converged'
+  ]);
 });

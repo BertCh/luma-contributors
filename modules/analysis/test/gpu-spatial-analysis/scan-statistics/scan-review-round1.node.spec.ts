@@ -3,7 +3,11 @@
 
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
-import {GPUCommandGraph, GraphDataView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {GraphRig} from '../areal-interpolation/areal-interpolation-harness';

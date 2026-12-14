@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {RequiredGeometryOutput} from '../group-geometry/required-geometry-output';
 import {validateShapeDescriptorMeasurements} from './shape-descriptors-measurement-validation';
 
@@ -14,10 +18,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateFiniteNumber,
@@ -272,12 +276,33 @@ export class GPUShapeDescriptors implements GPUCommandNodeProducer {
   /** Whether convexity uses the sort-based monotone chain hull instead of gift wrapping. */
   readonly useMonotoneChainConvexity: boolean;
 
-  constructor(props: GPUShapeDescriptorsProps) {
-    this.id = props.id ?? 'shape-descriptors';
+  constructor(inputProps: GPUShapeDescriptorsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'shape-descriptors', {
+      positions: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      convexityMethod: true,
+      momentMethod: true,
+      maximumVerticesPerFeature: true,
+      parameters: true,
+      output: {
+        areas: true,
+        perimeters: true,
+        polsbyPopper: true,
+        schwartzberg: true,
+        elongation: true,
+        orientation: true,
+        convexity: true,
+        clockwise: true,
+        sliver: true
+      }
+    });
+    this.id = id;
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
     validateShapeDescriptorMeasurements(this.id, this.spatialContext, props.output);
-    const {id} = this;
     validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
 
     for (const name of ['ringOffsets', 'polygonOffsets', 'featureOffsets'] as const) {

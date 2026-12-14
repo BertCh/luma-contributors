@@ -6,11 +6,11 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {Device} from '@luma.gl/core/api';
 import type {GPUInvalidStatusPort} from '../../analysis-core/contracts/status';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/status';
 import {

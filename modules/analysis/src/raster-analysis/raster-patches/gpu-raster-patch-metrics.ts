@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {WEB_MERCATOR_EARTH_RADIUS} from '@luma.gl/graph/gpu-project';
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {
@@ -32,7 +33,11 @@ import {
   validateRasterCellSizeMode,
   type GPURasterCellSizeMode
 } from '../../analysis-core/contracts/raster-grid';
-import {validateRasterGridAxisAligned, validateRasterParameters} from '../raster-band-utils';
+import {
+  snapshotRasterGrid,
+  validateRasterGridAxisAligned,
+  validateRasterParameters
+} from '../raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getRasterRowEdgeWGSL} from '../raster-grid/raster-cell-area-scale';
 import {
@@ -187,8 +192,26 @@ export class GPURasterPatchMetrics implements GPUCommandNodeProducer {
   /** Number of patch rows. */
   readonly patchCapacity: number;
 
-  constructor(props: GPURasterPatchMetricsProps) {
-    const id = props.id ?? 'raster-patch-metrics';
+  constructor(inputProps: GPURasterPatchMetricsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-patch-metrics', {
+      grid: snapshotRasterGrid,
+      labels: true,
+      mask: true,
+      status: {converged: true, overflow: true, componentCount: true},
+      countRasterBorder: true,
+      cellSizeMode: true,
+      parameters: true,
+      output: {
+        pixelCounts: true,
+        areas: true,
+        perimeterFaceCounts: true,
+        perimeters: true,
+        minColumns: true,
+        minRows: true,
+        maxColumns: true,
+        maxRows: true
+      }
+    });
     this.id = id;
     this.props = props;
     validatePatchLabels(id, props);

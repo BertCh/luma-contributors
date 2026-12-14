@@ -4,8 +4,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getReadPointWGSL} from '../shared/spatial-wgsl-point-helpers';
 import type {GPUMaximumInscribedCircleProps} from './gpu-maximum-inscribed-circle';

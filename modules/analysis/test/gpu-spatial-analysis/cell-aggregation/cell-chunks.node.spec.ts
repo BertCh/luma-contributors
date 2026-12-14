@@ -5,10 +5,10 @@
 import {
   createTransientView,
   getViewBindingRange,
-  GraphDataView,
-  type GraphVectorView,
+  GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
   GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {WGSL_RESERVED_WORDS} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {

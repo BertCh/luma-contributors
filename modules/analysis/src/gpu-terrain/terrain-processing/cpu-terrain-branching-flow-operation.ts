@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -180,7 +181,7 @@ function validateBranchingOptions(id: string, options: CPUTerrainBranchingFlowOp
 }
 
 /** CPU twin; GPU-only sweep and walk caps are dropped. */
-export class CPUTerrainBranchingFlowOperation extends GPUCPUOperation {
+export class CPUTerrainBranchingFlowOperation extends CPUAnalysisOperation {
   constructor(props: TerrainBranchingFlowOperationProps) {
     const id = props.id ?? 'terrain-branching-flow';
     validateBranchingOptions(id, props);
@@ -190,12 +191,7 @@ export class CPUTerrainBranchingFlowOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeTerrainBranchingFlowOnCPU(
           {

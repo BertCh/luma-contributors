@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -287,7 +288,7 @@ export function computeTrajectorySegmentsOnCPU(
 }
 
 /** CPU twin, retaining tripleg capacity as the input-table bound of downstream trip assembly. */
-export class CPUTrajectorySegmentsOperation extends GPUCPUOperation {
+export class CPUTrajectorySegmentsOperation extends CPUAnalysisOperation {
   constructor(props: TrajectorySegmentsOperationProps) {
     props = snapshotTrajectorySegmentsOperationProps(props);
     const id = props.id ?? 'trajectory-segments';
@@ -312,12 +313,7 @@ export class CPUTrajectorySegmentsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

@@ -9,7 +9,11 @@ import {makeCPUInputRows} from '../../analysis-core/mixed-execution/output-oracl
 import {CPURasterRegionGraphOperation} from '../../../src/raster-analysis/remote-sensing/cpu-raster-region-graph-operation';
 import {GPURasterRegionGraphOperation} from '../../../src/raster-analysis/remote-sensing/gpu-raster-region-graph-operation';
 import {snapshotRasterRegionGraphOperationProps} from '../../../src/raster-analysis/remote-sensing/gpu-raster-region-graph-operation';
-import {GPUCommandGraph, createTransientView, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURasterRegionGraph} from '../../../src/raster-analysis/remote-sensing/gpu-raster-region-graph';
 import {GPURasterConservativeRemapping} from '../../../src/raster-analysis/remote-sensing/gpu-raster-conservative-remapping';

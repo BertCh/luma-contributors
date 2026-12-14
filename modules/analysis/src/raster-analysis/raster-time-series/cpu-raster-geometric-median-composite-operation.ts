@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -110,7 +110,7 @@ export function computeRasterGeometricMedianCompositeOnCPU(
 }
 
 /** CPU twin, preserving fixed-count Weiszfeld semantics without GPU array/iteration caps. */
-export class CPURasterGeometricMedianCompositeOperation extends GPUCPUOperation {
+export class CPURasterGeometricMedianCompositeOperation extends CPUAnalysisOperation {
   constructor(input: RasterGeometricMedianCompositeOperationProps) {
     const captured = captureConstructionFields(input, [
       'id',
@@ -157,17 +157,23 @@ export class CPURasterGeometricMedianCompositeOperation extends GPUCPUOperation 
         ...(props.mask !== undefined ? {mask: props.mask} : {})
       },
       outputs: {
-        [props.output.composite]: gpuGraph.vector(outputLayout.composite.format, {
+        [props.output.composite]: {
+          type: 'vector',
+          format: outputLayout.composite.format,
           length: outputLayout.composite.length
-        }),
-        [props.output.status]: gpuGraph.vector(outputLayout.status.format, {
+        },
+        [props.output.status]: {
+          type: 'vector',
+          format: outputLayout.status.format,
           length: outputLayout.status.length
-        }),
+        },
         ...(lastStep !== undefined && outputLayout.lastStep
           ? {
-              [lastStep]: gpuGraph.vector(outputLayout.lastStep.format, {
+              [lastStep]: {
+                type: 'vector',
+                format: outputLayout.lastStep.format,
                 length: outputLayout.lastStep.length
-              })
+              }
             }
           : {})
       },

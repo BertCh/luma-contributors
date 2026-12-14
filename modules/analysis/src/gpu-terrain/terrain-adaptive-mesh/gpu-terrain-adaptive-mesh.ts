@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUGeneratedGeometryStatusPort} from '../../analysis-core/contracts/status';
 import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';

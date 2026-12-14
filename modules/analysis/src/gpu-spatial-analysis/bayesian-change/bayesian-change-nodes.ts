@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUReduction,
-  GPUScan,
-  type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   createWGSLKernelNode,

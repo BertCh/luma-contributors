@@ -12,7 +12,7 @@ import {
   type MaximumInscribedCircleOperationProps
 } from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-maximum-inscribed-circle-operation';
 import {flattenPolygonFeatures} from '../geometry-measures/polygon-layout';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 
 const PROPS: MaximumInscribedCircleOperationProps = {
   id: 'circle-test',

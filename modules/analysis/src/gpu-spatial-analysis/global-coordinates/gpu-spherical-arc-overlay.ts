@@ -5,13 +5,13 @@
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
 import {validateUnitVector} from './assert-unit-vector';
 import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   captureConstructionFields,

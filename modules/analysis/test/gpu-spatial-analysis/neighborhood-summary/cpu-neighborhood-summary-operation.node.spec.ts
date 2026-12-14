@@ -3,12 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {
-  GPUCommandGraph,
-  GPUGraph,
-  GPUGraphCompiler,
-  GPUUploadOperation
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GPUGraph, GPUGraphCompiler, gpuUpload} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 import {runOperationGraph, type OperationGraphInput} from '../../utils/mixed-execution-test-utils';
@@ -74,7 +69,7 @@ it.each([
   const gpu = new GPUNeighborhoodSummaryOperation(props);
   const program = new GPUGraph();
   for (const [output, input] of Object.entries(inputs)) {
-    program.add(new GPUUploadOperation({output, format: input.format, data: input.values}));
+    program.add(gpuUpload, {output, format: input.format, data: input.values});
   }
   program.add(gpu);
   const device = createNullWebGPUDevice();

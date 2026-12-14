@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {

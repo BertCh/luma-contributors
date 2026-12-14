@@ -5,8 +5,8 @@ import {
   createTransientView,
   getViewBindingRange,
   GPUCommandGraph,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {getStorageTopKNodeRecord} from '../../src/analysis-core/kernels/storage-backed-top-k';

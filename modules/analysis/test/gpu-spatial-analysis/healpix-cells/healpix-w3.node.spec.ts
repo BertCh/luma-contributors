@@ -7,7 +7,7 @@ import {
   computeHealpixPointToCellOnCPU as computePublicHealpix,
   createHealpixDGGSJSONFromReadback
 } from '../../../src/gpu-spatial-analysis/index';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUHealpixPointToCell} from '../../../src/gpu-spatial-analysis/healpix-cells/gpu-healpix-point-to-cell';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {expect, expectTypeOf, it} from 'vitest';

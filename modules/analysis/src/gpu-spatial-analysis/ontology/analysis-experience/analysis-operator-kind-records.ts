@@ -1603,6 +1603,86 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPURasterEmbeddingZoneMean: {inputs: ['surface', 'regions', 'pairs'], outputs: ['attributes']},
   // raster-analysis/raster-embeddings/gpu-raster-embedding-pyramid-level.ts
   GPURasterEmbeddingPyramidLevel: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-phase-closure.ts
+  GPURasterPhaseClosure: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-interferometric-precision.ts
+  GPURasterInterferometricPrecision: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-phase-displacement.ts
+  GPURasterPhaseDisplacement: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-line-of-sight-projection.ts
+  GPURasterLineOfSightProjection: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-east-up-observation.ts
+  GPURasterEastUpObservation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/radar-deformation/gpu-raster-east-up-decomposition.ts
+  GPURasterEastUpDecomposition: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-open-channel-flow.ts
+  GPURasterOpenChannelFlow: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-manning-bed-shear.ts
+  GPURasterManningBedShear: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-grain-settling.ts
+  GPURasterGrainSettling: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-grain-mobility.ts
+  GPURasterGrainMobility: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-plane-bed-load.ts
+  GPURasterPlaneBedLoad: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/river-hydraulics/gpu-raster-rouse-profile.ts
+  GPURasterRouseProfile: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-optical-bathymetry.ts
+  GPURasterOpticalBathymetry: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-sun-glint-correction.ts
+  GPURasterSunGlintCorrection: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-depth-invariant-index.ts
+  GPURasterDepthInvariantIndex: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-water-turbidity.ts
+  GPURasterWaterTurbidity: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-ocean-chlorophyll.ts
+  GPURasterOceanChlorophyll: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/water-optics/gpu-raster-diffuse-attenuation.ts
+  GPURasterDiffuseAttenuation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/landscape-windows/gpu-raster-forest-fragmentation.ts
+  GPURasterForestFragmentation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/landscape-windows/gpu-raster-local-lacunarity.ts
+  GPURasterLocalLacunarity: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/landscape-windows/gpu-raster-landscape-diversity.ts
+  GPURasterLandscapeDiversity: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/landscape-windows/gpu-raster-map-disagreement.ts
+  GPURasterMapDisagreement: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-daily-vapor-pressure.ts
+  GPURasterDailyVaporPressure: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-daily-extraterrestrial-radiation.ts
+  GPURasterDailyExtraterrestrialRadiation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-daily-solar-radiation.ts
+  GPURasterDailySolarRadiation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-daily-net-radiation.ts
+  GPURasterDailyNetRadiation: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-penman-monteith.ts
+  GPURasterPenmanMonteith: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-hargreaves.ts
+  GPURasterHargreaves: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-precipitation-phase.ts
+  GPURasterPrecipitationPhase: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-snow-balance.ts
+  GPURasterSnowBalance: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-root-zone-capacity.ts
+  GPURasterRootZoneCapacity: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-crop-water-stress.ts
+  GPURasterCropWaterStress: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-root-zone-balance.ts
+  GPURasterRootZoneBalance: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-irrigation-demand.ts
+  GPURasterIrrigationDemand: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-surface-blackbody-radiance.ts
+  GPURasterSurfaceBlackbodyRadiance: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-brightness-temperature.ts
+  GPURasterBrightnessTemperature: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-vegetation-condition.ts
+  GPURasterVegetationCondition: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-temperature-condition.ts
+  GPURasterTemperatureCondition: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-vegetation-health.ts
+  GPURasterVegetationHealth: {inputs: ['surface'], outputs: ['surface']},
+  // raster-analysis/hydroclimate/gpu-raster-thermal-evapotranspiration.ts
+  GPURasterThermalEvapotranspiration: {inputs: ['surface'], outputs: ['surface']},
   // raster-analysis/raster-time-series/gpu-raster-streaming-accumulator.ts
   GPURasterStreamingAccumulator: {
     inputs: ['surface', 'time-series', 'parameters'],

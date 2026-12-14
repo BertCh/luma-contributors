@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,

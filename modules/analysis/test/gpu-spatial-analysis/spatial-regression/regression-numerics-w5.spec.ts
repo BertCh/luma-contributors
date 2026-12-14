@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';

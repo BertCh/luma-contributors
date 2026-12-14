@@ -9,7 +9,7 @@ import {
   type CompiledGPUCommandGraph,
   type GPUCommandGraphNodeTiming,
   type GPUCommandGraphTimingReport
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   PerceptionGraphRunner,

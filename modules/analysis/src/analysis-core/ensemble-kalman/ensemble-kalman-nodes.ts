@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {ROUNDED_DIFFERENCE_WGSL} from '../kernels/rounded-difference-wgsl';
 import {validateGPUStorageBindingByteLength} from '../kernels/gpu-contributor-utils';
 import {

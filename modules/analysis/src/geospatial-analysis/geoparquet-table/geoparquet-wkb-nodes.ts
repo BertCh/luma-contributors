@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUScan, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   type GPUParquetByteArrayPageValues,
   type GPUParquetDecodedPage

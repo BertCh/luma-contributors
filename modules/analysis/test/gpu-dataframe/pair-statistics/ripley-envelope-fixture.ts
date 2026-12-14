@@ -218,7 +218,7 @@ export const ENVELOPE_FIXTURE_CASES: Record<string, EnvelopeFixtureCase> = {
 };
 
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 /** Null-device prepared handle shared by the polygon consumer node specs. */
 export function createRipleyTestWindow(graph: GPUCommandGraph): GPUStudyWindowPreparation {

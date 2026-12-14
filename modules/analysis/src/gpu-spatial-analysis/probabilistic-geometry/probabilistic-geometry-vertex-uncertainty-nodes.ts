@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_POINT_IN_POLYGON_CLASSIFICATION} from '@luma.gl/graph/geospatial';
+import {GPU_POINT_IN_POLYGON_CLASSIFICATION} from '@luma.gl/graph/gpu-geospatial';
 import {
   createTransientView,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {COUNTER_RANDOM_STREAM_WGSL} from '../../analysis-core/counter-random-stream/counter-random-stream-kernels';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';

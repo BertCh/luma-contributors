@@ -5,6 +5,7 @@
 // Every subdirectory index is re-exported whole, so the entry cannot drift from its parts and a
 // name exported by two subdirectories is a compile error.
 
+export * from './command-definitions/index';
 export * from '../analysis-core/ring-assembly/index';
 export {
   GPUAccessibilityInverse,

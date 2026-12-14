@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUIndicatorKriging} from '../../../../src/gpu-spatial-analysis/spatial-interpolation/indicator-kriging/gpu-indicator-kriging';
 import {GPUIndicatorKrigingOperation} from '../../../../src/gpu-spatial-analysis/spatial-interpolation/indicator-kriging/gpu-indicator-kriging-operation';

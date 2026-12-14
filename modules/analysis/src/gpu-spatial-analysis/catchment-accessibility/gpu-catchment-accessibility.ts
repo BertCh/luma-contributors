@@ -9,9 +9,9 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWeightsDescriptionSnapshots,
@@ -23,7 +23,7 @@ import {
   validateCatchmentViews,
   validateCatchmentStorage
 } from './catchment-accessibility-validation';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   GET_NAN_WGSL,
   IS_FINITE_BITS_WGSL,

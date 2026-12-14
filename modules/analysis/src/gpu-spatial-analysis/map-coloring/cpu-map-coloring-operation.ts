@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {hashUint32} from '../../analysis-core/kernels/hash-uint32';
 import {
   validateCapacity,
@@ -140,7 +140,7 @@ export function computeMapColoringOnCPU(
 }
 
 /** CPU twin with ascending-row bounded rounds, or a complete greedy sweep without a budget. */
-export class CPUMapColoringOperation extends GPUCPUOperation {
+export class CPUMapColoringOperation extends CPUAnalysisOperation {
   constructor(props: MapColoringOperationProps) {
     props = snapshotMapColoringOperationProps(props);
     const id = props.id ?? 'map-coloring';
@@ -163,16 +163,18 @@ export class CPUMapColoringOperation extends GPUCPUOperation {
       id,
       inputs: getMapColoringOperationInputs(props),
       outputs: {
-        [output.colors]: gpuGraph.vector('uint32', {length: props.rowCount}),
-        ...(output.colorCount ? {[output.colorCount]: gpuGraph.vector('uint32', scalarShape)} : {}),
+        [output.colors]: {type: 'vector', format: 'uint32', length: props.rowCount},
+        ...(output.colorCount
+          ? {[output.colorCount]: {type: 'vector', format: 'uint32', ...scalarShape}}
+          : {}),
         ...(output.conflictCount
-          ? {[output.conflictCount]: gpuGraph.vector('uint32', scalarShape)}
+          ? {[output.conflictCount]: {type: 'vector', format: 'uint32', ...scalarShape}}
           : {}),
         ...(output.status?.converged
-          ? {[output.status.converged]: gpuGraph.vector('uint32', scalarShape)}
+          ? {[output.status.converged]: {type: 'vector', format: 'uint32', ...scalarShape}}
           : {}),
         ...(output.status?.iterationCount
-          ? {[output.status.iterationCount]: gpuGraph.vector('uint32', scalarShape)}
+          ? {[output.status.iterationCount]: {type: 'vector', format: 'uint32', ...scalarShape}}
           : {})
       },
       execute({inputs}) {

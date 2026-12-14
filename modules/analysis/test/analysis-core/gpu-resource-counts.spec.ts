@@ -3,7 +3,7 @@
 
 import {Buffer, Texture, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../src/analysis-core';
 import {createGraphChunkGather} from '../../src/analysis-core/kernels/graph-chunk-gather';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';

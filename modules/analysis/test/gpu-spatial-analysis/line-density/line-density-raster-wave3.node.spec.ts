@@ -115,7 +115,7 @@ it('S3 rejects pixelInterpretation outside area and point instead of silently sh
 });
 
 it('B3 raster output permutations pass host WGSL audit with canonical positive grid words', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {GPULineDensity} = await import(
     '../../../src/gpu-spatial-analysis/line-density/gpu-line-density'
   );

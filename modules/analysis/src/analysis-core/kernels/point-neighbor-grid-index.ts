@@ -4,17 +4,17 @@
 
 import {
   createTransientView,
-  GPUGridIndex,
-  GPUGroupAggregation,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {
+  GPUGridIndex,
   type GPUGridIndexBounds,
   type GPUGridIndexPositions,
-  type GPUGridIndexSize,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGridIndexSize
+} from '@luma.gl/graph/gpu-geospatial';
+import {GPUGroupAggregation, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from './wgsl-kernel-nodes';
 
 /**

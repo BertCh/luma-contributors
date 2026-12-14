@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -233,7 +234,7 @@ export function computeRankMarkovOnCPU(
 }
 
 /** CPU twin, retaining uint32 layout limits and dropping GPU-only size caps. */
-export class CPURankMarkovOperation extends GPUCPUOperation {
+export class CPURankMarkovOperation extends CPUAnalysisOperation {
   constructor(inputProps: RankMarkovOperationProps) {
     const props = captureRankMarkovOperationProps(inputProps);
     const operation = new GPURankMarkovOperation(props);
@@ -247,12 +248,7 @@ export class CPURankMarkovOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const values = getCPUOperationFloat32Rows(id, inputs, 'values');
         if (values.length !== props.rowCount * props.periodCount)

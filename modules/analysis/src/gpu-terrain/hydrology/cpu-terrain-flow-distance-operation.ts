@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCapacity,
@@ -177,7 +178,7 @@ function validateDistanceOptions(id: string, options: CPUTerrainFlowDistanceOpti
 }
 
 /** CPU flow-distance twin; preserves maximumSteps, formats, validity and missing terminal codes. */
-export class CPUTerrainFlowDistanceOperation extends GPUCPUOperation {
+export class CPUTerrainFlowDistanceOperation extends CPUAnalysisOperation {
   constructor(inputProps: TerrainFlowDistanceOperationProps) {
     const plan = getTerrainFlowDistanceOperationPorts(inputProps);
     const {props} = plan;
@@ -186,12 +187,7 @@ export class CPUTerrainFlowDistanceOperation extends GPUCPUOperation {
     super({
       id,
       inputs: plan.inputs,
-      outputs: Object.fromEntries(
-        Object.values(plan.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(plan.outputs),
       execute({inputs}) {
         const result = computeTerrainFlowDistanceOnCPU(
           getCPUOperationUint32Rows(id, inputs, 'flowDirections'),

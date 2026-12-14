@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createInequalityGiniGapNodes} from '../../../src/dataframe-analysis/composite-indicators/inequality-gini-gaps';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

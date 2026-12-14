@@ -60,9 +60,11 @@ export {
   frameGeoParquetFile,
   GPUGeoParquetTable,
   readGeoParquetGeometryMetadata,
-  routeGeoParquetFileUpload
+  routeGeoParquetFileUpload,
+  scanGeoParquetRowGroups
 } from './geoparquet-table/index';
 export type {
+  GeoParquetScanOptions,
   GeoParquetFileFrame,
   GeoParquetFileOptions,
   GeoParquetFileRowGroup,

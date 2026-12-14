@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getWeakComponentForestNodes} from './weak-component-forest';
 import {createWGSLKernelNode, type WGSLKernelBinding} from './wgsl-kernel-nodes';

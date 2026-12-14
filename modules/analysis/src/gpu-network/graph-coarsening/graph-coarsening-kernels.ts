@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUGraphCoarseningLevel} from './graph-coarsening-parameters';
 

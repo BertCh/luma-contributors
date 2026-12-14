@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUGraph, GPUCPUOperation, GPUCopyOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPUVector, CPUVector, CPUData} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuCopy, gpuGraph} from '@luma.gl/graph/api';
+import {CPUAnalysisOperation} from '../../src/analysis-core/operations/cpu-analysis-operation';
+import {GPUVector, CPUVector, CPUData} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 
@@ -25,11 +26,11 @@ it('review B2 public GPU stage rejects a resident strided input before execution
   });
   const graph = new GPUGraph();
   graph.addInput('input', gpuGraph.vector('float32x2', {length: 2}));
-  graph.add(new GPUCopyOperation({input: 'input', output: 'result'}));
+  graph.add(gpuCopy, {input: 'input', output: 'result'});
   const compiled = graph.compile(device, {outputs: ['result']});
   try {
     expect(() => compiled.prepare({inputs: {input}})).toThrow(
-      /resident-strided.*packed 32-bit numeric chunks/
+      /resident-strided.*incompatible chunk storage on the execution device/
     );
   } finally {
     compiled.destroy();
@@ -60,7 +61,7 @@ it('review B2 strided CPU control reaches a public callback as packed unequal ch
   graph.addInput('control', descriptor);
   let called = false;
   graph.add(
-    new GPUCPUOperation({
+    new CPUAnalysisOperation({
       id: 'control',
       inputs: {rows: 'control'},
       outputs: {result: descriptor},

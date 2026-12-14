@@ -5,7 +5,7 @@ import {expect, it} from 'vitest';
 import {readFileSync} from 'node:fs';
 import typescript from 'typescript';
 import {validateWGSLIdentifier} from '../../src/analysis-core/kernels/wgsl-identifiers';
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../src/analysis-core/kernels/analysis-grid';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -102,17 +102,17 @@ it.each(
   const fixture = createGridCoordinateFixture(device, reader, testCase);
   try {
     const readerSource = getGPUCommandNodeKernelSources(fixture.readerNodes).find(kernel =>
-      kernel.source.includes('fn getCoordinate(')
+      kernel.source.includes('fn getAnalysisGridCoordinate(')
     )!.source;
     const [probe] = getGPUCommandNodeKernelSources([
       createGridCoordinateReaderProbe(fixture, testCase, readerSource),
       createRuntimeGridCoordinateDiagnostic(fixture, testCase, readerSource)
     ]);
-    expect(probe.source).toContain(GPU_GRID_COORDINATE_WGSL);
+    expect(probe.source).toContain(ANALYSIS_GRID_COORDINATE_WGSL);
     expect(probe.source).toContain('const DOMAIN_MINIMUM: f32 = -3.0000000054977558e+38');
     expect(probe.source).toContain('const DOMAIN_MAXIMUM: f32 = 3.0000000054977558e+38');
     expect(probe.source).toContain(
-      'getCoordinate(positions[positionsOffset], DOMAIN_MINIMUM, DOMAIN_MAXIMUM, columns)'
+      'getAnalysisGridCoordinate(positions[positionsOffset], DOMAIN_MINIMUM, DOMAIN_MAXIMUM, columns)'
     );
     expect(probe.source).not.toContain('parameters[');
     expect(probe.source).toContain(`coordinate[coordinateOffset + 1u] = ${GRID_PROBE_COMPLETED}u`);

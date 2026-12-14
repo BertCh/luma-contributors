@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
@@ -195,4 +195,23 @@ it('GPUNetworkCostTable truncates consistently and reports the required count on
   const expectedCosts = rows.flatMap(row => row.costs);
   expect(run.targets).toEqual(expectedTargets.slice(0, capacity));
   expect(run.costs).toEqual(expectedCosts.slice(0, capacity));
+});
+
+it('GPUNetworkCostTable carries counts and ordered targets across 256-lane chunks', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const nodeCount = 259;
+  const edges: NetworkEdge[] = [
+    [0, 258, 2],
+    [0, 255, 1],
+    [0, 256, 3],
+    [256, 1, 1],
+    [258, 257, 1]
+  ];
+  const run = await runCostTable(device, edges, nodeCount, {
+    costLimit: 4,
+    capacity: nodeCount + 10,
+    laneCount: nodeCount
+  });
+  expectCompleteTable(run, edges, nodeCount, 4);
 });

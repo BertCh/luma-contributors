@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCompaction, GPUReduction, GPUSort, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCompaction, GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {ObjectDetectionPlan} from './gpu-image-object-detection';
 import type {DetectionFloatView, ObjectDetectionGraph} from './object-detection-graph';

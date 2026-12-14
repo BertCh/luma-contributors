@@ -4,7 +4,7 @@
 
 import {runInNewContext} from 'node:vm';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPUSplatCodebookEncode,

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   importGraphBuffer,
   validateCapacity,
@@ -121,7 +121,8 @@ export function createPreparedGeometrySnapshot<
     PREPARED_GENERATION_BYTE_COUNT,
     4 * PREPARED_GENERATION_BYTE_COUNT
   );
-  const request = createGPUCopyCommandNode<Parameters>({
+  const request = {
+    type: 'copy',
     id: `${id}-snapshot-request`,
     resources: [
       {buffer: byteValues, usage: 'copy-source'},
@@ -160,7 +161,7 @@ export function createPreparedGeometrySnapshot<
         }
       }
     })
-  });
+  } satisfies GPUCommandGraphCopyNode<Parameters>;
   // Applied low/high, then the generation latched by executed preparation work.
   const state = allocate('applied-generation', 'uint32', 4, 16, new Uint32Array(4));
   const gate = copied.length

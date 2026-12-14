@@ -4,9 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPULocationAllocationGraphOperation} from '../../../src/gpu-spatial-analysis/location-allocation/gpu-location-allocation-operation';
 import {GPULocationAllocation} from '../../../src/gpu-spatial-analysis/location-allocation/gpu-location-allocation';

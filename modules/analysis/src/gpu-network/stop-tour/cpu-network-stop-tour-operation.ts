@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateRequirement,
   validateViewLength
@@ -261,7 +262,7 @@ export function computeNetworkStopTourOnCPU(
 }
 
 /** CPU graph operation with the same names and destinations as the GPU form and host-side bounds. */
-export class CPUNetworkStopTourOperation extends GPUCPUOperation {
+export class CPUNetworkStopTourOperation extends CPUAnalysisOperation {
   constructor(originalProps: NetworkStopTourOperationProps) {
     const {props, id, inputs: inputPorts, outputs} = getStopTourOperationPorts(originalProps);
     resolveCPUStopTourOptions(
@@ -274,12 +275,7 @@ export class CPUNetworkStopTourOperation extends GPUCPUOperation {
     super({
       id,
       inputs: inputPorts,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const getUintRows = (port: string) => getCPUOperationUint32Rows(id, inputs, port);
         const startNodes = getUintRows('startNodes');

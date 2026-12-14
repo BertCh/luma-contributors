@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {RequireTrajectoryOutput} from './trajectory-output-choice';
 import {
   validateTrajectoryBindings,
@@ -16,14 +22,13 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUGroupAggregation,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateGraphOutputsDisjointFromInputs,
@@ -240,10 +245,43 @@ export class GPUTrajectoryMetrics implements GPUCommandNodeProducer {
   /** Coordinate and metric contract shared with downstream movement contributors. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUTrajectoryMetricsProps) {
-    this.id = props.id ?? 'trajectory-metrics';
+  constructor(inputProps: GPUTrajectoryMetricsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'trajectory-metrics', {
+      positions: true,
+      timestamps: true,
+      trackOffsets: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      spatialContext: snapshotConstructionSpatialContext,
+      timestampsLow: true,
+      parameters: true,
+      output: {
+        trackLengths: true,
+        trackDurations: true,
+        averageSpeeds: true,
+        maximumSpeeds: true,
+        stepSpeeds: true,
+        stepHeadings: true,
+        stepAccelerations: true,
+        trackStopCounts: true,
+        stops: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.stops.status'
+            ),
+          drawInstanceCount: true,
+          startRows: true,
+          endRows: true,
+          centroids: true,
+          durations: true
+        }
+      }
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

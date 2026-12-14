@@ -3,8 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {DrawCommandBuffer, GPUCommandGraph, GPUGather} from '@luma.gl/graph/gpu-core';
-import {GPUData} from '@luma.gl/graph/gpu-data';
+import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
+import {GPUData} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -174,7 +175,7 @@ function createFixture(device: Device, options: FixtureOptions): Fixture {
     byteOffset: firstInstanceByteOffset,
     byteStride: 4,
     rowByteLength: 4,
-    ownsBuffer: false
+    bufferOwnership: 'borrow'
   });
   const timestamps = isWords
     ? importGraphBuffer(

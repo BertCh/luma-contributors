@@ -4,20 +4,18 @@
 
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GPUScan,
-  GPUSort,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
   isRecordingWGSLKernelNodes
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
@@ -167,7 +165,7 @@ export function validatePairStatisticsInputs(
     );
   }
   if (props.mask) {
-    validatePackedUint32View(props.mask, `${id} mask`);
+    validateAnalysisIndexView(props.mask, `${id} mask`);
     validateRequirement(
       id,
       props.mask.length === rows,

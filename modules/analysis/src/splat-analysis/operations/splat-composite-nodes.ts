@@ -91,8 +91,12 @@
  * @internal
  */
 
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -499,9 +503,7 @@ export function prepareSplatComposite(props: SplatCompositeProps): SplatComposit
   validateGraphOutputsDisjointFromInputs(id, writableViews, readableViews);
   const writableBuffers = new Map();
   for (const [name, view] of Object.entries(writableViews)) {
-    const buffer = view.buffer.defaultBuffer
-      ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-      : view.buffer;
+    const buffer = getGraphViewPhysicalBufferIdentity(view);
     const previous = writableBuffers.get(buffer);
     validateRequirement(
       id,

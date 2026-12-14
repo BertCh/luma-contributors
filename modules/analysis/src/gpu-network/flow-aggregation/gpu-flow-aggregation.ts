@@ -10,10 +10,16 @@ import {
 
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
   getViewBindingRange,
   getViewElementOffset,
-  getBoundedDispatchLayout,
+  type GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {
   GPUGroupAggregation,
   GPUGather,
   GPUHashIndex,
@@ -22,19 +28,15 @@ import {
   GPUScan,
   GPUSort,
   GPU_HASH_INDEX_STATISTICS_LENGTH,
-  GPU_HASH_QUERY_STATISTICS_LENGTH,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPU_HASH_QUERY_STATISTICS_LENGTH
+} from '@luma.gl/graph/gpu-primitives';
 import {
   createPublishNode,
   createWGSLActiveCountDispatch
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   planGraphChunkDispatch,
   validateDisjointWritableViews
@@ -631,7 +633,7 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
         );
         validateRequirement(
           id,
-          !doGraphDataViewsOverlap(first, second),
+          !analysisViewsOverlap(first, second),
           'output writable byte ranges must not overlap'
         );
       }
@@ -699,7 +701,7 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
         values[index * wordsPerSlot] = rowBase;
         values[index * wordsPerSlot + 1] = view.length;
         values[index * wordsPerSlot + 2] = getViewElementOffset(view);
-        const layout = getBoundedDispatchLayout(
+        const layout = planAnalysisDispatch(
           id,
           view.length,
           FLOW_CHUNK_WORKGROUP_SIZE,

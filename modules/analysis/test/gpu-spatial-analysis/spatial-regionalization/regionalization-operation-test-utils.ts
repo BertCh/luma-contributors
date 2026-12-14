@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {getGPUMaxPRegionsParameterValues} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-max-p-regions';
 import {getGPUAZPRegionsParameterValues} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-azp-regions';

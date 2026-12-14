@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {GPURasterBufferToTexture} from '@luma.gl/graph/gpu-raster';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateCapacity,
@@ -20,7 +21,11 @@ import {
   validateSinglePackedView,
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateRasterGrid, validateRasterParameters} from '../raster-band-utils';
+import {
+  snapshotRasterGrid,
+  validateRasterGrid,
+  validateRasterParameters
+} from '../raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createDistanceFieldColumnNodes,
@@ -175,12 +180,28 @@ export class GPUDistanceField implements GPUCommandNodeProducer {
   /** `width * height`. */
   readonly cellCount: number;
 
-  constructor(props: GPUDistanceFieldProps) {
-    this.id = props.id ?? 'distance-field';
+  constructor(inputProps: GPUDistanceFieldProps) {
+    const {id, props} = captureContributorProps(inputProps, 'distance-field', {
+      grid: snapshotRasterGrid,
+      parameters: true,
+      seedPositions: true,
+      seedIds: true,
+      seedCount: true,
+      seedMask: true,
+      mode: true,
+      jumpFloodRefinementIterationCount: true,
+      output: {
+        distances: true,
+        allocation: true,
+        nearestCells: true,
+        withinDistance: true,
+        texture: true
+      }
+    });
+    this.id = id;
     this.props = props;
     this.mode = props.mode ?? 'exact';
     this.jumpFloodRefinementIterationCount = props.jumpFloodRefinementIterationCount ?? 1;
-    const {id} = this;
     const {output} = props;
     this.cellCount = validateRasterGrid(id, props.grid);
     const {width, height} = props.grid;

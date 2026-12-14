@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUCapacitatedPMedianOutput} from '../../../../src/gpu-network/network-optimization/capacitated-p-median/gpu-capacitated-p-median';
 import {createPMedianOutput} from './capacitated-p-median.test-utils';
 

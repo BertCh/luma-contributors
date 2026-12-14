@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getGPUAdaptiveTimeStepParameterValues,
@@ -161,6 +161,40 @@ it('refuses invalid schedules, view layouts and aliasing during construction', (
     ).toThrow(/^timestep-fixture output\.status\.overflow has no writer; supported fields:/);
   } finally {
     context.device.destroy();
+  }
+});
+
+it('requires separate timestep allocations even for disjoint slices of two wrappers', () => {
+  const context = createKernelAuditContext('timestep-wrappers');
+  const {device, graph} = context;
+  try {
+    const props = createProps(context);
+    const descriptor = {byteLength: 32, usage: Buffer.STORAGE};
+    const initial = device.createBuffer(descriptor);
+    const destination = device.createBuffer(descriptor);
+    const nativeHandle = {};
+    Object.defineProperty(initial, 'handle', {value: nativeHandle});
+    Object.defineProperty(destination, 'handle', {value: nativeHandle});
+    const initialValues = graph.createDataView(
+      graph.importBuffer({id: 'initial', ...descriptor}, initial),
+      {
+        format: 'float32',
+        length: 4
+      }
+    );
+    const values = graph.createDataView(
+      graph.importBuffer({id: 'destination', ...descriptor}, destination),
+      {
+        format: 'float32',
+        length: 4,
+        byteOffset: 16
+      }
+    );
+    expect(
+      () => new GPUAdaptiveTimeStep({...props, initialValues, output: {...props.output, values}})
+    ).toThrow('output.values must use a distinct physical buffer (conflicts with initialValues)');
+  } finally {
+    device.destroy();
   }
 });
 

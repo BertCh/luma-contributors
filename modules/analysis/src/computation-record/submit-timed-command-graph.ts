@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device, QuerySet} from '@luma.gl/core';
-import type {
-  CompiledGPUCommandGraph,
-  GPUCommandGraphEncodeOptions,
-  GPUCommandGraphEncoding,
-  GPUCommandGraphTimingReport
-} from '@luma.gl/graph/gpu-core';
+import type {Device, QuerySet} from '@luma.gl/core/api';
+import {
+  GPUGraphFrame,
+  type CompiledGPUCommandGraph,
+  type GPUCommandGraphEncodeOptions,
+  type GPUCommandGraphEncoding,
+  type GPUCommandGraphTimingReport
+} from '@luma.gl/graph/api';
 
 /** One encoded and submitted run of a compiled graph, with its optional GPU timings. */
 export type GPUCommandGraphTimedSubmission = {
@@ -27,12 +28,25 @@ export type GPUCommandGraphTimedSubmission = {
   destroy(): void;
 };
 
-/** A failed submission can leave one still-live query set to retry on its next timed submission. */
-const QUERY_SETS_PENDING_DESTRUCTION = new WeakMap<Device, QuerySet>();
+/** Overlapping checked submissions can each leave a live query set after failed cleanup. */
+const QUERY_SETS_PENDING_DESTRUCTION = new WeakMap<Device, Set<QuerySet>>();
+/** WebGPU createQuerySet allows 4096 queries. Each timed pass uses a pair. */
+const MAXIMUM_TIMED_PASS_COUNT = 4096 / 2;
 
 /**
+ * Encodes on an exclusive WebGPU graph frame and waits for queue validation before returning
+ * timings or publishing frame history. This also supports nodes that declare `requiresFrame`.
+ * A successful submission does not imply GPU execution has completed.
+ */
+export function submitGPUCommandGraphWithTimings<Parameters>(
+  device: Device,
+  compiled: CompiledGPUCommandGraph<Parameters>,
+  encodeOptions: GPUCommandGraphEncodeOptions<Parameters>,
+  options: {checked: true; timestamps?: boolean}
+): Promise<GPUCommandGraphTimedSubmission>;
+/**
  * Encodes and submits a compiled graph once for a computation record. When `timestamps` is not
- * false and the device has `timestamp-query`, the command encoder profiles every compute and render
+ * false, the device has `timestamp-query` and all passes fit, the encoder profiles each compute and render
  * pass through the public `timeProfilingQuerySet` option, and `readTimings` returns the published
  * `GPUCommandGraphTimingReport`, ready for `createGPUComputationMetrics`. Otherwise it encodes
  * exactly as a plain `compiled.encode` and `readTimings` resolves to `undefined`.
@@ -42,30 +56,18 @@ export function submitGPUCommandGraphWithTimings<Parameters>(
   device: Device,
   compiled: CompiledGPUCommandGraph<Parameters>,
   encodeOptions: GPUCommandGraphEncodeOptions<Parameters>,
-  options: {timestamps?: boolean} = {}
-): GPUCommandGraphTimedSubmission {
-  let querySet: QuerySet | undefined;
-  if (options.timestamps !== false && device.features.has('timestamp-query')) {
-    const pendingQuerySet = QUERY_SETS_PENDING_DESTRUCTION.get(device);
-    if (pendingQuerySet) {
-      try {
-        pendingQuerySet.destroy();
-      } catch (error) {
-        if (pendingQuerySet.destroyed) QUERY_SETS_PENDING_DESTRUCTION.delete(device);
-        throw error;
-      }
-      QUERY_SETS_PENDING_DESTRUCTION.delete(device);
-    }
-    querySet = device.createQuerySet({
-      type: 'timestamp',
-      // Each timed pass writes a begin and an end timestamp.
-      count: Math.max(2, 2 * compiled.stats.nodeOrder.length)
-    });
-  }
-  const destroy = () => {
-    querySet?.destroy();
-    querySet = undefined;
-  };
+  options?: {checked?: false; timestamps?: boolean}
+): GPUCommandGraphTimedSubmission;
+export function submitGPUCommandGraphWithTimings<Parameters>(
+  device: Device,
+  compiled: CompiledGPUCommandGraph<Parameters>,
+  encodeOptions: GPUCommandGraphEncodeOptions<Parameters>,
+  options: {checked?: boolean; timestamps?: boolean} = {}
+): GPUCommandGraphTimedSubmission | Promise<GPUCommandGraphTimedSubmission> {
+  if (options.checked)
+    return submitCheckedFrame(device, compiled, encodeOptions, options.timestamps);
+
+  const querySet = createTimingQuerySet(device, compiled, options.timestamps);
   let encoding: GPUCommandGraphEncoding;
   const encoderCleanupErrors: unknown[] = [];
   try {
@@ -85,21 +87,105 @@ export function submitGPUCommandGraphWithTimings<Parameters>(
     }
     commandEncoder.destroy();
   } catch (error) {
-    const failures = [error, ...encoderCleanupErrors];
-    // Until the submission is returned, no caller owns the query set.
-    try {
-      destroy();
-    } catch (cleanupError) {
-      if (querySet && !querySet.destroyed) QUERY_SETS_PENDING_DESTRUCTION.set(device, querySet);
-      failures.push(cleanupError);
-    }
-    if (failures.length > 1) {
-      throw new AggregateError(failures, 'Timed graph submission and resource cleanup failed', {
-        cause: error
-      });
-    }
-    throw error;
+    failTimedSubmission(device, querySet, error, encoderCleanupErrors);
   }
+  return createTimedSubmission(encoding, querySet);
+}
+
+async function submitCheckedFrame<Parameters>(
+  device: Device,
+  compiled: CompiledGPUCommandGraph<Parameters>,
+  encodeOptions: GPUCommandGraphEncodeOptions<Parameters>,
+  timestamps: boolean | undefined
+): Promise<GPUCommandGraphTimedSubmission> {
+  if (device.type !== 'webgpu') {
+    throw new Error('submitGPUCommandGraphWithTimings: checked submission requires WebGPU');
+  }
+  const querySet = createTimingQuerySet(device, compiled, timestamps);
+  try {
+    const frame = new GPUGraphFrame(
+      device.createCommandEncoder(querySet ? {timeProfilingQuerySet: querySet} : {})
+    );
+    try {
+      const encoding = compiled.encode(frame, encodeOptions);
+      await frame.submitChecked();
+      return createTimedSubmission(encoding, querySet);
+    } finally {
+      // Discard reservations on encoding failure. Checked submission settles its own frame.
+      frame.complete();
+    }
+  } catch (error) {
+    failTimedSubmission(device, querySet, error);
+  }
+}
+
+function createTimingQuerySet(
+  device: Device,
+  compiled: Pick<CompiledGPUCommandGraph, 'stats' | 'preflight'>,
+  timestamps = true
+): QuerySet | undefined {
+  if (!timestamps || !device.features.has('timestamp-query')) return undefined;
+  const pending = QUERY_SETS_PENDING_DESTRUCTION.get(device);
+  if (pending) {
+    for (const querySet of pending) {
+      try {
+        querySet.destroy();
+      } catch (error) {
+        if (querySet.destroyed) pending.delete(querySet);
+        throw error;
+      }
+      pending.delete(querySet);
+    }
+    QUERY_SETS_PENDING_DESTRUCTION.delete(device);
+  }
+  // Use the constant-time upper bound for small graphs. Large graphs can contain thousands
+  // of copies, which use no timestamps. Avoid a partial timing report if all passes cannot fit.
+  let passCount = compiled.stats.nodeOrder.length;
+  if (passCount > MAXIMUM_TIMED_PASS_COUNT) {
+    passCount = 0;
+    for (const node of compiled.preflight.nodes) {
+      if (node.type === 'copy') continue;
+      passCount++;
+      if (passCount > MAXIMUM_TIMED_PASS_COUNT) return undefined;
+    }
+  }
+  return device.createQuerySet({type: 'timestamp', count: Math.max(2, 2 * passCount)});
+}
+
+function failTimedSubmission(
+  device: Device,
+  querySet: QuerySet | undefined,
+  error: unknown,
+  encoderCleanupErrors: unknown[] = []
+): never {
+  const failures = [error, ...encoderCleanupErrors];
+  // Until the submission is returned, no caller owns the query set.
+  try {
+    querySet?.destroy();
+  } catch (cleanupError) {
+    if (querySet && !querySet.destroyed) {
+      const pending = QUERY_SETS_PENDING_DESTRUCTION.get(device) ?? new Set<QuerySet>();
+      pending.add(querySet);
+      QUERY_SETS_PENDING_DESTRUCTION.set(device, pending);
+    }
+    failures.push(cleanupError);
+  }
+  if (failures.length > 1) {
+    throw new AggregateError(failures, 'Timed graph submission and resource cleanup failed', {
+      cause: error
+    });
+  }
+  throw error;
+}
+
+function createTimedSubmission(
+  encoding: GPUCommandGraphEncoding,
+  querySet: QuerySet | undefined
+): GPUCommandGraphTimedSubmission {
+  const destroy = () => {
+    querySet?.destroy();
+    querySet = undefined;
+  };
   const timestamped = querySet !== undefined && encoding.canReadGPUTimings;
   return {
     encoding,

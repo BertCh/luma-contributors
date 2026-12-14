@@ -9,7 +9,7 @@
 // temporarily replaced by the baseline copies the A5-MOVE stream saved (see its handoff):
 //   npx vitest run --project headless modules/analysis/test/gpu-spatial-analysis/spatial-clustering/spatial-clustering-cell-order-ab.spec.ts
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {

@@ -6,8 +6,8 @@ import {
   createTransientView,
   GPUCommandGraph,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {MultimodalAnalogueSearchOperationProps} from '../../../src/gpu-spatial-analysis/analogue-search/analogue-search-operation-ports';
 import {getGPUMultimodalAnalogueSearchParameterLength} from '../../../src/gpu-spatial-analysis/analogue-search/analogue-search-parameters';

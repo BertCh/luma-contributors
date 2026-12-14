@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -45,8 +45,8 @@ async function runRuggedness(
 ): Promise<RuggednessRun> {
   const pixelCount = width * height;
   const graph = new GPUCommandGraph(device, {id: 'terrain-ruggedness-test'});
-  const elevationBuffer = createInputBuffer(device, elevation);
-  const maskBuffer = mask ? createInputBuffer(device, mask) : undefined;
+  const elevationBuffer = createInputBuffer(device, Float32Array.of(999, ...elevation));
+  const maskBuffer = mask ? createInputBuffer(device, Uint32Array.of(0, 0, ...mask)) : undefined;
   const outputs: Record<'tpi' | 'rug' | 'roughness' | 'validity', Buffer> = {
     tpi: createOutputBuffer(device, pixelCount),
     rug: createOutputBuffer(device, pixelCount),
@@ -61,10 +61,17 @@ async function runRuggedness(
         format: 'float32',
         storage: {
           kind: 'buffer',
-          values: importGraphBuffer(graph, 'elevation', elevationBuffer, 'float32', pixelCount)
+          values: graph.createDataView(
+            importGraphBuffer(graph, 'elevation', elevationBuffer, 'float32', pixelCount + 1)
+              .buffer,
+            {format: 'float32', length: pixelCount, byteOffset: 4}
+          )
         },
         validity: maskBuffer
-          ? importGraphBuffer(graph, 'mask', maskBuffer, 'uint32', pixelCount)
+          ? graph.createDataView(
+              importGraphBuffer(graph, 'mask', maskBuffer, 'uint32', pixelCount + 2).buffer,
+              {format: 'uint32', length: pixelCount, byteOffset: 8}
+            )
           : undefined
       },
       output: {
@@ -124,6 +131,14 @@ it('GPUTerrainRuggedness reproduces a hand-computed 3x3 window', async () => {
   expect(riley.topographicPositionIndex[4]).toBeCloseTo(-0.125, 6);
   expect(riley.terrainRuggednessIndex[4]).toBeCloseTo(Math.sqrt(69), 5);
   expect(riley.roughness[4]).toBeCloseTo(9, 6);
+  const mask = new Uint32Array(9).fill(1);
+  for (const missing of [Infinity, NaN]) {
+    const invalid = window.slice();
+    invalid[0] = missing;
+    const masked = await runRuggedness(device, invalid, 3, 3, {}, mask);
+    expect(masked.validity[4]).toBe(0);
+    expect(masked.roughness[4]).toBeNaN();
+  }
   const wilson = await runRuggedness(device, window, 3, 3, {
     terrainRuggednessAlgorithm: 'wilson'
   });

@@ -149,7 +149,7 @@ function findRuntimeBoundaryViolations(
     visited.add(file);
     for (const specifier of getRuntimeSpecifiers(readSource(file))) {
       if (
-        /^(?:@deck\.gl(?:\/|$)|deck\.gl(?:\/|$)|@kepler\.gl(?:\/|$)|react(?:-dom)?(?:\/|$)|@luma\.gl\/engine(?:\/|$)|@luma-contributors\/(?:lenses|kepler)(?:\/|$)|@luma-contributors\/analysis\/(?:testing|test)(?:\/|$))/.test(
+        /^(?:@deck\.gl(?:\/|$)|deck\.gl(?:\/|$)|react(?:-dom)?(?:\/|$)|@luma\.gl\/engine(?:\/|$)|@luma-contributors\/(?:lenses|react|acoustics)(?:\/|$)|@luma-contributors\/analysis\/(?:testing|test)(?:\/|$))/.test(
           specifier
         )
       ) {
@@ -301,7 +301,7 @@ it('rejects a transitive runtime visualization dependency', () => {
 });
 
 it.each([
-  "import '@kepler.gl/layers';",
+  "import '@deck.gl/layers';",
   "import '@luma-contributors/analysis/test/utils/require-test-device';",
   'void import(`@deck.gl/core`);'
 ])('rejects transitive runtime dependency %s', source => {
@@ -321,7 +321,7 @@ it.each([
 it('allows a transitive type-only host dependency', () => {
   const files = new Map([
     [join(SOURCE_ROOT, 'fixture/index.ts'), "export * from './helper';"],
-    [join(SOURCE_ROOT, 'fixture/helper.ts'), "export type {Layer} from '@kepler.gl/layers';"]
+    [join(SOURCE_ROOT, 'fixture/helper.ts'), "export type {Layer} from '@deck.gl/layers';"]
   ]);
   expect(
     findRuntimeBoundaryViolations(

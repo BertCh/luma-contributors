@@ -4,7 +4,7 @@ import {validateContiguityOperationOutput} from './contiguity-operation-output';
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import type {CPUWeightsStatus} from './cpu-spatial-weights-loss';
 import {snapshotContiguityOperationProps} from './weights-construction-snapshot';
 import {
@@ -199,7 +199,7 @@ export function computeContiguityWeightsOnCPU(
 }
 
 /** CPU twin. Explicit pairCapacity is honored; the GPU snap-range restriction is dropped. */
-export class CPUContiguityWeightsOperation extends GPUCPUOperation {
+export class CPUContiguityWeightsOperation extends CPUAnalysisOperation {
   constructor(props: ContiguityWeightsOperationProps) {
     props = snapshotPolygonReviewProps(props);
     validateContiguityOperationOutput(props.id ?? 'contiguity-weights', props.output);
@@ -212,15 +212,15 @@ export class CPUContiguityWeightsOperation extends GPUCPUOperation {
       id,
       inputs: operation.inputs,
       outputs: {
-        [props.output.offsets]: gpuGraph.vector('uint32', {length: props.featureCount + 1}),
-        [props.output.neighbors]: gpuGraph.vector('uint32', shape),
-        [props.output.weights]: gpuGraph.vector('float32', shape),
-        [props.output.status.overflow]: gpuGraph.vector('uint32', {length: 1}),
+        [props.output.offsets]: {type: 'vector', format: 'uint32', length: props.featureCount + 1},
+        [props.output.neighbors]: {type: 'vector', format: 'uint32', ...shape},
+        [props.output.weights]: {type: 'vector', format: 'float32', ...shape},
+        [props.output.status.overflow]: {type: 'vector', format: 'uint32', length: 1},
         ...(props.output.status.requiredCount
-          ? {[props.output.status.requiredCount]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[props.output.status.requiredCount]: {type: 'vector', format: 'uint32', length: 1}}
           : {}),
         ...(props.output.status.candidateOverflow
-          ? {[props.output.status.candidateOverflow]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[props.output.status.candidateOverflow]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

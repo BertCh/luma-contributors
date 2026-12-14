@@ -63,7 +63,7 @@ it('typechecks every ordinary test root once in sequential package and family pr
   // Every stage config must parse: the runner refuses to report a stage it cannot inspect.
   write(
     directory,
-    'examples/deck/kepler-compute/tsconfig.json',
+    'examples/deck/react-spatial-analysis/tsconfig.json',
     '{"extends": "../../../tsconfig.json"}'
   );
   write(directory, 'website/tsconfig.json', '{"compilerOptions": {"resolveJsonModule": true}}');
@@ -73,7 +73,8 @@ it('typechecks every ordinary test root once in sequential package and family pr
     'modules/analysis/test/gpu-spatial-analysis/point-density/density.spec.ts',
     'modules/analysis/test/oracles/shared.ts',
     'modules/lenses/test/computation-lenses/lens.node.spec.ts',
-    'modules/kepler/test/workflows/workflow.node.spec.ts',
+    'modules/acoustics/test/performance/audio.node.spec.ts',
+    'modules/acoustics/test/signal-processing/audio-buffer-types.node.spec.ts',
     'test/shared.node.spec.ts',
     'modules/analysis/test/unrelated.spec.ts'
   ];
@@ -84,14 +85,14 @@ it('typechecks every ordinary test root once in sequential package and family pr
     "// Mentions website/src/helper without importing it.\nimport '../src/unrelated-cycle';"
   );
   write(directory, 'modules/analysis/src/unrelated-cycle.ts', "import '../test/unrelated.spec';");
-  const runtimeOnly = 'modules/kepler/test/interpolation-geotiff.node.spec.ts';
+  const runtimeOnly = 'modules/react/test/disabled.node.spec.ts';
   write(directory, runtimeOnly, 'export {};');
   write(
     directory,
-    'modules/analysis/test/example.spec.ts',
-    "import '../../../examples/deck/kepler-compute/helper';\nimport '../src/website-barrel';"
+    'modules/react/test/example.spec.ts',
+    "import '../../../examples/deck/react-spatial-analysis/helper';\nimport '../../analysis/src/website-barrel';"
   );
-  write(directory, 'modules/analysis/test/excluded.spec.ts', "import './example';");
+  write(directory, 'modules/react/test/excluded.spec.ts', "import './example';");
   write(directory, 'website/src/helper.ts', 'export const helper = 1;');
   write(directory, 'modules/analysis/src/website-barrel.ts', "export * from './website-cycle';");
   write(
@@ -113,10 +114,10 @@ it('typechecks every ordinary test root once in sequential package and family pr
   write(directory, 'modules/analysis/test/cyclic.spec.ts', "import '../src/website-cycle';");
   write(
     directory,
-    'test/kepler-compute-example-specs.json',
+    'test/spec-exclusions.json',
     JSON.stringify({
       excludedFromRuns: {[runtimeOnly]: 'runtime-only exclusion'},
-      excludedFromTypecheck: {'modules/analysis/test/excluded.spec.ts': 'fixture'}
+      excludedFromTypecheck: {'modules/react/test/excluded.spec.ts': 'fixture'}
     })
   );
   write(
@@ -138,7 +139,7 @@ it('typechecks every ordinary test root once in sequential package and family pr
     .map(line => JSON.parse(line));
   // A broad test/source program cannot distinguish family roots and fails this fixture.
   const ordinary = runs.filter(run => run.configuration.includes('/test-families/'));
-  expect(ordinary).toHaveLength(8);
+  expect(ordinary).toHaveLength(9);
   for (const run of ordinary)
     expect(run.contents.compilerOptions.types).toEqual(
       expect.arrayContaining(['@webgpu/types', 'node', 'vite/client'])
@@ -147,20 +148,25 @@ it('typechecks every ordinary test root once in sequential package and family pr
     run.contents.files.map((file: string) => resolve(directory, dirname(run.configuration), file))
   );
   expect(roots.sort()).toEqual(files.map(file => join(directory, file)).sort());
-  expect(new Set(ordinary.map(run => run.contents.compilerOptions.tsBuildInfoFile)).size).toBe(8);
-  expect(ordinary.map(run => run.contents.include)).toEqual(Array.from({length: 8}, () => []));
+  expect(new Set(ordinary.map(run => run.contents.compilerOptions.tsBuildInfoFile)).size).toBe(9);
+  expect(ordinary.map(run => run.contents.include)).toEqual(Array.from({length: 9}, () => []));
   const configurations = ordinary.map(run => run.configuration);
   expect(configurations[0]).toContain('analysis-analysis-core');
   expect(configurations.findIndex(file => file.includes('lenses-'))).toBeGreaterThan(
     configurations.findIndex(file => file.includes('analysis-oracles'))
   );
-  expect(configurations.findIndex(file => file.includes('kepler-'))).toBeGreaterThan(
+  expect(configurations.findIndex(file => file.includes('acoustics-'))).toBeGreaterThan(
     configurations.findIndex(file => file.includes('lenses-'))
   );
+  expect(configurations.slice(-3).map(file => file.split('/').pop())).toEqual([
+    expect.stringContaining('acoustics-performance'),
+    expect.stringContaining('acoustics-signal-processing'),
+    expect.stringContaining('shared-')
+  ]);
   const example = runs.find(run => run.configuration.endsWith('tsconfig.example-specs.json'));
   expect(example.contents.include).toContain(`../${runtimeOnly}`);
-  expect(example.contents.include).toContain('../modules/analysis/test/example.spec.ts');
-  expect(example.contents.include).not.toContain('../modules/analysis/test/excluded.spec.ts');
+  expect(example.contents.include).toContain('../modules/react/test/example.spec.ts');
+  expect(example.contents.include).not.toContain('../modules/react/test/excluded.spec.ts');
   const website = JSON.parse(
     readFileSync(join(directory, '.typecheck/tsconfig.website-specs.json'), 'utf8')
   );
@@ -203,7 +209,7 @@ it('generates configs without launching compilers and typechecks Vite glob, env 
   copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.json'));
   write(
     directory,
-    'test/kepler-compute-example-specs.json',
+    'test/spec-exclusions.json',
     '{"excludedFromRuns":{},"excludedFromTypecheck":{}}'
   );
   write(directory, 'modules/analysis/test/vite-client/payload.ts', 'export const value = 1;');
@@ -259,7 +265,7 @@ it.each([
     'tsconfig.json',
     `${comments ? '// Valid TypeScript JSONC configuration\n' : ''}{"extends":"./tsconfig.base.json"}`
   );
-  write(directory, 'test/kepler-compute-example-specs.json', '{"excludedFromRuns":{}}');
+  write(directory, 'test/spec-exclusions.json', '{"excludedFromRuns":{}}');
   write(directory, 'modules/analysis/test/analysis-core/inherited.node.spec.ts', 'export {};');
   write(directory, 'modules/analysis/src/index.ts', 'export {};');
   mkdirSync(join(directory, 'node_modules'), {recursive: true});
@@ -299,13 +305,12 @@ const FULL_CONFIGURATIONS = [
 ];
 const FIRST_ROOT = 'modules/analysis/test/family-a/first.spec.ts';
 const SECOND_ROOT = 'modules/analysis/test/family-b/second.spec.ts';
-const EXAMPLE_ROOT = 'modules/analysis/test/example.spec.ts';
+const EXAMPLE_ROOT = 'modules/react/test/example.spec.ts';
 const WEBSITE_ROOT = 'modules/analysis/test/website.spec.ts';
-const EXCLUDED_ROOT = 'modules/analysis/test/excluded.spec.ts';
+const EXCLUDED_ROOT = 'modules/react/test/excluded.spec.ts';
 const MAPPED_DECLARATION = 'modules/analysis/src/mapped.d.ts';
 const FIRST_SOURCE = 'modules/analysis/src/first.ts';
 const SECOND_SOURCE = 'modules/analysis/src/second.ts';
-const EXAMPLE_SHIM = '.typecheck/shims/untyped-modules.d.ts';
 const WEBSITE_SHIM = 'website/src/env.d.ts';
 const CALLER_HEAP_OPTIONS = '--max-old-space-size=256 --enable-source-maps';
 const RECORDED_INPUTS = '(unchanged by recorded inputs; not a certification)';
@@ -344,11 +349,11 @@ function createRunnerFixture(realCompiler = false) {
   copyRunner(directory);
   writeFixtureRootConfig(directory);
   writeJson(directory, 'tsconfig.check-src.json', {extends: './tsconfig.json'});
-  writeJson(directory, 'test/kepler-compute-example-specs.json', {
+  writeJson(directory, 'test/spec-exclusions.json', {
     excludedFromRuns: {},
     excludedFromTypecheck: {[EXCLUDED_ROOT]: 'fixture'}
   });
-  writeJson(directory, 'examples/deck/kepler-compute/tsconfig.json', {
+  writeJson(directory, 'examples/deck/react-spatial-analysis/tsconfig.json', {
     extends: '../../../tsconfig.json',
     compilerOptions: {jsx: 'react-jsx', types: ['vite/client']}
   });
@@ -356,7 +361,7 @@ function createRunnerFixture(realCompiler = false) {
     compilerOptions: {verbatimModuleSyntax: true, types: ['vite/client']}
   });
   write(directory, WEBSITE_SHIM, 'export {};');
-  write(directory, EXAMPLE_ROOT, '// examples/deck/kepler-compute\nexport {};');
+  write(directory, EXAMPLE_ROOT, 'export {};');
   write(directory, WEBSITE_ROOT, "import '../../../website/src/env';");
   write(directory, EXCLUDED_ROOT, 'export {};');
   write(directory, FIRST_ROOT, "export {first} from '../../src/first';");
@@ -567,7 +572,7 @@ it('skips only stages with clean real TypeScript records and stops on a repeated
   const [first, second] = FULL_CONFIGURATIONS;
   const sharedDirectory = 'modules/analysis/test/family-b/shared';
   const firstRecord = join(directory, '.typecheck/records/analysis-family-a.json');
-  writeJson(directory, 'test/kepler-compute-example-specs.json', {
+  writeJson(directory, 'test/spec-exclusions.json', {
     excludedFromRuns: {},
     excludedFromTypecheck: {
       [EXCLUDED_ROOT]: 'fixture',
@@ -625,11 +630,11 @@ it('skips only stages with clean real TypeScript records and stops on a repeated
   expect(warmSummary).toMatchObject({
     mode: 'full',
     noSkip: false,
-    acceptedRoots: [EXAMPLE_ROOT, FIRST_ROOT, SECOND_ROOT, WEBSITE_ROOT],
+    acceptedRoots: [FIRST_ROOT, SECOND_ROOT, WEBSITE_ROOT, EXAMPLE_ROOT],
     droppedRoots: [
-      EXCLUDED_ROOT,
       `${sharedDirectory}/thing.ts`,
-      `${sharedDirectory}/thing/index.ts`
+      `${sharedDirectory}/thing/index.ts`,
+      EXCLUDED_ROOT
     ].map(path => ({path, reason: 'excluded from typecheck'})),
     acceptedSourceRoots: [],
     skipEnabled: true,
@@ -1456,10 +1461,10 @@ it('re-resolves manifest-selected compiler settings between stages', () => {
 
 it('fails setup before accepting a root shadowed by a TypeScript include glob', () => {
   const directory = createRunnerFixture();
-  const plain = 'modules/analysis/test/dupe.ts';
-  const jsx = 'modules/analysis/test/dupe.tsx';
-  write(directory, plain, '// examples/deck/kepler-compute\nexport {};');
-  write(directory, jsx, '// examples/deck/kepler-compute\nexport const value: number = "wrong";');
+  const plain = 'modules/react/test/dupe.ts';
+  const jsx = 'modules/react/test/dupe.tsx';
+  write(directory, plain, 'export {};');
+  write(directory, jsx, 'export const value: number = "wrong";');
   for (const [argumentsList, receipt] of [
     [[], '.typecheck/typecheck-tests-summary.json'],
     [['--roots', '-'], '.typecheck/scoped/summary.json']
@@ -1748,7 +1753,7 @@ it('merges scoped ordinary roots and parses isolated example and website configs
   );
   const programFiles = [
     expectedRoots[0],
-    [EXAMPLE_SHIM, EXAMPLE_ROOT],
+    [WEBSITE_SHIM, EXAMPLE_ROOT],
     [WEBSITE_SHIM, WEBSITE_ROOT]
   ];
   for (const [index, configuration] of configurations.entries()) {
@@ -1834,13 +1839,13 @@ it('reports every invalid root before launching a compiler and drops excluded ro
   );
   expect(readSummary(directory, '.typecheck/scoped/summary.json')).toMatchObject(emptySummary);
 
-  writeJson(directory, 'test/kepler-compute-example-specs.json', {
+  writeJson(directory, 'test/spec-exclusions.json', {
     excludedFromRuns: {},
     excludedFromTypecheck: {[EXCLUDED_ROOT]: 'fixture', [WEBSITE_ROOT]: 'fixture'}
   });
   expectSuccessfulRun(runFixture(directory, ['--no-skip']), FULL_CONFIGURATIONS);
   expect(readSummary(directory)).toMatchObject({
-    acceptedRoots: [EXAMPLE_ROOT, FIRST_ROOT, SECOND_ROOT, WEBSITE_ROOT],
+    acceptedRoots: [FIRST_ROOT, SECOND_ROOT, WEBSITE_ROOT, EXAMPLE_ROOT],
     droppedRoots: [{path: EXCLUDED_ROOT, reason: 'excluded from typecheck'}]
   });
   expect(parseStage(directory, FULL_CONFIGURATIONS[3]).fileNames).toContain(
@@ -1957,15 +1962,10 @@ it('checks each Node-using example-backed root alone without depending on other 
     'declare var process: {exitCode: number | undefined};'
   );
   const nodeRoots = [
-    'modules/analysis/test/analysis-core/verify-command.node.spec.ts',
-    'modules/analysis/test/utils/release-qualification.node.spec.ts'
+    'modules/react/test/verify-command.node.spec.ts',
+    'modules/react/test/release-qualification.node.spec.ts'
   ];
-  for (const root of nodeRoots)
-    write(
-      directory,
-      root,
-      '// scripts read examples/deck/kepler-compute\nprocess.exitCode = 0;\nexport {};'
-    );
+  for (const root of nodeRoots) write(directory, root, 'process.exitCode = 0;\nexport {};');
   for (const root of nodeRoots) {
     const result = runFixture(directory, ['--roots', '-'], {input: `${root}\n`});
     expectSuccessfulRun(result, ['.typecheck/scoped/tsconfig.example-specs.json']);
@@ -1983,12 +1983,8 @@ it('checks each Node-using example-backed root alone without depending on other 
 
 it('fails a stage whose intended root TypeScript omits after setup instead of reporting it passed', () => {
   const directory = createRunnerFixture(true);
-  const dupeRoot = 'modules/analysis/test/example-dupe.tsx';
-  write(
-    directory,
-    dupeRoot,
-    "// examples/deck/kepler-compute\nexport const bad: number = 'wrong';"
-  );
+  const dupeRoot = 'modules/react/test/example-dupe.tsx';
+  write(directory, dupeRoot, "export const bad: number = 'wrong';");
   const launcher = join(directory, 'node_modules/.bin/tsc');
   // The first ordinary compile adds a passing sibling and lists it in the example base config,
   // so TypeScript drops the failing .tsx from the example program after setup accepted it.
@@ -1997,12 +1993,12 @@ it('fails a stage whose intended root TypeScript omits after setup instead of re
     `#!${process.execPath}
 const {existsSync, writeFileSync} = require('node:fs');
 const configuration = process.argv[process.argv.indexOf('-p') + 1];
-if (configuration.includes('family-a') && !existsSync('modules/analysis/test/example-dupe.ts')) {
-  writeFileSync('modules/analysis/test/example-dupe.ts', 'export const bad: number = 1;');
-  writeFileSync('examples/deck/kepler-compute/tsconfig.json', JSON.stringify({
+if (configuration.includes('family-a') && !existsSync('modules/react/test/example-dupe.ts')) {
+  writeFileSync('modules/react/test/example-dupe.ts', 'export const bad: number = 1;');
+  writeFileSync('examples/deck/react-spatial-analysis/tsconfig.json', JSON.stringify({
     extends: '../../../tsconfig.json',
     compilerOptions: {jsx: 'react-jsx', types: ['vite/client']},
-    files: ['../../../modules/analysis/test/example-dupe.ts']
+    files: ['../../../modules/react/test/example-dupe.ts']
   }));
 }
 require(require('node:path').join(process.cwd(), 'node_modules/typescript/lib/tsc.js'));

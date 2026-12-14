@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getGPUSpatialScanStatisticParameterValues} from '../../../src/gpu-spatial-analysis/scan-statistics/index';
 import {createSpatialScanStatisticForTesting} from '../../../src/gpu-spatial-analysis/scan-statistics/gpu-spatial-scan-statistic';

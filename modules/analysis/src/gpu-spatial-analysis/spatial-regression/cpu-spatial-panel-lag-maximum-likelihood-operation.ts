@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsStatus} from '../spatial-weights/weights-construction-snapshot';
 import {invertCPUScaledMatrix} from '../../analysis-core/kernels/cpu-scaled-inverse';
@@ -777,7 +778,7 @@ export function computeSpatialPanelLagMaximumLikelihoodOnCPU(
 }
 
 /** CPU twin; shader size caps are dropped and explicit search/iteration budgets are retained. */
-export class CPUSpatialPanelLagMaximumLikelihoodOperation extends GPUCPUOperation {
+export class CPUSpatialPanelLagMaximumLikelihoodOperation extends CPUAnalysisOperation {
   constructor(props: SpatialPanelLagMaximumLikelihoodOperationProps) {
     props = snapshotSpatialPanelLagOperationProps(props);
     const id = props.id ?? 'spatial-panel-lag-maximum-likelihood';
@@ -789,12 +790,7 @@ export class CPUSpatialPanelLagMaximumLikelihoodOperation extends GPUCPUOperatio
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');
         if (offsets.length !== props.entityCount + 1)

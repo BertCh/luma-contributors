@@ -107,7 +107,7 @@ async function checkDensityReads(overflow = 0, positionalOverflow = false) {
       luma: {createDevice: async () => device}
     },
     '@luma.gl/core/webgpu': {webgpuAdapter: {}},
-    '@luma.gl/graph': {GPUCommandGraph: Graph},
+    '@luma.gl/graph/api': {GPUCommandGraph: Graph},
     '@luma-contributors/analysis/gpu-spatial-analysis': {GPUPointDensity: class {}}
   });
   if (overflow) await expect(execution).rejects.toThrow('Point density output is incomplete');
@@ -275,7 +275,7 @@ function createLifecycleProbe(failure?: string, ownsDevice = false) {
         }
       },
       '@luma.gl/core/webgpu': {webgpuAdapter: {}},
-      '@luma.gl/graph': {GPUCommandGraph: Graph},
+      '@luma.gl/graph/api': {GPUCommandGraph: Graph},
       '@luma-contributors/analysis/analysis-core': {readPackedBuffer}
     }
   };
@@ -424,7 +424,7 @@ async function loadFamilyAssertions(terrain: {slope: Float32Array; hillshade: Fl
     {
       '@luma.gl/core': {},
       '@luma.gl/core/webgpu': {},
-      '@luma.gl/graph': {},
+      '@luma.gl/graph/api': {},
       '@luma-contributors/analysis/analysis-core': {},
       '@luma-contributors/analysis/gpu-terrain': {},
       '@luma-contributors/analysis/raster-analysis': {},

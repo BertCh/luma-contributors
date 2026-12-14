@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 /** Fixed lane count makes row shaders independent of tile length and bounded dispatch shape. */
@@ -25,7 +25,7 @@ export function createDorlingRowTileNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WGSLKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     props.invocationCount,
     DORLING_ROW_WORKGROUP_SIZE,
@@ -60,7 +60,8 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
       })
     )
   );
-  return createGPUComputeCommandNode({
+  return {
+    type: 'compute',
     id: props.id,
     resources: bindings.map(binding => ({
       buffer: binding.view,
@@ -98,5 +99,5 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

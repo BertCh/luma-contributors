@@ -190,7 +190,7 @@ it('GPURipleyEnvelope keeps a CSR pattern inside the global envelope and rejects
   }
 }, 240000);
 
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createPairStatisticsWindowHarness} from './pair-statistics-harness';
 import {

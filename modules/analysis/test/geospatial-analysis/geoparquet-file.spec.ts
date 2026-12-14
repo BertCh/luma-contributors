@@ -4,9 +4,10 @@
 
 import {luma, type Buffer, type Device} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGPUParquetEncodedPageBatchInputBuffer,
+  GPUParquetEncodedPageBatchStream,
   planGPUParquetEncodedPageBatch
 } from '@luma.gl/graph/gpu-parse';
 import initializeParquetWasm, {readParquet} from 'parquet-wasm/esm';
@@ -15,6 +16,7 @@ import {afterAll, beforeAll, expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUGeoParquetTable,
+  scanGeoParquetRowGroups,
   routeGeoParquetFileUpload,
   type GeoParquetFileRowGroup,
   type GPUGeoParquetTableOutput
@@ -188,4 +190,82 @@ it('uploads each complete GeoParquet row group and matches the independently dec
     }
   });
   expect(rowCount).toBe(decoded.rows.length);
+});
+
+it('reuses the upstream Parquet stream decoder for successive selected point groups', async () => {
+  const device = testDevice;
+  requireTestDevice(device);
+  async function readGroup(firstPoint: readonly [number, number]) {
+    const source = openGeoParquetTestSource(new Blob([await makeGeoParquetTestFile({firstPoint})]));
+    try {
+      for await (const group of scanGeoParquetRowGroups(source, {rowGroups: [0]})) return group;
+      throw new Error('Missing point group');
+    } finally {
+      await source.close();
+    }
+  }
+  const first = await readGroup([1, 2]);
+  const second = await readGroup([3, 4]);
+  const outputs: Buffer[] = [];
+  let builds = 0;
+  try {
+    const stream = new GPUParquetEncodedPageBatchStream(device, first.pageBatch, {
+      slotCount: 1,
+      configureGraph({graph, batch}) {
+        builds++;
+        function view<Format extends 'float32x2' | 'uint32'>(
+          name: string,
+          format: Format,
+          length: number
+        ) {
+          const buffer = createOutputBuffer(
+            graph.device,
+            length * (format === 'float32x2' ? 2 : 1)
+          );
+          outputs.push(buffer);
+          return importGraphBuffer(graph, name, buffer, format, length);
+        }
+        const output: GPUGeoParquetTableOutput = {
+          geometry: {
+            kind: 'points',
+            positionCapacity: view('positions', 'float32x2', 2),
+            featureOffsets: view('offsets', 'uint32', 4)
+          },
+          sourceFeatureRows: view('rows', 'uint32', 3),
+          validity: view('validity', 'uint32', 3),
+          status: {
+            complete: view('complete', 'uint32', 1),
+            invalidCount: view('invalid', 'uint32', 1),
+            layoutInvalid: view('layout', 'uint32', 1),
+            vertexCount: view('count', 'uint32', 1)
+          }
+        };
+        const bindings = {inputBuffer: batch.inputBuffer, decodedBatch: batch, output};
+        expect(() => new GPUGeoParquetTable({...second, ...bindings})).toThrow(
+          /same pageBatch template/
+        );
+        graph.add(new GPUGeoParquetTable({...first, ...bindings}));
+        return {positions: outputs[0], complete: outputs[4]};
+      }
+    });
+    try {
+      for (const group of [first, second, first]) {
+        const ticket = await stream.acquire(group.pageBatch);
+        const encoder = device.createCommandEncoder();
+        ticket.encode(encoder, {parameters: undefined});
+        device.submit(encoder.finish());
+        const read = Promise.all([
+          readFloat32(ticket.output.positions, 2),
+          readUint32(ticket.output.complete)
+        ]);
+        await ticket.releaseWhen(read);
+        expect(await read).toEqual([group === first ? [1, 2] : [3, 4], [1]]);
+      }
+      expect(builds).toBe(1);
+    } finally {
+      stream.destroy();
+    }
+  } finally {
+    for (const buffer of outputs) buffer.destroy();
+  }
 });

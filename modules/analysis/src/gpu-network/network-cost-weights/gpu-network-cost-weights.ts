@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
+import {
+  NETWORK_COST_PREFIX_WGSL,
+  NETWORK_COST_WORKGROUP_SIZE as ROW_WORKGROUP_SIZE
+} from '../network-cost-table/network-cost-prefix';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
@@ -12,12 +16,12 @@ import {
 } from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/index';
 import {
   describeGPUSpatialWeights,
@@ -42,8 +46,6 @@ import {isRootObjectPrototype} from '../../analysis-core/kernels/construction-sn
 
 const OPERATION = 'GPUNetworkCostWeights';
 
-/** Workgroup size of the per-row count and fill kernels. Fixed, so slot order is fixed. */
-const ROW_WORKGROUP_SIZE = 256;
 // The count dispatch uses one workgroup per weights row plus one for the trailing scan word.
 const MAXIMUM_WEIGHTS_ROW_COUNT = Math.floor(0xffffffff / ROW_WORKGROUP_SIZE) - 1;
 
@@ -494,7 +496,7 @@ var<workgroup> partials: array<u32, ${size}>;`,
       guardIndex: false,
       declarations: `${declarations}
 ${SCALED_QUOTIENT_WGSL}
-var<workgroup> prefix: array<u32, ${size}>;
+${NETWORK_COST_PREFIX_WGSL}
 fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost: f32) -> f32 {
   if (decay == 1u) {
     return exp(-beta * cost);
@@ -529,27 +531,16 @@ fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost:
       cost = getEntryCost(row, neighbor);
     }
     let isIncluded = isWithinCostLimit(cost, costLimit);
-    prefix[localInvocationIndex] = select(0u, 1u, isIncluded);
-    workgroupBarrier();
-    for (var stride = 1u; stride < ${size}u; stride = stride * 2u) {
-      var addend = 0u;
-      if (localInvocationIndex >= stride) {
-        addend = prefix[localInvocationIndex - stride];
-      }
-      workgroupBarrier();
-      prefix[localInvocationIndex] += addend;
-      workgroupBarrier();
-    }
+    let prefix = getCostPrefix(localInvocationIndex, select(0u, 1u, isIncluded));
     let remaining = CAPACITY - base;
-    let rank = prefix[localInvocationIndex];
+    let rank = prefix.x;
     if (isIncluded && rank <= remaining) {
       let slot = base + (rank - 1u);
       neighbors[neighborsOffset + slot] = neighbor;
       weights[weightsOffset + slot] = getDecayWeight(cost, costLimit, decay, beta, minimumCost);
       ${output.distances ? 'distances[distancesOffset + slot] = cost;' : ''}
     }
-    base += min(prefix[${size - 1}u], remaining);
-    workgroupBarrier();
+    base += min(prefix.y, remaining);
   }`
     });
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {CPUAnalysisOperation} from '../../src/analysis-core/operations/cpu-analysis-operation';
 import type {
-  GPUCPUOperation,
-  GPUGraphOperation,
-  GPUOperationContract
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphStep as GPUGraphOperation,
+  GPUGraphOperationContract as GPUOperationContract
+} from '@luma.gl/graph/api';
 import {
   GPUProfilePeaksOperation,
   CPUProfilePeaksOperation,
@@ -40,7 +40,7 @@ export type TerrainOperationOracle = {
   name: string;
   inputs: Record<string, OperationGraphInput>;
   gpu(): GPUGraphOperation & {readonly contract: GPUOperationContract};
-  cpu(): GPUCPUOperation;
+  cpu(): CPUAnalysisOperation;
   expected: Record<string, number[]>;
   gpuExpected?: Record<string, number[]>;
   angleBounds?: number[];

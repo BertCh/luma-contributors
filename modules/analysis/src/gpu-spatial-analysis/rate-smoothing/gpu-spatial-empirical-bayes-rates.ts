@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {
@@ -156,7 +156,7 @@ export class GPUSpatialEmpiricalBayesRates implements GPUCommandNodeProducer {
       throw new Error(`${id} weights row count must equal the events length`);
     }
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       if (props.mask.length !== rows) {
         throw new Error(`${id} mask length must equal the events length`);
       }

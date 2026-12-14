@@ -13,12 +13,13 @@ import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-
 import {validateRefinementScratchByteLengths} from './refinement-storage-validation';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getGPUSnapRoundedNodingMaximumVertexCount} from '../geometry-topology/gpu-snap-rounded-noding';
-import {createTransientView, GPUScan} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   getMakeValidCommandNodes,
   GPUMakeValid,

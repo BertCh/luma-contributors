@@ -5,8 +5,8 @@ import {Buffer, type Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {getBenchmarkSettings, getBenchmarkDistribution} from '../../utils/benchmark-settings';

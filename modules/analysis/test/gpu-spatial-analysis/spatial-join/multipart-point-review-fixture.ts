@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
 import type {
-  GPUCPUOperation,
   GPUCPUVector,
   GPUCommandGraph,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {createBufferSelectionOperation} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection-operation';
 import {createCPUBufferSelectionOperation} from '../../../src/gpu-spatial-analysis/spatial-join/cpu-buffer-selection-operation';
@@ -41,7 +41,7 @@ export type ReviewCase = {
   inputs: Record<string, FixtureInput>;
   gpuInputs?: Record<string, FixtureInput>;
   gpu(): GPUContributorOperation;
-  cpu(): GPUCPUOperation;
+  cpu(): CPUAnalysisOperation;
   expected: Record<string, number[]>;
 };
 /** Keep logical offsets/lengths while giving empty inputs a legal physical storage allocation. */
@@ -101,7 +101,7 @@ export function reviewGeometry(
       : {kind, positions: value('points'), featureOffsets: value('pointOffsets')};
 }
 export function reviewCPUInputs(
-  operation: GPUCPUOperation,
+  operation: CPUAnalysisOperation,
   inputs: Record<string, FixtureInput>
 ): Record<string, GPUCPUVector> {
   return Object.fromEntries(

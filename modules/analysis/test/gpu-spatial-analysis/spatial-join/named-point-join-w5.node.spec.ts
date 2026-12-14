@@ -2,12 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {
-  createTransientView,
-  GPUCommandGraph,
-  GPUGraph,
-  GPUGraphCompiler
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/api';
 import {
   createPointInPolygonJoinOperation,
   type PointInPolygonJoinOperationProps

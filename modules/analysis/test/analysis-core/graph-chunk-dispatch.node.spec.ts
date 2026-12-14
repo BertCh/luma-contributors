@@ -3,15 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, ComputePipeline, type ComputePass} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   createTransientView,
-  createTransientVectorView,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCommandGraph,
   getViewBindingRange,
   getViewElementOffset
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {createAnalysisScratchVector} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {
   createGraphChunkDispatchParameters,
@@ -722,8 +722,8 @@ it('allows published transient outputs with shared empty chunks within and acros
       createTransientView(graph, `template-${index}`, 'uint32', length)
     )
   );
-  const first = createTransientVectorView(graph, 'first', template);
-  const second = createTransientVectorView(graph, 'second', template);
+  const first = createAnalysisScratchVector(graph, 'first', template);
+  const second = createAnalysisScratchVector(graph, 'second', template);
   expect(first.data[0]).toBe(first.data[2]);
   expect(second.data[0]).toBe(second.data[2]);
   const sharedSecond = createVectorView('shared-second', 'uint32', [

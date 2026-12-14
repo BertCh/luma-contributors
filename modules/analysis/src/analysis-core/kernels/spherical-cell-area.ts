@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateSinglePackedView} from './gpu-contributor-utils';
 import {
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {toRadians} from '@math.gl/core/matrix';
 import {GPU_EARTH_AUTHALIC_RADIUS_METERS} from '../contracts/earth';
 import {IS_FINITE_VALUE_WGSL} from './wgsl-common';
@@ -57,7 +57,7 @@ export function validateGeographicRaster(
   if (!parameters) {
     throw new Error(`${id} longitude-latitude rasters need parameters`);
   }
-  validatePackedView(parameters, ['float32'], `${id} parameters`);
+  validateSinglePackedView(parameters, ['float32'], `${id} parameters`);
   if (parameters.length < RASTER_EXTENT_LENGTH) {
     throw new Error(`${id} parameters must contain at least ${RASTER_EXTENT_LENGTH} values`);
   }

@@ -7,7 +7,8 @@ import {
   type CPUHostRowsOptions
 } from '../../analysis-core/operations/compact-host-offsets';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
@@ -411,7 +412,7 @@ export function computeMinimumBoundsOnCPU(input: CPUMinimumBoundsInput): CPUMini
 }
 
 /** CPU minimum bounds twin with no GPU row or hull budget. */
-export class CPUMinimumBoundsOperation extends GPUCPUOperation {
+export class CPUMinimumBoundsOperation extends CPUAnalysisOperation {
   /** Label provenance alongside the incumbent geometry; omission denotes categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: string}>;
   constructor(inputProps: MinimumBoundsOperationProps) {
@@ -448,12 +449,7 @@ export class CPUMinimumBoundsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

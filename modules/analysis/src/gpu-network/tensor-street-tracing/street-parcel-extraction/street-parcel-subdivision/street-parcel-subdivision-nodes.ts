@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../../../analysis-core/kernels/binary-search-wgsl';
 import {
   validateCapacity,

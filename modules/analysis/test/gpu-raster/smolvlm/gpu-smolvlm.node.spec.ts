@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
 import {Buffer, Texture} from '@luma.gl/core';
-import {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {createHash} from 'node:crypto';
 import {afterEach, expect, it} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';

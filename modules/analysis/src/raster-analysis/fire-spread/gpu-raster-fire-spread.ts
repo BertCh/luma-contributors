@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURaster, type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateActiveSetDispatchCapacity} from '../../analysis-core/active-set/gpu-active-set';
 import {MAXIMUM_ACTIVE_SET_ROW_COUNT} from '../../analysis-core/active-set/index';

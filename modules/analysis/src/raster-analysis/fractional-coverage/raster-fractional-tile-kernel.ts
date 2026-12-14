@@ -2,23 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
-import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import type {Device} from '@luma.gl/core/api';
 import {
   isGraphDataView,
   validateGPUStorageBindingByteLength,
   validateMaximumCount,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -44,7 +44,7 @@ export function createRasterFractionalTileNode<Parameters>(
     body: string;
   }
 ): GPUCommandNode<Parameters> {
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(props.invocationCount, 1),
     FRACTIONAL_TILE_WORKGROUP_SIZE,
@@ -75,7 +75,8 @@ if(workgroupIndex>=dispatchWorkgroups){return;}`
 }
 ${props.body}
 }`;
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources: props.bindings.map(binding => ({
       buffer: binding.view,
@@ -113,7 +114,7 @@ ${props.body}
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 /** Checks writable ranges and per-dispatch physical storage usage scopes. @internal */

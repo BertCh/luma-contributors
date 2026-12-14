@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView,
@@ -20,7 +19,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateWGSLIdentifier} from '../../analysis-core/kernels/wgsl-identifiers';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
   validateDisjointWritableViews,
@@ -174,44 +173,59 @@ fn safeNormal(value: vec3f) -> vec3f {
 type PointCloudNamedViews = Readonly<Record<string, GraphDataView | undefined>>;
 type PointCloudDispatchViews = {inputs?: PointCloudNamedViews; outputs: PointCloudNamedViews};
 
-/** Logical separation independent of dispatch. Project packed fields to uint32 metadata chunks
- * of one vector; the shared validator then compares logical ranges across chunk indices, including
- * imported handles sharing a physical buffer. No views, buffers or graph nodes are declared.
+/** Check logical ranges across all chunks, including aliases of the same native buffer.
+ * Read-only inputs may overlap each other. Index the disjoint outputs once so each input
+ * needs at most one binary search, even when all chunks share one allocation.
  */
-export function validatePointCloudLogicalViews(id: string, views: PointCloudNamedViews): void {
-  const fields = Object.entries(views).filter((entry): entry is [string, GraphDataView] =>
-    Boolean(entry[1])
-  );
-  const data: GraphDataView<'uint32'>[] = fields.map(([, view]) => ({
-    ...view,
-    format: 'uint32',
-    byteStride: 4,
-    rowByteLength: 4,
-    length: view.length ? ((view.length - 1) * view.byteStride + view.rowByteLength) / 4 : 0
-  }));
-  const length = data.reduce((total, view) => total + view.length, 0);
-  try {
-    validateDisjointWritableViews(id, {
-      pointCloudFields: new GraphVectorView({
-        id: `${id}-logical-fields`,
-        name: 'logical fields',
-        format: 'uint32',
-        length,
-        valueLength: length,
-        stride: 1,
-        byteStride: 4,
-        rowByteLength: 4,
-        data
-      })
-    });
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    throw new Error(
-      error.message.replace(
-        /pointCloudFields chunk (\d+)/g,
-        (_, index: string) => fields[Number(index)]?.[0] ?? index
-      )
-    );
+export function validatePointCloudLogicalViews(
+  id: string,
+  outputs: PointCloudNamedViews,
+  inputs: Iterable<readonly [string, GraphDataView | undefined]> = []
+): void {
+  type Range = {name: string; start: number; end: number};
+  const rangesByBuffer = new Map<object, Range[]>();
+  const endOffset = (view: GraphDataView) =>
+    view.byteOffset + (view.length - 1) * view.byteStride + view.rowByteLength;
+  for (const [name, view] of Object.entries(outputs)) {
+    if (!view?.length) continue;
+    const buffer = getGraphViewPhysicalBufferIdentity(view);
+    const ranges = rangesByBuffer.get(buffer) ?? [];
+    ranges.push({name, start: view.byteOffset, end: endOffset(view)});
+    rangesByBuffer.set(buffer, ranges);
+  }
+  for (const ranges of rangesByBuffer.values()) {
+    ranges.sort((first, second) => first.start - second.start);
+    for (let index = 1; index < ranges.length; index++) {
+      const previous = ranges[index - 1];
+      const current = ranges[index];
+      validateRequirement(
+        id,
+        previous.end <= current.start,
+        `${previous.name} and ${current.name} logical byte ranges must not overlap`
+      );
+    }
+  }
+  for (const [name, view] of inputs) {
+    if (!view?.length) continue;
+    const ranges = rangesByBuffer.get(getGraphViewPhysicalBufferIdentity(view));
+    if (!ranges) continue;
+    // Find the first output ending after the input begins. Earlier outputs cannot overlap.
+    let lower = 0;
+    let upper = ranges.length;
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      if (ranges[middle].end <= view.byteOffset) lower = middle + 1;
+      else upper = middle;
+    }
+    const output = ranges[lower];
+    if (output && output.start < endOffset(view)) {
+      const input = `input ${name}`;
+      const pair =
+        output.start <= view.byteOffset
+          ? `${output.name} and ${input}`
+          : `${input} and ${output.name}`;
+      validateRequirement(id, false, `${pair} logical byte ranges must not overlap`);
+    }
   }
 }
 
@@ -232,10 +246,7 @@ export function validatePointCloudPackedViews(
         `${id} ${name}`
       );
   }
-  validatePointCloudLogicalViews(id, outputs);
-  for (const [inputName, input] of Object.entries(inputs)) {
-    if (input) validatePointCloudLogicalViews(id, {...outputs, [`input ${inputName}`]: input});
-  }
+  validatePointCloudLogicalViews(id, outputs, Object.entries(inputs));
   for (const dispatch of dispatches) {
     const writableViews = Object.fromEntries(
       Object.entries(dispatch.outputs).filter(([, view]) => view && view.length > 0)
@@ -245,21 +256,17 @@ export function validatePointCloudPackedViews(
     // WebGPU usage scopes forbid a physical buffer being both read-only and writable storage,
     // even when its binding ranges do not intersect. Writable bindings may share disjoint ranges.
     const writableBuffers = new Set(
-      Object.values(writableViews).map(view => getPointCloudBufferIdentity(view!))
+      Object.values(writableViews).map(view => getGraphViewPhysicalBufferIdentity(view!))
     );
     for (const [name, input] of Object.entries(dispatch.inputs ?? {})) {
       if (input)
         validateRequirement(
           id,
-          !writableBuffers.has(getPointCloudBufferIdentity(input)),
+          !writableBuffers.has(getGraphViewPhysicalBufferIdentity(input)),
           `input ${name} and writable outputs must not share a physical storage buffer in one dispatch`
         );
     }
   }
-}
-
-function getPointCloudBufferIdentity(view: GraphDataView) {
-  return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
 }
 
 /** Preflight every derived scratch binding before a contributor declares resources or nodes. */

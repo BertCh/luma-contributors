@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createGPUCopyCommandNode, GPUCommandGraph, GPUReduction} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {expect, it, vi} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -52,19 +54,18 @@ it('composes GPU-resident sampled endpoints and publishes one metric distance or
     device,
     bindScene(graph) {
       lifecycle.push('bind');
-      graph.add(
-        createGPUCopyCommandNode({
-          id: 'record-measurement-encode',
-          compile: () => ({
-            encode() {
-              lifecycle.push('encode');
-            },
-            destroy() {
-              lifecycle.push('close');
-            }
-          })
+      graph.add({
+        type: 'copy',
+        id: 'record-measurement-encode',
+        compile: () => ({
+          encode() {
+            lifecycle.push('encode');
+          },
+          destroy() {
+            lifecycle.push('close');
+          }
         })
-      );
+      } satisfies GPUCommandGraphCopyNode);
       return {
         views: new Map([
           [

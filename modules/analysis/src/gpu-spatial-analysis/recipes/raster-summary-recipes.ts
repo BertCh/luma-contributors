@@ -10,7 +10,7 @@ import {snapshotRecipeRasterMetadata} from './recipe-raster-metadata';
 
 import {getRecipeView as getOrCreateView, validateRecipeBoundary} from './recipe-utils';
 import {getRasterBandViews} from '../../raster-analysis/raster-band-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPURasterNeighborhood} from '@luma.gl/graph/gpu-raster';
 import {GPURasterZonalStatistics} from '../../raster-analysis/raster-zonal-statistics/gpu-raster-zonal-statistics';

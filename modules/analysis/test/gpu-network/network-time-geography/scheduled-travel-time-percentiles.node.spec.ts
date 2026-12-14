@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import * as temporalContext from '../../../src/analysis-core/contracts/temporal-context';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

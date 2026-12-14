@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUMapMatchedEdgeVolumes} from '../../../src/gpu-network/flow-aggregation/gpu-map-matched-edge-volumes';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

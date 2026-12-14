@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {
   validateTerrainBindings,
@@ -9,13 +13,14 @@ import {
 } from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  captureRasterExtremaPyramid,
   getGPURasterExtremaPyramidLayout,
   getRasterExtremaPyramidWGSL,
   createRasterExtremaPyramidNodes,
@@ -28,7 +33,7 @@ import {
   createPublishNode
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateCompactOutput,
@@ -43,6 +48,8 @@ import {
   writeRasterGridParameterValues
 } from '../../analysis-core/contracts/raster-grid';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
@@ -230,10 +237,35 @@ export class GPUTerrainSummits implements GPUCommandNodeProducer {
   /** Layout of the maximum pyramid the search reads (`'cell'` footprint). */
   readonly pyramidLayout: GPURasterExtremaPyramidLayout;
 
-  constructor(props: GPUTerrainSummitsProps) {
-    this.id = props.id ?? 'terrain-summits';
+  constructor(inputProps: GPUTerrainSummitsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-summits', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      cellSizeMode: true,
+      maximumRadiusPixels: true,
+      incompleteNeighborhood: true,
+      parameters: true,
+      pyramid: captureRasterExtremaPyramid,
+      output: {
+        summitMask: true,
+        drop: true,
+        summits: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.summits.status'
+            )
+        },
+        summitDrop: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['radiusClamped'])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const radiusClamped = output.status?.radiusClamped;
     const pixelCount = validateRasterGrid(id, props.grid);

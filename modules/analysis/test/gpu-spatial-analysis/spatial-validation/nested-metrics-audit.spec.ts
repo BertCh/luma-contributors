@@ -3,7 +3,7 @@
 
 import type {ShaderLayout} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createInputBuffer,

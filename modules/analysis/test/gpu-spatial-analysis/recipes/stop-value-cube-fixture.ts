@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUStopValueCubeRecipeProps} from '../../../src/gpu-spatial-analysis/recipes/stop-value-cube-recipe';
 
 type Input = <Format extends 'uint32' | 'uint32x2' | 'float32' | 'float32x2'>(

@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {createGPULocalFrame} from '../../../src/analysis-core/contracts/local-frame';
 import {GPULocalFrameProjection} from '../../../src/gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection';

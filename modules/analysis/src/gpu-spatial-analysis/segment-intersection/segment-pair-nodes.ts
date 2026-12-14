@@ -4,8 +4,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUSegmentIntersection, type GPUSegmentIntersectionProps} from './gpu-segment-intersection';
 

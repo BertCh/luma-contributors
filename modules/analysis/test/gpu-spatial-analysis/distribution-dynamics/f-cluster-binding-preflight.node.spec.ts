@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUClassificationFit} from '../../../src/gpu-spatial-analysis/distribution-dynamics/gpu-classification-fit';
 import {GPULISAMarkov} from '../../../src/gpu-spatial-analysis/distribution-dynamics/gpu-lisa-markov';

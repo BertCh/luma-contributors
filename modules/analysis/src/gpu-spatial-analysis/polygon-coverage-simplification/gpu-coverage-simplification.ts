@@ -13,13 +13,13 @@ import {resolveCoverageSnapGridSize} from '../polygon-coverage-topology/coverage
 import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -323,9 +323,9 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
     if (props.positions.length < 1) {
       throw new Error(`${id} positions must hold at least one vertex`);
     }
-    validatePackedUint32View(props.ringOffsets, `${id} ringOffsets`);
-    validatePackedUint32View(props.polygonOffsets, `${id} polygonOffsets`);
-    validatePackedUint32View(props.featureOffsets, `${id} featureOffsets`);
+    validateAnalysisIndexView(props.ringOffsets, `${id} ringOffsets`);
+    validateAnalysisIndexView(props.polygonOffsets, `${id} polygonOffsets`);
+    validateAnalysisIndexView(props.featureOffsets, `${id} featureOffsets`);
     for (const [name, view] of [
       ['ringOffsets', props.ringOffsets],
       ['polygonOffsets', props.polygonOffsets],
@@ -355,23 +355,23 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
     if (output.positions.length < 1) {
       throw new Error(`${id} output.positions must hold at least one row`);
     }
-    validatePackedUint32View(output.ringOffsets, `${id} output.ringOffsets`);
+    validateAnalysisIndexView(output.ringOffsets, `${id} output.ringOffsets`);
     if (output.ringOffsets.length !== props.ringOffsets.length) {
       throw new Error(`${id} output.ringOffsets length must equal ringOffsets length`);
     }
     const {overflow, requiredCount} = output.status;
-    validatePackedUint32View(overflow, `${id} output.status.overflow`);
+    validateAnalysisIndexView(overflow, `${id} output.status.overflow`);
     if (overflow.length < 1) {
       throw new Error(`${id} output.status.overflow must hold one uint32`);
     }
     if (output.outputMask) {
-      validatePackedUint32View(output.outputMask, `${id} output.outputMask`);
+      validateAnalysisIndexView(output.outputMask, `${id} output.outputMask`);
       if (output.outputMask.length !== props.positions.length) {
         throw new Error(`${id} output.outputMask length must equal positions length`);
       }
     }
     if (output.topologyStatistics) {
-      validatePackedUint32View(output.topologyStatistics, `${id} output.topologyStatistics`);
+      validateAnalysisIndexView(output.topologyStatistics, `${id} output.topologyStatistics`);
       if (output.topologyStatistics.length < TOPOLOGY_STATS_LENGTH) {
         throw new Error(
           `${id} output.topologyStatistics must hold ${TOPOLOGY_STATS_LENGTH} uint32 rows`
@@ -379,19 +379,19 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
       }
     }
     if (requiredCount) {
-      validatePackedUint32View(requiredCount, `${id} output.status.requiredCount`);
+      validateAnalysisIndexView(requiredCount, `${id} output.status.requiredCount`);
       if (requiredCount.length < 1) {
         throw new Error(`${id} output.status.requiredCount must hold one uint32`);
       }
     }
     if (output.status.converged) {
-      validatePackedUint32View(output.status.converged, `${id} output.status.converged`);
+      validateAnalysisIndexView(output.status.converged, `${id} output.status.converged`);
       if (output.status.converged.length < 1) {
         throw new Error(`${id} output.status.converged must hold one uint32`);
       }
     }
     if (output.status.uncertainCount) {
-      validatePackedUint32View(output.status.uncertainCount, `${id} output.status.uncertainCount`);
+      validateAnalysisIndexView(output.status.uncertainCount, `${id} output.status.uncertainCount`);
       if (output.status.uncertainCount.length < 1) {
         throw new Error(`${id} output.status.uncertainCount must hold one uint32`);
       }

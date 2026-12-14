@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -289,7 +290,7 @@ export function computeInequalityOnCPU(input: CPUInequalityInput): CPUInequality
 }
 
 /** CPU twin with no GPU scratch-size or knot-budget limits. Optional outputs stay optional. */
-export class CPUInequalityOperation extends GPUCPUOperation {
+export class CPUInequalityOperation extends CPUAnalysisOperation {
   constructor(inputProps: InequalityOperationProps) {
     const {props, inputs, outputs} = getInequalityOperationPorts(inputProps);
     const id = props.id ?? 'inequality';
@@ -297,12 +298,7 @@ export class CPUInequalityOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const result = computeInequalityOnCPU({
           values: getCPUOperationFloat32Rows(id, inputs, 'values'),

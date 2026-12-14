@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../../analysis-core/operations/contributor-output-declarations';
 import {validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationInt32Rows,
@@ -238,19 +239,14 @@ function createResult(
 }
 
 /** CPU-resident twin of GPUNetworkCirculationOperation. */
-export class CPUNetworkCirculationOperation extends GPUCPUOperation {
+export class CPUNetworkCirculationOperation extends CPUAnalysisOperation {
   constructor(props: NetworkCirculationOperationProps) {
     const {id, nodeCount, edgeCount, maximumIterations, inputs, outputs} =
       getNetworkCirculationOperationPorts(props, false);
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: inputRows}) {
         const capacities = getCPUOperationUint32Rows(id, inputRows, 'capacities');
         validateRequirement(

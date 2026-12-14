@@ -5,10 +5,10 @@
 import type {
   GPUCommandGraph,
   GPUCommandGraphNodeCondition,
-  GPUCommandNode,
-  GraphBufferUse,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferUse as GraphBufferUse,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterCellSizeMode} from '../../analysis-core/contracts/raster-grid';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';

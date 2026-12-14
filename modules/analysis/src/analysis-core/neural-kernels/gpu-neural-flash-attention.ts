@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import type {GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../kernels/construction-snapshot';
 import {validateCapacity, validateRequirement} from '../kernels/gpu-contributor-utils';
 import {getNeuralAttentionNodes, planNeuralAttention} from './neural-attention-wgsl';

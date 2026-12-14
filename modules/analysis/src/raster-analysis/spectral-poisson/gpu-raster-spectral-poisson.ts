@@ -2,15 +2,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  GPU_FFT2D_MAX_DIMENSION,
-  GPU_FFT2D_MIN_DIMENSION,
-  getGPUFFT2DSupport,
-  makeGPUFFT2DStats,
+  MAXIMUM_TRANSFORM_SIDE,
+  MINIMUM_TRANSFORM_SIDE,
+  getAnalysisTransformSupport
+} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
+import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
   GPUCompletenessStatusPort,
@@ -48,9 +50,9 @@ import {
 } from './spectral-poisson-kernels';
 
 /** Published maximum radix-two transform dimension in the periodic route. */
-export const MAXIMUM_RASTER_SPECTRAL_POISSON_PERIODIC_DIMENSION = GPU_FFT2D_MAX_DIMENSION;
+export const MAXIMUM_RASTER_SPECTRAL_POISSON_PERIODIC_DIMENSION = MAXIMUM_TRANSFORM_SIDE;
 /** Mirroring doubles each raster axis before applying the published transform bound. */
-export const MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION = GPU_FFT2D_MAX_DIMENSION / 2;
+export const MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION = MAXIMUM_TRANSFORM_SIDE / 2;
 
 /** The maximum axis term shares the denominator's float32 headroom with alpha and the other axis. */
 const MAXIMUM_LAPLACIAN_AXIS_COEFFICIENT = MAXIMUM_RASTER_SPECTRAL_POISSON_ALPHA;
@@ -161,7 +163,7 @@ export class GPURasterSpectralPoisson implements GPUCommandNodeProducer {
     const maximumDimension = mirrored
       ? MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION
       : MAXIMUM_RASTER_SPECTRAL_POISSON_PERIODIC_DIMENSION;
-    const minimumDimension = mirrored ? GPU_FFT2D_MIN_DIMENSION / 2 : GPU_FFT2D_MIN_DIMENSION;
+    const minimumDimension = mirrored ? MINIMUM_TRANSFORM_SIDE / 2 : MINIMUM_TRANSFORM_SIDE;
     validatePowerOfTwo(id, 'grid.width', grid.width, minimumDimension, maximumDimension);
     validatePowerOfTwo(id, 'grid.height', grid.height, minimumDimension, maximumDimension);
     const cellCount = validateRasterGrid(id, grid);
@@ -299,7 +301,7 @@ export class GPURasterSpectralPoisson implements GPUCommandNodeProducer {
       width * height * Float32Array.BYTES_PER_ELEMENT * 2,
       'reduce grid.width or grid.height'
     );
-    const support = getGPUFFT2DSupport(graph.device, {width, height});
+    const support = getAnalysisTransformSupport(graph.device, {width, height});
     validateRequirement(
       id,
       support.supported,

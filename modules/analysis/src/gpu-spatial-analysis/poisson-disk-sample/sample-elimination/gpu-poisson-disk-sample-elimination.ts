@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUSpatialContext} from '../../../analysis-core/contracts/spatial-context';
 import type {GPUBoundedResultStatusPort} from '../../../analysis-core/contracts/status';
 import {captureConstructionFields} from '../../../analysis-core/kernels/construction-snapshot';

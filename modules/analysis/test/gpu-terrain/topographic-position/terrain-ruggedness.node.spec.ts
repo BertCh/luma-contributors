@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getRasterGridGeoreference} from '../../../src/analysis-core/contracts/raster-grid';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -124,6 +124,21 @@ it('GPUTerrainVectorRuggedness schedules normals and window kernels', () => {
   expect(() => getGPUTerrainVectorRuggednessParameterValues({}, unit, new Float32Array(7))).toThrow(
     /getGPUTerrainVectorRuggednessParameterValues/
   );
+  for (const settings of [{radius: 2 ** 24 + 1}, {zFactor: 1e39}, {zFactor: NaN}]) {
+    const previous = reused.slice();
+    expect(() => getGPUTerrainVectorRuggednessParameterValues(settings, unit, reused)).toThrow(
+      /radius|zFactor/
+    );
+    expect(reused).toEqual(previous);
+  }
+  let reads = 0;
+  const settings = {
+    get radius() {
+      return ++reads;
+    }
+  };
+  expect(getGPUTerrainVectorRuggednessParameterValues(settings, unit)[5]).toBe(1);
+  expect(reads).toBe(1);
   expect(() => getGPUTerrainVectorRuggednessParameterValues({radius: 0}, unit)).toThrow(/radius/);
   expect(() => getGPUTerrainVectorRuggednessParameterValues({radius: 1.5}, unit)).toThrow(/radius/);
 
@@ -170,4 +185,42 @@ it('GPUTerrainVectorRuggedness serves every per-frame radius with the same pipel
     getGPUCommandNodePipelineKeys(build(5))
   );
   device.destroy();
+});
+
+it('both ruggedness windows borrow the original elevation mask and keep the validated output', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const grid = {...GRID};
+    const mask = createTransientView(graph, 'mask', 'uint32', 30);
+    const elevation = {...createBand(graph, 'band', 30), validity: mask};
+    const validity = createTransientView(graph, 'validity', 'uint32', 30);
+    const output = {validity};
+    const settings = {
+      grid,
+      elevation,
+      output,
+      parameters: createTransientView(graph, 'parameters', 'float32', 8),
+      maximumRadius: 2
+    };
+    const scalar = new GPUTerrainRuggedness(settings);
+    const vector = new GPUTerrainVectorRuggedness(settings);
+    expect(() => new GPUTerrainVectorRuggedness({...settings, maximumRadius: 0x7fffffff})).toThrow(
+      /maximumRadius/
+    );
+    grid.height = 1;
+    settings.maximumRadius = 8;
+    output.validity = mask;
+    elevation.validity = validity;
+    for (const contributor of [scalar, vector]) {
+      expect(contributor.props.grid.height).toBe(GRID.height);
+      expect(contributor.props.elevation.validity).toBe(mask);
+      expect(contributor.props.output.validity).toBe(validity);
+    }
+    expect(vector.requiredHalo).toBe(3);
+    expect(scalar.getCommandNodes(graph)).toHaveLength(1);
+    expect(vector.getCommandNodes(graph)).toHaveLength(2);
+  } finally {
+    device.destroy();
+  }
 });

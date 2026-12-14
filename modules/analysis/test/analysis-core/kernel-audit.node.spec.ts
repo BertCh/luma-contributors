@@ -7,11 +7,11 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURasterWindow} from '@luma-contributors/analysis/raster-analysis';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import * as publishedDataframe from '@luma.gl/graph/gpu-dataframe';
-import * as publishedGeospatial from '@luma.gl/graph/geospatial';
+import * as publishedGeospatial from '@luma.gl/graph/gpu-geospatial';
 import * as publishedRaster from '@luma.gl/graph/gpu-raster';
 import {
   ANALYSIS_BARRELS,

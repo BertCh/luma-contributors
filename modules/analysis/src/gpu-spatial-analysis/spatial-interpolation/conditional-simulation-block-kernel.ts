@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/graph-chunk-groups';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -54,7 +54,7 @@ export function createConditionalSimulationBlockNode<Parameters>(
   props.bindings.forEach((binding, index) => {
     parameters[4 + index] = getViewElementOffset(binding.view);
   });
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.id,
     props.invocationCount,
     SIMULATION_BLOCK_WORKGROUP_SIZE,
@@ -83,7 +83,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   ${props.bindings.map((binding, index) => `${binding.name}Offset = getChunkParameter(${4 + index}u);`).join('\n  ')}
   ${props.body}
 }`;
-  return createGPUComputeCommandNode({
+  return {
+    type: 'compute',
     id: props.id,
     condition: props.condition,
     resources: [
@@ -155,5 +156,5 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

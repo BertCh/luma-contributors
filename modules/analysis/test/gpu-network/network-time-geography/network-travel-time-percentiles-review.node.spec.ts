@@ -6,7 +6,7 @@ import {
   GPUCommandGraph,
   gpuGraph,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

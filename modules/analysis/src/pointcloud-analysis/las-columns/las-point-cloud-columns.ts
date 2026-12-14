@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getArrowFixedSizeListValues, getArrowVectorBufferSource} from '@luma.gl/graph/arrow';
+import {getArrowFixedSizeListValues} from '@luma.gl/graph/arrow';
+import {getArrowVectorBufferSource} from '@luma.gl/graph/arrow/adapters';
 import type {LASMesh} from '@loaders.gl/pointclouds/las';
 import {
   DataType,

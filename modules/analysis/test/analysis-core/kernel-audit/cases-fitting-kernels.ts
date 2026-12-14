@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 
 import {
   getAnalysisMaximumRowCount,
@@ -445,7 +445,8 @@ export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
               {source: shared['mask'], destination: output.validity}
             ];
             return [
-              createGPUCopyCommandNode({
+              {
+                type: 'copy',
                 id: 'copy-scenario-results',
                 resources: copies.flatMap(({source, destination}) => [
                   {buffer: source, usage: 'copy-source' as const},
@@ -464,7 +465,7 @@ export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
                     }
                   }
                 })
-              })
+              } satisfies GPUCommandGraphCopyNode
             ];
           }
         })

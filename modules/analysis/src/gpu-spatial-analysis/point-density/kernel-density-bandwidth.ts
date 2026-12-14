@@ -12,10 +12,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   validateSinglePackedView,

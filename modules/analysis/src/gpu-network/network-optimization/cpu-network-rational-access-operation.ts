@@ -7,7 +7,8 @@ import {
   getNetworkOptimizationCPUStatus,
   type NetworkOptimizationCPUStatus
 } from './network-optimization-status';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -253,7 +254,7 @@ function roundEven(value: number): number {
 }
 
 /** CPU rational-access twin; GPU array-size and cycle-count caps are removed. */
-export class CPUNetworkRationalAccessOperation extends GPUCPUOperation {
+export class CPUNetworkRationalAccessOperation extends CPUAnalysisOperation {
   constructor(props: NetworkRationalAccessOperationProps) {
     const id = props.id ?? 'network-rational-access';
     validateCapacity(id, 'originCount', props.originCount);
@@ -270,12 +271,7 @@ export class CPUNetworkRationalAccessOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const input = {
           costs: getCPUOperationFloat32Rows(id, inputs, 'costs'),

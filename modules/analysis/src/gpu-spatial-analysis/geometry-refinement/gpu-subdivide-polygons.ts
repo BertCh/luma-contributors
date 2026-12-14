@@ -14,10 +14,10 @@ import {getRectilinearSubdivisionScratchByteLengths} from './rectilinear-subdivi
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUPolygonGeometryFields} from '../../analysis-core/contracts/index';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
@@ -32,7 +32,7 @@ import {
   validateSinglePackedView,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {GPUScan} from '@luma.gl/graph/gpu-core';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getRectilinearSubdivisionNodes} from './rectilinear-subdivision';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';

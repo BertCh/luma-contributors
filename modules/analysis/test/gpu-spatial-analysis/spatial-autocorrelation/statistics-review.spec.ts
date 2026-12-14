@@ -11,7 +11,7 @@ import {
   getGPUEmergingHotSpotsParameterValues
 } from '../../../src/gpu-spatial-analysis/emerging-hot-spots/index';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPUParameterBuffer,

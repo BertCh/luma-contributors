@@ -3,7 +3,8 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, GPUGather} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {
   createOrdinaryLeastSquaresDesign,
   createOrdinaryLeastSquaresJoinedTableMask

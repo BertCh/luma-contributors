@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {computeBudgetedNetworkDistances} from './network-budgeted-search';
@@ -125,7 +126,7 @@ export function computeNetworkCostMatrixOnCPU(
 }
 
 /** CPU twin; explicit round/local-hop budgets bind, while GPU lane/device limits do not. */
-export class CPUNetworkCostMatrixOperation extends GPUCPUOperation {
+export class CPUNetworkCostMatrixOperation extends CPUAnalysisOperation {
   constructor(props: NetworkCostMatrixOperationProps) {
     props = snapshotNetworkCostMatrixOperationProps(props);
     const id = props.id ?? 'network-cost-matrix';
@@ -140,12 +141,7 @@ export class CPUNetworkCostMatrixOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const topology = {
           offsets: getCPUOperationUint32Rows(id, inputs, 'offsets'),

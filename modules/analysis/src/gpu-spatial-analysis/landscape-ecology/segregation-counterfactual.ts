@@ -5,7 +5,7 @@
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getRecipeView} from '../recipes/expansion-recipe-utils';
 import {RecipeBuilder} from '../recipes/recipe-utils';
 import {validateUrbanLandscapeRecipeViews} from './urban-landscape-recipe-validation';

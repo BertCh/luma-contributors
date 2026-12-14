@@ -11,24 +11,28 @@ import {
 } from './density-execution-plan';
 import {
   createTransientView,
+  type GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {
   GPUConvolution,
-  getGPUConvolutionSupport,
   GPUGridAggregation,
-  GPUGridBinning,
   GPUGroupAggregation,
   GPUHistogram,
-  GPUReduction,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUConvolutionStrategy,
-  type GPUGridBinningBounds,
-  type GraphDataView,
-  type GraphTextureView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUReduction
+} from '@luma.gl/graph/gpu-primitives';
+import {getAnalysisConvolutionSupport} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {GPUGridBinning} from '@luma.gl/graph/gpu-geospatial';
+import {
+  type AnalysisConvolutionStrategy,
+  type AnalysisGridBinningBounds
+} from '../../analysis-core/kernels/analysis-port-types';
 import {GPURasterBufferToTexture} from '@luma.gl/graph/gpu-raster';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   snapshotDensityConstructionProps,
   type DensityConstructionSnapshot
@@ -288,7 +292,7 @@ export type GPUPointDensitySmoothing = {
    * Forwarded to `GPUConvolution` for the dense kernel. Defaults to `'auto'`. Ignored with
    * `separableKernel`, whose 1D passes always run the direct strategy.
    */
-  strategy?: GPUConvolutionStrategy;
+  strategy?: AnalysisConvolutionStrategy;
 };
 
 function getSmoothingKernelViews(
@@ -1163,7 +1167,7 @@ export class GPUPointDensity<
       ]);
     }
     if (smoothing && !smoothing.separableKernel) {
-      const support = getGPUConvolutionSupport(graph.device, {
+      const support = getAnalysisConvolutionSupport(graph.device, {
         width: gridSize[0],
         height: gridSize[1],
         kernelWidth: smoothing.kernelWidth,
@@ -1240,7 +1244,8 @@ export class GPUPointDensity<
             byteOffset: boundsView.byteOffset
           })
         : (boundsView as GraphDataView<'float32x4'>));
-    let bounds: GPUGridBinningBounds = vectorBounds ?? (props.bounds as GPUGridBinningBounds);
+    let bounds: AnalysisGridBinningBounds =
+      vectorBounds ?? (props.bounds as AnalysisGridBinningBounds);
     const counts =
       output.counts ?? createTransientView(graph, `${id}-counts-scratch`, 'uint32', cellCount);
     const sums = needsSums

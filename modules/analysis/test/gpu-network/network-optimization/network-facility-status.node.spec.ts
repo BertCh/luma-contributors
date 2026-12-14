@@ -7,9 +7,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   getViewBindingRange
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUNetworkFacilityOptimization} from '../../../src/gpu-network/network-optimization/gpu-network-facility-optimization';
 import {
@@ -218,7 +218,9 @@ it('checks actual aligned input/output bindings before declaring any facility se
       expect(original.length * 4).toBeLessThanOrEqual(256);
       expect(getViewBindingRange(offsetView).size).toBeGreaterThan(256);
       expect(() => contributor.getCommandNodes(graph)).toThrow(
-        /facility-status input\/output aligned binding range.*limit 256/
+        new RegExp(
+          `facility-status ${field} chunk 0 needs ${getViewBindingRange(offsetView).size} bytes.*limit 256`
+        )
       );
       expect(getWGSLKernelNodeRecord(graph, 'facility-status-initialize')).toBeUndefined();
     } finally {

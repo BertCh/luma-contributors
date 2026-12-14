@@ -1,11 +1,151 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {CommandBuffer, Device} from '@luma.gl/core';
 import {expect, test, vi} from 'vitest';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  type CompiledGPUCommandGraph,
+  GPUCommandGraph,
+  GPUGraphFrameHistory
+} from '@luma.gl/graph/api';
 import {submitGPUCommandGraphWithTimings} from '../../src/computation-record/index';
 import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
+
+test.each([
+  2048, 2049
+])('respects the WebGPU query limit with %i passes plus copies', async count => {
+  const device = createNullWebGPUDevice();
+  vi.spyOn(device.features, 'has').mockImplementation(feature => feature === 'timestamp-query');
+  const createQuerySet = vi.spyOn(device, 'createQuerySet');
+  const nodes = Array.from({length: count}, (_, index) => ({
+    type: index % 2 ? 'compute' : 'render',
+    id: `pass-${index}`
+  }));
+  nodes.push({type: 'copy', id: 'snapshot'});
+  const compiled = {
+    stats: {nodeOrder: nodes.map(node => node.id)},
+    preflight: {nodes},
+    encode: vi.fn(() => ({canReadGPUTimings: true}))
+  };
+  try {
+    const submission = submitGPUCommandGraphWithTimings(
+      device,
+      compiled as unknown as CompiledGPUCommandGraph,
+      {parameters: undefined}
+    );
+    try {
+      expect(compiled.encode).toHaveBeenCalledTimes(1);
+      if (count === 2048) {
+        expect(createQuerySet).toHaveBeenCalledExactlyOnceWith({type: 'timestamp', count: 4096});
+        expect(submission.timestamped).toBe(true);
+      } else {
+        expect(createQuerySet).not.toHaveBeenCalled();
+        expect(submission.timestamped).toBe(false);
+        await expect(submission.readTimings()).resolves.toBeUndefined();
+      }
+    } finally {
+      submission.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+test.each([
+  'encoding',
+  'validation',
+  'success'
+] as const)('checked frame settles history and timing ownership on %s', async stage => {
+  const device = createNullWebGPUDevice();
+  const history = new GPUGraphFrameHistory<number>(device, [], 0);
+  const failure = new Error(`${stage} failed`);
+  const querySet = device.createQuerySet({type: 'timestamp', count: 2});
+  vi.spyOn(device.features, 'has').mockImplementation(feature => feature === 'timestamp-query');
+  vi.spyOn(device, 'createQuerySet').mockReturnValue(querySet);
+  const submitChecked = vi.fn(async (commands: CommandBuffer) => {
+    if (stage === 'validation') throw failure;
+    device.submit(commands);
+  });
+  Object.assign(device, {submitChecked});
+  const graph = new GPUCommandGraph(device);
+  graph.addCopyPass({
+    id: 'record-history',
+    requiresFrame: true,
+    compile: () => ({
+      encode: ({frame, commandEncoder}) => {
+        if (!frame) throw new Error('Missing graph frame');
+        expect(frame.commandEncoder).toBe(commandEncoder);
+        expect(commandEncoder).not.toBe(device.commandEncoder);
+        expect(commandEncoder.getTimeProfilingQuerySet()).toBe(querySet);
+        history.beginFrame(frame, 1);
+        if (stage === 'encoding') throw failure;
+      }
+    })
+  });
+  const compiled = graph.compile();
+  try {
+    const pending = submitGPUCommandGraphWithTimings(
+      device,
+      compiled,
+      {parameters: undefined},
+      {checked: true}
+    );
+    expect(history.previousState).toBe(0);
+    if (stage === 'success') {
+      const submission = await pending;
+      expect(history.previousState).toBe(1);
+      expect(querySet.destroyed).toBe(false);
+      // Copy-only graphs do not write timestamp pairs.
+      await expect(submission.readTimings()).resolves.toBeUndefined();
+    } else {
+      await expect(pending).rejects.toBe(failure);
+      expect(history.previousState).toBe(0);
+    }
+    expect(submitChecked).toHaveBeenCalledTimes(stage === 'encoding' ? 0 : 1);
+    expect(querySet.destroyed).toBe(true);
+    expect(device.commandEncoder.destroyed).toBe(false);
+    expect(() => history.invalidate()).not.toThrow();
+  } finally {
+    compiled.destroy();
+    if (!querySet.destroyed) querySet.destroy();
+    device.destroy();
+  }
+});
+
+test('overlapping rejected frames retry every live query set on the next timed submission', async () => {
+  const device = createNullWebGPUDevice();
+  vi.spyOn(device.features, 'has').mockImplementation(feature => feature === 'timestamp-query');
+  const rejectedQueries = [0, 1].map(() => {
+    const querySet = device.createQuerySet({type: 'timestamp', count: 2});
+    vi.spyOn(querySet, 'destroy').mockImplementationOnce(() => {
+      throw new Error('cleanup refused');
+    });
+    return querySet;
+  });
+  vi.spyOn(device, 'createQuerySet')
+    .mockReturnValueOnce(rejectedQueries[0])
+    .mockReturnValueOnce(rejectedQueries[1]);
+  const failure = new Error('queue rejected submission');
+  Object.assign(device, {submitChecked: vi.fn().mockRejectedValue(failure)});
+  const graph = new GPUCommandGraph(device);
+  graph.addCopyPass({id: 'copy', compile: () => ({encode() {}})});
+  const compiled = graph.compile();
+  try {
+    const pending = rejectedQueries.map(() =>
+      submitGPUCommandGraphWithTimings(device, compiled, {parameters: undefined}, {checked: true})
+    );
+    for (const submission of pending) {
+      await expect(submission).rejects.toMatchObject({cause: failure});
+    }
+    expect(rejectedQueries.map(querySet => querySet.destroyed)).toEqual([false, false]);
+    submitGPUCommandGraphWithTimings(device, compiled, {parameters: undefined}).destroy();
+    expect(rejectedQueries.map(querySet => querySet.destroyed)).toEqual([true, true]);
+  } finally {
+    compiled.destroy();
+    for (const querySet of rejectedQueries) if (!querySet.destroyed) querySet.destroy();
+    device.destroy();
+  }
+});
 
 test('DPC-127: the timestamp query set is destroyed when encoder creation throws', () => {
   let destroyCount = 0;

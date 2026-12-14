@@ -10,11 +10,11 @@ import {
 } from '../../analysis-core/graph-support/geometry-storage-validation';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {snapshotSegmentSnapConstruction} from './segment-snap-construction';
 import {
   resolveGPUSpatialContext,
@@ -506,7 +506,7 @@ fn scaledProductQuotient(value: f32, scale: f32, first: f32, second: f32) -> f32
   return getScaledQuotient(value * scaling.fract, first, second, scaling.exp);
 }
 fn reference(vertex: u32) -> vec2f { return vec2f(references[referencesOffset + vertex * 2u], references[referencesOffset + vertex * 2u + 1u]); }
-fn finitePoint(value: vec2f) -> bool { return all((bitcast<vec2u>(value) & vec2u(0x7f800000u)) != vec2u(0x7f800000u)); }
+fn finitePoint(value: vec2f) -> bool { return all((bitcast<vec2u>(value) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u)); }
 fn pointDistance(first: vec2f, second: vec2f) -> f32 {
   let difference = first - second;
   let magnitude = max(abs(difference.x), abs(difference.y));

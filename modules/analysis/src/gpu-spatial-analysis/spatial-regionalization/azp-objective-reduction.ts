@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 
 /** Matches the existing objective pair tree; each dispatch covers 256 pairs per workgroup. */
 const AZP_OBJECTIVE_REDUCTION_WORKGROUP_SIZE = 256;
@@ -34,13 +34,14 @@ export function createAZPObjectiveReductionNode<Parameters>(
     format: 'float32',
     length: outputCount
   });
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     'GPUAZPRegions',
     outputCount,
     AZP_OBJECTIVE_REDUCTION_WORKGROUP_SIZE,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources: [
       {buffer: input, usage: 'storage-read'},
@@ -78,7 +79,7 @@ export function createAZPObjectiveReductionNode<Parameters>(
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 const AZP_OBJECTIVE_REDUCTION_WGSL = /* wgsl */ `

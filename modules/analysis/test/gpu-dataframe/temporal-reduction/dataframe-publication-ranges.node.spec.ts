@@ -5,8 +5,8 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';

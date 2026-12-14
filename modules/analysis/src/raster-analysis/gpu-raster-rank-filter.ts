@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
+import {
+  validateRasterStorageBindings,
+  validateRasterBandConversionDispatch
+} from './raster-grid/raster-storage-preflight';
 import {
   validateCapacity,
-  validateFiniteNumber,
+  validateRequirement,
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../analysis-core/kernels/gpu-contributor-utils';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getRasterBandViews,
@@ -21,7 +24,8 @@ import {
   snapshotRasterBand,
   snapshotRasterGrid,
   validateRasterOption,
-  validateRasterTextureBand,
+  validateRasterInputBand,
+  canReuseRasterBufferBand,
   validateRasterBandBelongsToGraph
 } from './raster-band-utils';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
@@ -32,9 +36,10 @@ import {
   validateRasterExpansionBand,
   validateRasterExpansionViews
 } from './raster-expansion-utils';
+import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
 import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
-/** Largest footprint radius; each cell insertion-sorts (2 radius + 1) squared values in private memory. */
+/** Interior quantiles insertion-sort up to (2 radius + 1) squared values in private memory. */
 const MAXIMUM_RADIUS = 8;
 
 /** Caller-owned dense outputs of {@link GPURasterRankFilter}. */
@@ -80,12 +85,12 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
       'noDataPolicy',
       'output'
     ]);
-    const props = {
+    const props = Object.freeze({
       ...captured,
-      input: snapshotRasterBand(captured.input),
+      input: Object.freeze(snapshotRasterBand(captured.input)),
       grid: snapshotRasterGrid(captured.grid),
       output: captureConstructionFields(captured.output, ['values', 'validity', 'changed'])
-    };
+    });
     this.id = props.id ?? 'raster-rank-filter';
     validateRasterOption(this.id, 'borderMode', props.borderMode ?? 'clamp', ['clamp', 'nodata']);
     validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'propagate', [
@@ -93,8 +98,8 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
       'ignore'
     ]);
     this.props = props;
-    validateRasterTextureBand(this.id, props.input, props.grid);
     validateRasterExpansionBand(this.id, 'input', props.input);
+    validateRasterInputBand(this.id, props.input, props.grid);
     validateRasterExpansionPorts(
       this.id,
       props,
@@ -116,7 +121,12 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
     }
     validateCapacity(this.id, 'radius', props.radius, 0, MAXIMUM_RADIUS);
     this.requiredHalo = props.radius;
-    validateFiniteNumber(this.id, 'quantile', props.quantile ?? 0.5, 0, 1);
+    const quantile = props.quantile ?? 0.5;
+    validateRequirement(
+      this.id,
+      Number.isFinite(quantile) && quantile >= 0 && quantile <= 1,
+      'quantile must be a finite number in [0, 1]'
+    );
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -140,7 +150,22 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
       ...getRasterBandViews(props.input),
       ...Object.values(output)
     ]);
-    const source = getRasterBufferBandNodes(graph, id, props.input, grid, true);
+    if (!canReuseRasterBufferBand(props.input)) {
+      validateRasterBandConversionDispatch(id, 'input', graph.device.limits, props.input, grid);
+    }
+    const source = getRasterBufferBandNodes(graph, id, props.input, grid, 'reuse-canonical');
+    const quantile = props.quantile ?? 0.5;
+    // Endpoint ranks need one running value. Match the stable sort's first minimum and last maximum.
+    const endpoint = quantile === 0 || quantile === 1;
+    const accumulate = endpoint
+      ? `if (sampleCount == 0u || value ${quantile === 0 ? '<' : '>='} extremum) { extremum = value; }`
+      : `var insertion = sampleCount;
+  loop { if (insertion == 0u || samples[insertion-1u] <= value) { break; } samples[insertion] = samples[insertion-1u]; insertion--; }
+  samples[insertion] = value;`;
+    const selected = endpoint
+      ? 'extremum'
+      : `samples[${getRankIndexWGSL(quantile, (2 * props.radius + 1) ** 2)}]`;
+    const missingSample = props.noDataPolicy === 'ignore' ? 'continue;' : 'valid = false; break;';
     return [
       ...source.nodes,
       createWGSLKernelNode(graph, {
@@ -163,27 +188,56 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
               ]
             : [])
         ],
-        body: `var samples: array<f32, ${(2 * props.radius + 1) ** 2}>; var sampleCount = 0u;
-var valid = sourceValidity[sourceValidityOffset + index] != 0u;
-for (var rowOffset = -${props.radius}; rowOffset <= ${props.radius}; rowOffset++) {
+        declarations: IS_FINITE_VALUE_WGSL,
+        body: `${endpoint ? 'var extremum = 0.0;' : `var samples: array<f32, ${(2 * props.radius + 1) ** 2}>;`}
+var sampleCount = 0u;
+var valid = sourceValidity[sourceValidityOffset + index] != 0u && isFiniteValue(source[sourceOffset + index]);
+for (var rowOffset = -${props.radius}; rowOffset <= ${props.radius} && valid; rowOffset++) {
  for (var columnOffset = -${props.radius}; columnOffset <= ${props.radius}; columnOffset++) {
   var column = i32(index % ${grid.width}u) + columnOffset; var row = i32(index / ${grid.width}u) + rowOffset;
   if (column < 0 || row < 0 || column >= ${grid.width} || row >= ${grid.height}) {
-   ${props.borderMode === 'nodata' ? `${props.noDataPolicy === 'ignore' ? '' : 'valid = false;'} continue;` : `column = clamp(column, 0, ${grid.width - 1}); row = clamp(row, 0, ${grid.height - 1});`}
+   ${props.borderMode === 'nodata' ? missingSample : `column = clamp(column, 0, ${grid.width - 1}); row = clamp(row, 0, ${grid.height - 1});`}
   }
   let sampleIndex = u32(row) * ${grid.width}u + u32(column);
-  if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u) { ${props.noDataPolicy === 'ignore' ? '' : 'valid = false;'} continue; }
-  let value = source[sourceOffset + sampleIndex]; var insertion = sampleCount;
-  loop { if (insertion == 0u || samples[insertion-1u] <= value) { break; } samples[insertion] = samples[insertion-1u]; insertion--; }
-  samples[insertion] = value; sampleCount++;
+  let value = source[sourceOffset + sampleIndex];
+  if (sourceValidity[sourceValidityOffset + sampleIndex] == 0u || !isFiniteValue(value)) { ${missingSample} }
+  ${accumulate}
+  sampleCount++;
  }
 }
 valid = valid && sampleCount > 0u;
 var result = bitcast<f32>(0x7fc00000u | (index & 0u));
-if (valid) { result = samples[min(u32(floor(${(props.quantile ?? 0.5).toFixed(9)} * f32(sampleCount))), sampleCount-1u)]; }
+if (valid) { result = ${selected}; }
 values[valuesOffset+index] = result; validity[validityOffset+index] = u32(valid);
 ${output.changed ? 'changed[changedOffset+index] = u32(valid && result != source[sourceOffset+index]);' : ''}`
       })
     ];
   }
+}
+
+/**
+ * Match Math.floor(quantile * count) without rounding a boundary up in float32.
+ * For each possible count, rank / count is a lower bound on the quantile. The largest
+ * such bound gives all the same ranks by integer division, except when binary64
+ * multiplication itself rounds inconsistently at a tie (e.g. 3/11 times 11 and 55).
+ * Emit only those exceptions. Products are bounded by 289 squared.
+ */
+function getRankIndexWGSL(quantile: number, maximumCount: number): string {
+  let numerator = 0;
+  let denominator = 1;
+  for (let count = 1; count <= maximumCount; count++) {
+    const rank = Math.floor(quantile * count);
+    if (rank * denominator > numerator * count) {
+      numerator = rank;
+      denominator = count;
+    }
+  }
+  let expression = `sampleCount * ${numerator}u / ${denominator}u`;
+  for (let count = 1; count <= maximumCount; count++) {
+    const rank = Math.floor(quantile * count);
+    if (rank !== Math.floor((numerator * count) / denominator)) {
+      expression = `select(${expression}, ${rank}u, sampleCount == ${count}u)`;
+    }
+  }
+  return expression;
 }

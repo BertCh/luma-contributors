@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from './terrain-output';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {MAXIMUM_GATED_ITERATIONS} from '../../analysis-core/kernels/iteration-gate/index';
 import type {GPUIterationStatusPort} from '../../analysis-core/contracts/status';
@@ -20,7 +24,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -32,6 +36,8 @@ import {
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -202,10 +208,28 @@ export class GPUTerrainHeightAboveDrainage implements GPUCommandNodeProducer {
   /** Upper bound including raster canonicalization and iteration status publication. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUTerrainHeightAboveDrainageProps) {
-    this.id = props.id ?? 'terrain-height-above-drainage';
+  constructor(inputProps: GPUTerrainHeightAboveDrainageProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-height-above-drainage', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      flowDirections: true,
+      flowFractions: true,
+      directionEncoding: true,
+      streams: true,
+      output: {
+        heightAboveDrainage: true,
+        drainageCells: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'iterationCount',
+            'converged',
+            'iterationLimitReached'
+          ])
+      },
+      maximumIterations: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     const maximumIterations = props.maximumIterations ?? (props.flowFractions ? 128 : 32);

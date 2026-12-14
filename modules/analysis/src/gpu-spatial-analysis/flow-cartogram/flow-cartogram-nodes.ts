@@ -4,14 +4,12 @@
 
 import {
   createTransientView,
-  GPUFFT2D,
-  makeGPUFFT2DStats,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Buffer} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUFFT2D, makeGPUFFT2DStats, GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {Buffer} from '@luma.gl/core/api';
 import {createFlowAreaNodes} from './flow-cartogram-area-nodes';
 import {
   createFlowAreaTotalNodes,

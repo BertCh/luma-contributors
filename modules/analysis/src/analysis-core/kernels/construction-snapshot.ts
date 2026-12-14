@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUTemporalContext} from '../contracts/temporal-context';
 import type {GPUSpatialContext, GPUSpatialFrame} from '../contracts/spatial-context';
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {type AnalysisValidationIdentity, validateRequirement} from './analysis-validation-error';
 
 const constructionSpatialContextSnapshots = new WeakSet<GPUSpatialContext>();
@@ -44,6 +49,66 @@ function copyConstructionFields<Props extends object>(
     if (value !== undefined || field in props) entries.push([field, value]);
   }
   return Object.freeze(Object.fromEntries(entries));
+}
+
+// A contributor can accept disjoint geometry or storage layouts. Include the fields of
+// every alternative, while retaining the original union in the captured result.
+type ConstructionKeys<RecordType> = RecordType extends unknown ? keyof RecordType & string : never;
+type ConstructionValue<RecordType, Key> = RecordType extends unknown
+  ? Key extends keyof RecordType
+    ? NonNullable<RecordType[Key]>
+    : never
+  : never;
+
+type ConstructionRule<Value> =
+  | true
+  | ((value: Value, id: string) => Value)
+  | ([Value] extends [object] ? ConstructionRules<Value> : never);
+
+type ConstructionRules<RecordType, Omitted extends string = never> = {
+  [Key in Exclude<ConstructionKeys<RecordType>, Omitted>]-?: ConstructionRule<
+    ConstructionValue<RecordType, Key>
+  >;
+};
+
+/**
+ * Capture the complete declared configuration before validation. A true leaf borrows a graph
+ * resource or copies a scalar. Nested rules copy port maps. Functions handle domain-specific
+ * records such as grids and arrays of columns. Only the rule keys are enumerated.
+ * @internal
+ */
+export function captureContributorProps<Props extends {id?: string}>(
+  input: Props,
+  defaultId: string,
+  fields: NoInfer<ConstructionRules<Props, 'id'>>
+): {id: string; props: Readonly<Props>} {
+  const suppliedId = input.id;
+  const id = suppliedId ?? defaultId;
+  const captured = captureRecord(input, fields as RecordRules, id, {suppliedId});
+  return {id, props: captured as Readonly<Props>};
+}
+
+type RecordRules = {
+  [field: string]: true | RecordRules | ((value: unknown, id: string) => unknown);
+};
+
+function captureRecord(
+  input: object,
+  rules: RecordRules,
+  id: string,
+  root?: {suppliedId: string | undefined}
+): object {
+  const keys = Object.keys(rules);
+  if (root) keys.unshift('id');
+  const source = input as Record<string, unknown>;
+  return copyConstructionFields(source, keys, key => {
+    if (root && key === 'id') return root.suppliedId;
+    const value = source[key];
+    const rule = rules[key];
+    if (value === undefined || value === null || rule === true) return value;
+    if (typeof rule === 'function') return rule(value, id);
+    return typeof value === 'object' ? captureRecord(value, rule, id) : value;
+  });
 }
 
 /** @internal Capture and freeze a tuple's selected fields, preserving property presence and value identity. */
@@ -617,4 +682,39 @@ export function snapshotConstructionSpatialContext(context: GPUSpatialContext): 
   });
   constructionSpatialContextSnapshots.add(resolved);
   return resolved;
+}
+
+/** Capture temporal metadata, including calendar steps, without copying any live data. @internal */
+export function snapshotConstructionTemporalContext(
+  context: GPUTemporalContext
+): GPUTemporalContext {
+  const captured = captureConstructionFields(context, [
+    'unit',
+    'epoch',
+    'encoding',
+    'timeZone',
+    'axis'
+  ]);
+  const axis = captured.axis;
+  // Preserve invalid declarations for the named temporal-context validator to reject.
+  if (!axis || typeof axis !== 'object') return captured;
+  const capturedKind = captureConstructionFields(axis, ['kind']);
+  const kind = capturedKind.kind;
+  if (kind !== 'regular' && kind !== 'irregular') return captured;
+  if (kind === 'irregular') return Object.freeze({...captured, axis: Object.freeze({kind})});
+  const capturedStep = captureConstructionFields(
+    axis as Extract<GPUTemporalContext['axis'], {kind: 'regular'}>,
+    ['step']
+  );
+  const step = capturedStep.step;
+  return Object.freeze({
+    ...captured,
+    axis: Object.freeze({
+      kind,
+      step:
+        step && typeof step === 'object'
+          ? captureConstructionFields(step, ['calendarUnit', 'interval'])
+          : step
+    })
+  });
 }

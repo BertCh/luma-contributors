@@ -5,13 +5,13 @@
 import {createClassificationKernelNode as createWGSLKernelNode} from './classification-kernel-node';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
 
@@ -160,7 +160,7 @@ export function getClassBreaksDispatchWGSL<Parameters>(
     activeExpression: string;
   }
 ): string {
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(props.invocationCount, 1),
     props.workgroupSize,

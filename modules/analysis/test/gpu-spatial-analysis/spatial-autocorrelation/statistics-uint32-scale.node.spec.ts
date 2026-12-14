@@ -6,8 +6,8 @@ import {
   getViewBindingRange,
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {
   GPUHotSpotAnalysis,

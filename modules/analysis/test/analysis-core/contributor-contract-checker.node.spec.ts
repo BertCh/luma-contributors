@@ -769,7 +769,7 @@ describe('contributor contract checker', () => {
       true
     ],
     [
-      "import {GPU_FFT2D_MAX_DIMENSION as limit} from '@luma.gl/graph/gpu-core'; export const ANALYSIS_LIMIT = (limit);",
+      "import {MAXIMUM_TRANSFORM_SIDE as limit} from '../../src/analysis-core/kernels/analysis-spectral-limits'; export const ANALYSIS_LIMIT = (limit);",
       false
     ]
   ] as const)('round 1 [B10] retains originating names and namespace identity: %s', (text, violation) => {
@@ -840,9 +840,9 @@ describe('contributor contract checker', () => {
     const directory = createFixture({
       [CONTRIBUTOR_PATH]: `
       import type {Device} from '@luma.gl/core';
-      import {GPU_FFT2D_MAX_DIMENSION} from '@luma.gl/graph/gpu-core';
+      import {MAXIMUM_TRANSFORM_SIDE} from '../../src/analysis-core/kernels/analysis-spectral-limits';
       export type FixtureDevice = Device;
-      export const MAXIMUM_SPECTRAL_DIMENSION = GPU_FFT2D_MAX_DIMENSION;
+      export const MAXIMUM_SPECTRAL_DIMENSION = MAXIMUM_TRANSFORM_SIDE;
     `
     });
     expect(runChecker(directory, '--rule', 'luma-reexport').exitCode).toBe(0);
@@ -2100,7 +2100,7 @@ fs.readdirSync = function(directory, ...arguments_) {
       (_, index) => `class Stage${index} extends ${index === 0 ? 'Base' : `Stage${index - 1}`} {}`
     ).join('\n');
     const directory = createFixture({
-      [basePath]: `import type {GPUCommandNodeProducer as Producer} from '@luma.gl/graph/gpu-core';
+      [basePath]: `import type {GPUCommandGraphNodeProducer as Producer} from '@luma.gl/graph/api';
         export class Base implements Producer {getCommandNodes() {return [];}}`,
       [`${SOURCE_ROOT}/analysis-core/fixture/barrel.ts`]: `
         export {Base as PublicBase} from './base';`,
@@ -2629,7 +2629,7 @@ fs.readdirSync = function(directory, ...arguments_) {
 
 describe('storage binding preflight audit', () => {
   const declaration = (body: string, extra = '') => `
-    import {createTransientView as scratch} from '@luma.gl/graph/gpu-core';
+    import {createTransientView as scratch} from '@luma.gl/graph/api';
     import {validateGPUStorageBindingByteLength as checkBytes} from '../kernels/gpu-contributor-utils';
     export class GPUFixture implements GPUCommandNodeProducer {
       getCommandNodes(graph) {${body}}

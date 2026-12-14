@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUDataFrameQueryParameters} from '@luma.gl/graph/gpu-dataframe';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
@@ -24,10 +24,13 @@ for (const scene of dataframeFixture.cases) {
     requireTestDevice(device);
     const frame = createParityDataFrame(device, scene);
     const graph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device);
-    const compiled = createParityDataFrameQuery(frame).select(['category', 'score']).compile(graph);
+    const query = createParityDataFrameQuery(frame).select(['category', 'score']);
+    graph.add(query, {id: 'query'});
+    const result = graph.getContribution('query', query);
+    const compiled = graph.compile();
     const batches = getDataFrameBatches(scene);
     try {
-      expect(compiled.table.batches.map(batch => batch.numRows)).toEqual(
+      expect(result.table.batches.map(batch => batch.numRows)).toEqual(
         batches.map(batch => batch.length)
       );
       // GPUDataFrame's projections preserve every source value and explicit validity sidecar.
@@ -66,17 +69,11 @@ for (const scene of dataframeFixture.cases) {
       for (let encoding = 0; encoding < 2; encoding++) {
         for (const [frameIndex, parameters] of scene.frames.entries()) {
           const commandEncoder = device.createCommandEncoder();
-          compiled.encode(commandEncoder, {maximumCategory: parameters.bound});
+          compiled.encode(commandEncoder, {parameters: {maximumCategory: parameters.bound}});
           device.submit(commandEncoder.finish());
-          await compareDataFrameSelection(
-            'GPUDataFrameQuery',
-            scene,
-            frameIndex,
-            encoding,
-            compiled
-          );
-          const scores = await readDataFrameVector(compiled.table.gpuVectors['score']);
-          const validity = await readDataFrameVector(compiled.validity.score!);
+          await compareDataFrameSelection('GPUDataFrameQuery', scene, frameIndex, encoding, result);
+          const scores = await readDataFrameVector(result.table.gpuVectors['score']);
+          const validity = await readDataFrameVector(result.validity.score!);
           for (const [batchIndex, batch] of batches.entries()) {
             const label = `${scene.name}/frame=${frameIndex}/encoding=${encoding}/batch=${batchIndex}`;
             // All fixture products/additions are dyadic and representable, so E is stronger than S.

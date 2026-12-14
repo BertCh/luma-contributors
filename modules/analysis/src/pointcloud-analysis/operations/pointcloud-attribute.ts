@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type VertexList} from '@luma.gl/graph/gpu-data';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type VertexList} from '@luma.gl/graph/api';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 export type PointCloudAttributeFormat = 'float32' | 'float32x2' | 'float32x3' | 'float32x4';

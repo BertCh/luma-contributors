@@ -6,7 +6,7 @@ import {prepareNullableArrowTimeFixture} from './nullable-arrow-time-fixture';
 import {makeGPUTimeVectorFromPreparedArrowColumn} from '../../../src/analysis-core/graph-support/arrow-analytics-time-upload';
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/index';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

@@ -6,7 +6,7 @@ import {
   CPU_SPACE_TIME_HAWKES_DEFAULT_MAXIMUM_ITERATIONS
 } from '../../../src/gpu-spatial-analysis/space-time-hawkes/cpu-space-time-hawkes-operation';
 import {getSquareInput, evaluateSquare, expectSquareFit} from './hawkes-finite-window-w5-fixture';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUSpaceTimeHawkes} from '../../../src/gpu-spatial-analysis/space-time-hawkes/gpu-space-time-hawkes';
 import {
   recordWGSLKernelNodes,

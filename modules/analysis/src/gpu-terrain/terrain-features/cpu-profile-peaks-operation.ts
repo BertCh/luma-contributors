@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -226,7 +227,7 @@ function validateProfileOptions(id: string, options: CPUProfilePeaksOptions): vo
 }
 
 /** CPU twin with the same suppression budget and separate capacity/candidate status. */
-export class CPUProfilePeaksOperation extends GPUCPUOperation {
+export class CPUProfilePeaksOperation extends CPUAnalysisOperation {
   constructor(props: ProfilePeaksOperationProps) {
     props = snapshotProfilePeaksOperationProps(props);
     const operation = new GPUProfilePeaksOperation(props);
@@ -249,12 +250,7 @@ export class CPUProfilePeaksOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const values = getCPUOperationFloat32Rows(id, inputs, 'values');
         if (values.length !== props.sampleCount)

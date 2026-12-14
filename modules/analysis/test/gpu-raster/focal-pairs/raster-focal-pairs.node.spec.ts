@@ -5,7 +5,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {
   GPURasterFocalPairs,

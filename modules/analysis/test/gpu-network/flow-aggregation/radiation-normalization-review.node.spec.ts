@@ -11,7 +11,7 @@ import type {
   GPURadiationFlowModel,
   GPURadiationFlowModelNormalization
 } from '../../../src/gpu-network/flow-aggregation/gpu-radiation-flow-model';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {constructNetworkOperationContributor} from '../../utils/network-operation-test-utils';
 
 function makeCPUVector(format: GPUCPUVector['format'], values: Float32Array): GPUCPUVector {

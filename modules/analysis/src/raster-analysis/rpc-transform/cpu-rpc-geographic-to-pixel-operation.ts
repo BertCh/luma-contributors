@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -79,7 +79,7 @@ function projectRPCGroundRows(
 }
 
 /** Named mixed-graph adapter for the CPU forward camera transform. */
-export class CPURPCGeographicToPixelOperation extends GPUCPUOperation {
+export class CPURPCGeographicToPixelOperation extends CPUAnalysisOperation {
   constructor(inputProps: CPURPCGeographicToPixelOperationProps) {
     const props = captureConstructionFields(inputProps, [
       'id',
@@ -110,8 +110,8 @@ export class CPURPCGeographicToPixelOperation extends GPUCPUOperation {
       id,
       inputs: {ground},
       outputs: {
-        [output.lineSample]: gpuGraph.vector('float32x2', {length: pointCount}),
-        [output.validity]: gpuGraph.vector('uint32', {length: pointCount})
+        [output.lineSample]: {type: 'vector', format: 'float32x2', length: pointCount},
+        [output.validity]: {type: 'vector', format: 'uint32', length: pointCount}
       },
       execute({inputs}) {
         const grounds = getCPUOperationFloat32Rows(id, inputs, 'ground', 'float32x3');

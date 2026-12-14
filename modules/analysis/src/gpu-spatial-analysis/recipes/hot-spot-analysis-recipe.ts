@@ -10,8 +10,8 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUClassBreaks, GPUColorScale} from '../../dataframe-analysis/column-classification/index';
 import type {
   GPUClassBreaksProps,
@@ -1002,7 +1002,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
       }
       studyArea = {...studyArea, ...prepared};
       coverContext = getPointInPolygonContainmentContext(preparation.spatialContext);
-      stages.push({stage: 'study-area-preparation', status: prepared.status});
+      stages.push({stage: 'study-area-preparation', status: preparation.props.output.status});
     }
     builder.add(
       new GPUCellCover({

@@ -5,8 +5,8 @@
 import {
   getViewBindingRange,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {

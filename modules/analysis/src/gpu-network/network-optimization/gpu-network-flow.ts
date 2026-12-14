@@ -7,13 +7,12 @@ import {
   validateNetworkOptimizationInputOutputBuffers
 } from './network-optimization-bindings';
 
-import {getViewBindingRange} from '@luma.gl/graph/gpu-core';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUInvalidStatusPort,
   GPUIterationStatusPort
@@ -39,8 +38,7 @@ import {
   validateCapacity,
   validateCommandNodeBudget,
   validateSinglePackedView,
-  validateRequirement,
-  validateGPUStorageBindingByteLength
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   captureConstructionFields,
@@ -421,37 +419,19 @@ export class GPUNetworkFlow implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id} = this;
-    for (const [index, view] of [
-      props.edges,
-      props.capacities,
-      props.costs,
-      props.parameters,
-      ...(props.topology ? getGPUNetworkTopologyViews(props.topology) : []),
-      ...getFlowOutputViews(props.output)
-    ].entries()) {
-      if (view)
-        validateGPUStorageBindingByteLength(
-          graph.device,
-          id,
-          `view ${index} aligned binding range`,
-          getViewBindingRange(view).size,
-          'reduce the view length or its alignment prefix'
-        );
-    }
-    validateNetworkOptimizationBindings(
-      graph,
-      id,
-      Object.fromEntries(
-        [
-          props.edges,
-          props.capacities,
-          props.costs,
-          props.parameters,
-          ...(props.topology ? getGPUNetworkTopologyViews(props.topology) : []),
-          ...getFlowOutputViews(props.output)
-        ].map((view, index) => [`view ${index}`, view])
+    validateNetworkOptimizationBindings(graph, id, {
+      edges: props.edges,
+      capacities: props.capacities,
+      costs: props.costs,
+      parameters: props.parameters,
+      'topology.offsets': props.topology?.offsets,
+      'topology.neighbors': props.topology?.neighbors,
+      'topology.weights': props.topology?.weights,
+      'topology.nodePositions': props.topology?.nodePositions,
+      ...Object.fromEntries(
+        getFlowOutputViews(props.output).map((view, index) => [`output ${index}`, view])
       )
-    );
+    });
     if (this.pathSchedule && this.pathSchedule.maximumIterations > 0) {
       validateNetworkFlowPathDecompositionBindings(
         graph,

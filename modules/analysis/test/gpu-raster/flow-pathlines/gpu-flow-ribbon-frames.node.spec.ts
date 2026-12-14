@@ -6,10 +6,10 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode,
-  type GraphBufferUsage
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUsage
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -65,7 +65,10 @@ function expectVector(actual: ArrayLike<number>, expected: readonly number[]) {
   });
 }
 
-function getNodeViews(node: GPUCommandNode | undefined, usage: GraphBufferUsage): GraphDataView[] {
+function getNodeViews(
+  node: GPUCommandNode | undefined,
+  usage: GPUGraphBufferUsage
+): GraphDataView[] {
   return (node?.resources ?? []).flatMap(resource =>
     resource.usage === usage && 'buffer' in resource && resource.buffer instanceof GraphDataView
       ? [resource.buffer]

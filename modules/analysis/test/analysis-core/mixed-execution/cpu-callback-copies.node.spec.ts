@@ -1,11 +1,42 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUGraph, GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUData, CPUVector} from '@luma.gl/graph/gpu-data';
+import {createRequire} from 'node:module';
+import {CPUData, CPUVector, GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
 import {expect, it, vi} from 'vitest';
 import {getCPUOperationFloat32Rows} from '../../../src/analysis-core/operations/cpu-operation-rows';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+
+it('lets a CommonJS graph configure a CPU operation from the ESM analysis module', async () => {
+  const consumer: typeof import('@luma.gl/graph/api') = createRequire(import.meta.url)(
+    '@luma.gl/graph/api'
+  );
+  const graph = new consumer.GPUGraph();
+  const twin = new CPUAnalysisOperation({
+    id: 'mixed-format',
+    inputs: {},
+    outputs: {result: gpuGraph.vector('uint32', {length: 1})},
+    execute: () => ({result: Uint32Array.of(42)})
+  });
+  graph.add(consumer.cpuCallback, twin);
+  const device = createNullWebGPUDevice();
+  try {
+    const compiled = graph.compile<Record<string, CPUVector>>(device, {
+      outputs: ['result'],
+      outputLocations: {result: 'cpu'}
+    });
+    try {
+      const outputs = await compiled.run({});
+      const chunk = outputs['result'].data[0];
+      expect(new Uint32Array(chunk.buffer, chunk.byteOffset, 1)[0]).toBe(42);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 it.each([
   1, 2
@@ -31,7 +62,7 @@ it.each([
   );
   let called = false;
   graph.add(
-    new GPUCPUOperation({
+    new CPUAnalysisOperation({
       id: 'cpu-copy-probe',
       inputs: {values: 'values'},
       outputs: {result: gpuGraph.vector('float32', {length: chunkCount * 2})},

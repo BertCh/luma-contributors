@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 
-import {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {
   getGPURasterExtremaPyramidLayout,
   makeGPURasterBand,

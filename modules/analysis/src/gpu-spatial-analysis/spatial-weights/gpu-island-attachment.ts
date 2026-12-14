@@ -28,12 +28,12 @@ import {
 import {
   createTransientView,
   getViewBindingRange,
-  doGraphDataViewsOverlap,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -504,7 +504,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       for (let second = first + 1; second < outputs.length; second++) {
         validateRequirement(
           this.id,
-          !doGraphDataViewsOverlap(outputs[first], outputs[second]),
+          !analysisViewsOverlap(outputs[first], outputs[second]),
           'output writable byte ranges must not overlap'
         );
       }

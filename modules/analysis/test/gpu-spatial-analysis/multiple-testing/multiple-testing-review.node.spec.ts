@@ -7,9 +7,9 @@ import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   CPUMultipleTestingAdjustmentOperation,

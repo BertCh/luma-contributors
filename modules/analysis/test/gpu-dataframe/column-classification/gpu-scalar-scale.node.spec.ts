@@ -5,8 +5,7 @@
 import {createRequire} from 'node:module';
 import {existsSync, readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
-import {runInNewContext} from 'node:vm';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {scaleLinear, scaleLog, scalePoint, scaleSqrt} from 'd3-scale';
 import {expect, it} from 'vitest';
 import {
@@ -31,10 +30,8 @@ import {scalarScaleFixtures} from './scalar-scale-fixtures';
 
 it('checks scalar fixtures against the pinned d3-scale oracle', () => {
   const require = createRequire(import.meta.url);
-  const requireKepler = createRequire(require.resolve('@kepler.gl/constants'));
-  expect(require.resolve('d3-scale')).toBe(requireKepler.resolve('d3-scale'));
   // d3-scale does not export package.json; walk up from its resolved entry point.
-  let packageDirectory = dirname(requireKepler.resolve('d3-scale'));
+  let packageDirectory = dirname(require.resolve('d3-scale'));
   while (!existsSync(join(packageDirectory, 'package.json'))) {
     packageDirectory = dirname(packageDirectory);
   }
@@ -69,33 +66,6 @@ it('checks scalar fixtures against the pinned d3-scale oracle', () => {
         );
       }
     });
-  }
-});
-
-it('matches the installed native fixed-height inversion accessor independently', () => {
-  const require = createRequire(import.meta.url);
-  const source = readFileSync(
-    join(dirname(require.resolve('@kepler.gl/layers')), 'base-layer.js'),
-    'utf8'
-  );
-  const functionSource = source.match(
-    /function getVisChannelScale\(scale, domain, range, fixed, invert\) \{[\s\S]*?return applyInvert\(scaleFunc\);\s*\}/
-  )?.[0];
-  expect(functionSource).toBeDefined();
-  // Execute the installed native method; these fixtures use plain domains, not zoom stops.
-  const getNativeScale = runInNewContext(`(${functionSource})`, {
-    _constants: {SCALE_FUNC: {linear: scaleLinear}},
-    _utils: {isDomainQuantile: () => false, isDomainStops: () => false}
-  });
-  for (const fixture of scalarScaleFixtures.filter(entry => entry.controls.invert)) {
-    const native = getNativeScale('sqrt', fixture.controls.domain, [1, 99], true, true);
-    for (const [index, value] of fixture.values.entries()) {
-      const expected = fixture.expected[index];
-      if (value === null || expected === null) continue;
-      expect(Math.abs(Math.fround(native(value)) - expected), fixture.name).toBeLessThanOrEqual(
-        2e-6 * Math.max(1, Math.abs(expected))
-      );
-    }
   }
 });
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {transpileModule, ModuleKind, ScriptTarget} from 'typescript';
 import {entries as networkEntries} from '../../../../../website/src/catalog/entries/network-routing-access';
@@ -93,12 +94,16 @@ it.each([
     const javascript = transpileModule(source, {
       compilerOptions: {target: ScriptTarget.ES2022, module: ModuleKind.ESNext}
     }).outputText;
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     new Function(...Object.keys(bindings), javascript)(...Object.values(bindings));
-    expect(add).toHaveBeenCalledTimes(1);
-    const contributor = add.mock.calls[0][0] as
-      | GPUNetworkFacilityOptimization
-      | GPUNetworkRationalAccess;
+    // graph.add also receives each command lowered from the contributor.
+    const contributors = add.mock.calls.flatMap(([entry]) =>
+      entry instanceof GPUNetworkFacilityOptimization || entry instanceof GPUNetworkRationalAccess
+        ? [entry]
+        : []
+    );
+    expect(contributors).toHaveLength(1);
+    const [contributor] = contributors;
     expect(contributor.props.output.summary).toBe(summary);
     if (contributor instanceof GPUNetworkFacilityOptimization)
       expect(contributor.props.facilityCount).toBe(8);

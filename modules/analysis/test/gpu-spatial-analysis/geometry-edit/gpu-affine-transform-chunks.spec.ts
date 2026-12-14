@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPUAffineTransform,
@@ -20,8 +20,15 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 
-for (const geometryType of ['global', 'lines', 'polygons', 'points'] as const) {
-  const perFeature = geometryType !== 'global';
+for (const geometryType of [
+  'global',
+  'lines',
+  'polygons',
+  'points',
+  'singletons',
+  'point-center'
+] as const) {
+  const perFeature = geometryType !== 'global' && geometryType !== 'point-center';
   it(`affine ${geometryType} matches packed rows and a closed form`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
@@ -41,9 +48,17 @@ for (const geometryType of ['global', 'lines', 'polygons', 'points'] as const) {
     };
     const settings = input(
       'settings',
-      perFeature
-        ? new Float32Array([2, 0, 0, 3, 4, -5, -1, 0, 0, 2, 10, 2])
-        : getGPUAffineTransformParameterValues({scale: [2, 3], translate: [4, -5], origin: [1, -1]})
+      geometryType === 'singletons'
+        ? new Float32Array(Array.from({length: 7}, (_, row) => [1, 0, 0, -1, row, -row]).flat())
+        : geometryType === 'point-center'
+          ? getGPUAffineTransformParameterValues({scale: 4, origin: 'center', translate: [1, -1]})
+          : perFeature
+            ? new Float32Array([2, 0, 0, 3, 4, -5, -1, 0, 0, 2, 10, 2])
+            : getGPUAffineTransformParameterValues({
+                scale: [2, 3],
+                translate: [4, -5],
+                origin: [1, -1]
+              })
     ) as GraphDataView<'float32'>;
     const lineOffsets = input(
       'line-offsets',
@@ -114,9 +129,17 @@ for (const geometryType of ['global', 'lines', 'polygons', 'points'] as const) {
                     }
                   : geometryType === 'points'
                     ? {geometryType: 'points' as const, featureOffsets: lineOffsets}
-                    : {lineOffsets})
+                    : geometryType === 'singletons'
+                      ? {geometryType: 'points' as const}
+                      : {lineOffsets})
               }
-            : {parameters: settings}),
+            : geometryType === 'point-center'
+              ? {
+                  geometryType: 'points' as const,
+                  parameters: settings,
+                  origins: ['center'] as const
+                }
+              : {parameters: settings}),
           output: {
             positions:
               routeIndex === 0
@@ -143,6 +166,8 @@ for (const geometryType of ['global', 'lines', 'polygons', 'points'] as const) {
         const expected = Array.from({length: 7}, (_, row) => {
           const x = source[2 * row];
           const y = source[2 * row + 1];
+          if (geometryType === 'singletons') return [x + row, -y - row];
+          if (geometryType === 'point-center') return [x + 1, y - 1];
           return perFeature
             ? row < 3
               ? [2 * x + 4, 3 * y - 5]

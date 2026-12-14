@@ -3,15 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {getAnalysisConvolutionSupport} from '../../analysis-core/kernels/analysis-spectral-limits';
 import {
-  getGPUConvolutionSupport,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -449,7 +449,7 @@ export class GPUDepthTerrainAnchor implements GPUCommandNodeProducer {
       // normalizes the taps; convolution binds the overlapping central slice.
       const radius = Math.min(correctionRadius, (axis === 'horizontal' ? width : height) - 1);
       const tapCount = 2 * radius + 1;
-      const support = getGPUConvolutionSupport(device, {
+      const support = getAnalysisConvolutionSupport(device, {
         width,
         height,
         kernelWidth: axis === 'horizontal' ? tapCount : 1,

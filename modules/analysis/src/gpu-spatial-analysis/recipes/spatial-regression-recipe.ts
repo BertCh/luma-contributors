@@ -6,7 +6,7 @@ import {
   validateRequirement,
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {
   createWeightsLossNodes,
   getWeightsLossSources,
@@ -18,10 +18,10 @@ import {addPreparedRecipe, writeRecipeParameters} from './prepared-recipe';
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUInferenceMetadata,
   GPUSpatialContext,

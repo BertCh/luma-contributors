@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {GPU_FFT2D_MAX_DIMENSION, GPU_FFT2D_MIN_DIMENSION} from '@luma.gl/graph/gpu-core';
+import {
+  MAXIMUM_TRANSFORM_SIDE,
+  MINIMUM_TRANSFORM_SIDE
+} from '../../analysis-core/kernels/analysis-spectral-limits';
 import {
   validateFiniteNumber,
   validatePowerOfTwo,
@@ -14,8 +17,8 @@ import {validateParameterTarget} from '../../raster-analysis/raster-band-utils';
 export const GPU_FLOW_CARTOGRAM_PARAMETER_LENGTH = 8;
 export const FLOW_CARTOGRAM_ID = 'flow-cartogram';
 // Even reflection doubles both axes of the published radix-2 transform.
-export const MINIMUM_FLOW_CARTOGRAM_GRID_SIDE = GPU_FFT2D_MIN_DIMENSION;
-export const MAXIMUM_FLOW_CARTOGRAM_GRID_SIDE = GPU_FFT2D_MAX_DIMENSION / 2;
+export const MINIMUM_FLOW_CARTOGRAM_GRID_SIDE = MINIMUM_TRANSFORM_SIDE;
+export const MAXIMUM_FLOW_CARTOGRAM_GRID_SIDE = MAXIMUM_TRANSFORM_SIDE / 2;
 // Keep a relative density floor away from zero before division in the velocity field.
 export const MINIMUM_FLOW_CARTOGRAM_RELATIVE_DENSITY = 1 / 1024;
 // Keep coordinates in a useful float32 range relative to cell sizes, with bounded aspect ratio.

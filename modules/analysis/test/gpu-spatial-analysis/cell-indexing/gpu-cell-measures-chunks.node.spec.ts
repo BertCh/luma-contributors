@@ -4,7 +4,11 @@
 
 import {WGSL_RESERVED_WORDS} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {addCellChunkNodes} from '../cell-topology/gpu-cell-chunks.test-utils';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WGSLShaderAssembler} from '@luma.gl/shaders';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {GPUS2CellMeasures} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-cell-measures';

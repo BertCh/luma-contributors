@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GraphDataView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/contracts/network-topology';
 

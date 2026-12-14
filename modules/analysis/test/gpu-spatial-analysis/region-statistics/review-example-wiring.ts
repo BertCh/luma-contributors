@@ -9,7 +9,7 @@ import showcaseLasso from '../../../../../examples/deck/spatial-analysis-showcas
 import explorerSegregation from '../../../../../examples/deck/spatial-analysis-explorer/modes/segregation-mode.ts?raw';
 import showcaseSegregation from '../../../../../examples/deck/spatial-analysis-showcase/src/scenes/statistics/segregation.compute.ts?raw';
 import {Buffer, type Device} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUPickRegionMask} from '../../../src/gpu-spatial-analysis/region-statistics/gpu-pick-region-mask';
 import {GPURegionMask} from '../../../src/gpu-spatial-analysis/region-statistics/gpu-region-mask';

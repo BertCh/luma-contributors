@@ -5,10 +5,10 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import type {VertexFormat} from '@luma.gl/core';
 import {describe, expect, it} from 'vitest';
 import type {GPUCellTable} from '../../../src/gpu-spatial-analysis/cell-aggregation/cell-table';

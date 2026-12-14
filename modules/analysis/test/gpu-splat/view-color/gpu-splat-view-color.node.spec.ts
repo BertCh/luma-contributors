@@ -4,7 +4,7 @@
 
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {
   GPUSplatViewColor,

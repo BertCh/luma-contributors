@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getRasterGridGeoreference} from '../../../src/analysis-core/contracts/raster-grid';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -267,4 +267,64 @@ it('GPUTerrainWeissLandforms composes position, slope, statistics, and classific
       output: {standardizedPosition: createTransientView(graph, 'short-std', 'float32', 30)}
     })
   ).toThrow(/two values per pixel/);
+});
+
+it('keeps TPI shader radii, planes and borrowed elevation aligned with the declared halo', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const grid = {...GRID};
+    const elevation = {
+      ...createBand(graph, 'band', 30),
+      validity: createTransientView(graph, 'mask', 'uint32', 30)
+    };
+    const values = elevation.storage.values;
+    const scales = [{radius: 3, innerRadius: 1}];
+    const output = {maximumDeviation: createTransientView(graph, 'maximum', 'float32', 30)};
+    const settings = {grid, elevation, scales, output};
+    const maximum = output.maximumDeviation;
+    const contributor = new GPUTerrainTopographicPosition(settings);
+    grid.width = 100;
+    scales[0].radius = 8;
+    scales.push({radius: 4, innerRadius: 2});
+    elevation.storage.values = maximum;
+    output.maximumDeviation = values;
+    expect(contributor.requiredHalo).toBe(3);
+    expect(contributor.props.scales).toEqual([{radius: 3, innerRadius: 1}]);
+    expect(contributor.props.output.maximumDeviation).toBe(maximum);
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes[0].id).toBe('terrain-topographic-position-summed-area-quantize');
+    expect(getParsedKernelSources(nodes).get('terrain-topographic-position-evaluate')).toContain(
+      'vec2<i32>(3i, 1i)'
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('TPI and Weiss reject overflowing coordinate sums and unrepresentable table constants at construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const common = {
+      grid: GRID,
+      elevation: createBand(graph, 'band', 30),
+      output: {validity: createTransientView(graph, 'valid', 'uint32', 30)}
+    };
+    const parameters = createTransientView(graph, 'settings', 'float32', 8);
+    for (const [radius, quantum, error] of [
+      [0x7fffffff - 4, 1, /scales.radius.*2147483642/],
+      [2, 2 ** 128, /quantum/],
+      [2, 2 ** -128, /quantum/]
+    ] as const) {
+      expect(
+        () => new GPUTerrainTopographicPosition({...common, scales: [{radius}], quantum})
+      ).toThrow(error);
+      expect(
+        () => new GPUTerrainWeissLandforms({...common, parameters, largeScale: {radius}, quantum})
+      ).toThrow(error);
+    }
+  } finally {
+    device.destroy();
+  }
 });

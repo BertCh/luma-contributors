@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export * from './command-definitions/index';
 export * from './operations/index';
 export * from './voxel-merge/index';
 export {GPUPointCloudSurfacesOperation} from './operation-forms/index';

@@ -48,7 +48,7 @@ it.each([
 });
 
 import {vi} from 'vitest';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {createCollapsedClearanceReviewCase} from '../geometry-predicates/multipart-review-fixtures';
 it.each([
   false,

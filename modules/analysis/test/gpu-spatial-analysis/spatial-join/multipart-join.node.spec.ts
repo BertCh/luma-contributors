@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {entries as geometryProcessingEntries} from '../../../../../website/src/catalog/entries/geometry-processing';
@@ -71,7 +72,7 @@ for (const backend of ['zonal', 'group'] as const)
       candidateCapacity: 8
     };
     const nodes: unknown[] = [];
-    const add = vi.spyOn(graph, 'add').mockImplementation(source => {
+    const add = spyOnGraphEntries(graph).mockImplementation(source => {
       if (Array.isArray(source)) nodes.push(...source);
       else if ('getCommandNodes' in source) nodes.push(...source.getCommandNodes(graph));
     });

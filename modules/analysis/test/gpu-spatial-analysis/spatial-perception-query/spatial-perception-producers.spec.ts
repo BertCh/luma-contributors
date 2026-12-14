@@ -4,8 +4,8 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {packGPUPoseRecord} from '../../../src/analysis-core/contracts/camera-geometry';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

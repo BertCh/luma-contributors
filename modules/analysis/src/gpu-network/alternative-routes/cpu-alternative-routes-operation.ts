@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -179,7 +180,7 @@ export function computeAlternativeRoutesOnCPU(
 }
 
 /** CPU twin retaining explicit search budgets; output dimensions remain caller-owned. */
-export class CPUAlternativeRoutesOperation extends GPUCPUOperation {
+export class CPUAlternativeRoutesOperation extends CPUAnalysisOperation {
   constructor(props: AlternativeRoutesOperationProps) {
     props = snapshotAlternativeRoutesOperationProps(props);
     const id = props.id ?? 'alternative-routes';
@@ -203,12 +204,7 @@ export class CPUAlternativeRoutesOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const topology = {
           offsets: getCPUOperationUint32Rows(id, inputs, 'offsets'),

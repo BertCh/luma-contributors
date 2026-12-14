@@ -3,8 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GeoArrowBuilder, type GeoArrowGeometryWriter} from '@loaders.gl/core/geoarrow';
-import {Buffer} from '@luma.gl/core';
-import type {GraphBufferHandle, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import type {
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {Field, RecordBatch, Schema, Struct, Table, makeData} from 'apache-arrow';
 import {
   readPackedBuffer,

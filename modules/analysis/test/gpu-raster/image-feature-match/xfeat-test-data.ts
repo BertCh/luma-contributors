@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getPhilox4x32} from '../../../src/analysis-core/kernels/philox-random';
 import type {ImageFeatureMatchOperationProps} from '../../../src/raster-analysis/image-feature-match/gpu-image-feature-match-operation';
 import type {

@@ -13,7 +13,7 @@ import {
   type CostDistanceOperationProps
 } from '../../../src/raster-analysis/cost-distance/gpu-cost-distance-operation';
 import {getGPUCostDistanceParameterValues} from '../../../src/raster-analysis/cost-distance/gpu-cost-distance';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 
 const grid = makeGPURasterMetadata({width: 4, height: 1});
 const parameters = getGPUCostDistanceParameterValues({}, grid);

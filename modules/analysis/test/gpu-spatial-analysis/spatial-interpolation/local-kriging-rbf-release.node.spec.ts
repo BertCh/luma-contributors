@@ -5,10 +5,10 @@ import {
   createTransientView,
   GPUCommandGraph,
   type GPUCommandGraphComputeExecutable,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {afterAll, expect, it} from 'vitest';
 import {
   getWGSLKernelNodeRecord,

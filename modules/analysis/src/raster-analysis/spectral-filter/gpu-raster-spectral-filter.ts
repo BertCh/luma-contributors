@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUFFT2D, makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUFFT2D,
-  GPU_FFT2D_MIN_DIMENSION,
-  GPU_FFT2D_MAX_DIMENSION,
-  getGPUFFT2DSupport,
-  makeGPUFFT2DStats,
+  MINIMUM_TRANSFORM_SIDE,
+  MAXIMUM_TRANSFORM_SIDE,
+  getAnalysisTransformSupport
+} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUInvalidStatusPort} from '../../analysis-core/contracts/status';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/status';
@@ -48,7 +49,7 @@ import {
 } from './gpu-raster-spectral-filter-parameters';
 
 /** Published radix-two transform bound; each complex field must fit one storage binding. */
-export const MAXIMUM_RASTER_SPECTRAL_FILTER_DIMENSION = GPU_FFT2D_MAX_DIMENSION;
+export const MAXIMUM_RASTER_SPECTRAL_FILTER_DIMENSION = MAXIMUM_TRANSFORM_SIDE;
 /** Calibration and float nodata are encoded in finite float32 shader literals. */
 const MAXIMUM_RASTER_METADATA_FLOAT32_VALUE = 3.4028234663852886e38;
 /** Integer nodata must retain the exact raw uint32 or sint32 storage representation. */
@@ -102,7 +103,7 @@ export class GPURasterSpectralFilter implements GPUCommandNodeProducer {
         id,
         name,
         dimension,
-        GPU_FFT2D_MIN_DIMENSION,
+        MINIMUM_TRANSFORM_SIDE,
         MAXIMUM_RASTER_SPECTRAL_FILTER_DIMENSION
       );
     }
@@ -247,7 +248,7 @@ export class GPURasterSpectralFilter implements GPUCommandNodeProducer {
       count * 8,
       'reduce grid.width or grid.height'
     );
-    const support = getGPUFFT2DSupport(graph.device, {width, height});
+    const support = getAnalysisTransformSupport(graph.device, {width, height});
     validateRequirement(
       id,
       support.supported,

@@ -4,7 +4,7 @@
 
 import {type Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUColumnCorrelation} from '../../../src/dataframe-analysis/column-components/gpu-column-correlation';
@@ -18,8 +18,7 @@ import {
   createInputBuffer,
   createOutputBuffer,
   readFloat32,
-  readUint32,
-  submitGraph
+  readUint32
 } from '../../utils/gpu-contributor-test-utils';
 import {
   type ColumnScene,
@@ -211,9 +210,14 @@ function createFixture(
     }
     const compiled = graph.compile();
     return {
-      async run(replayMask?: Uint32Array) {
-        if (replayMask) maskBuffer?.[1].write(replayMask);
-        submitGraph(device, compiled, undefined);
+      async run(replay: {mask?: Uint32Array; values?: Buffer} = {}) {
+        if (replay.mask) maskBuffer?.[1].write(replay.mask);
+        const encoder = device.createCommandEncoder();
+        compiled.encode(encoder, {
+          parameters: undefined,
+          buffers: replay.values ? {values: replay.values} : undefined
+        });
+        device.submit(encoder.finish());
         const scoreWords = await readFloat32(scoresBuffer, rowCount * componentCount + 2);
         expect(scoreWords.slice(0, 2)).toEqual([81, 82]);
         if (rowCount === 0) {
@@ -341,7 +345,7 @@ it('matches NumPy covariance, eigenpairs and scores; rewrites results across mas
 
     const mask = new Uint32Array(NUMPY_SCENE.values.length);
     mask.fill(1, 0, 4);
-    const replay = await fixture.run(mask);
+    const replay = await fixture.run({mask});
     expectPearson({...NUMPY_SCENE, mask}, replay);
     expectCompleteCaseFit({...NUMPY_SCENE, mask}, replay);
     expect(replay.status).toEqual({
@@ -353,7 +357,7 @@ it('matches NumPy covariance, eigenpairs and scores; rewrites results across mas
     });
     expectClose(replay.loadings, new Array(16).fill(NaN));
     expectClose(replay.explainedVarianceRatio, new Array(4).fill(NaN));
-    expect(await fixture.run(NUMPY_SCENE.mask)).toEqual(result);
+    expect(await fixture.run({mask: NUMPY_SCENE.mask})).toEqual(result);
   } finally {
     fixture.destroy();
   }
@@ -474,7 +478,7 @@ it('preserves a small mixed-sign mean in the public mean and in scores', async (
   }
 });
 
-it('feeds score vectors directly into k-means and keeps masked rows in their input positions', async () => {
+it('feeds PCA scores directly into k-means across input rebindings and keeps masked rows in place', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene: ColumnScene = {
@@ -485,10 +489,27 @@ it('feeds score vectors directly into k-means and keeps masked rows in their inp
   const fixture = createFixture(device, scene, 2, undefined, true);
   try {
     const result = await fixture.run();
+    expectPearson(scene, result);
     expectCompleteCaseFit(scene, result);
     expect(result.labels).toEqual([0, 1, 0xffffffff, 0, 1]);
     expect(result.validity).toEqual([1, 1, 0, 1, 1]);
     expect(result.sourceRows).toEqual([0, 1, 2, 3, 4]);
+
+    // Replace only the physical values buffer. Both statistics must see the new
+    // values, and clustering must consume the new scores without a host copy.
+    const changed = {...scene, values: Float32Array.of(5, 2, 1, 6, 99, 0, 1, 6, 5, 2)};
+    const replacement = createInputBuffer(device, changed.values);
+    try {
+      const rebound = await fixture.run({values: replacement});
+      expectPearson(changed, rebound);
+      expectCompleteCaseFit(changed, rebound);
+      expect(rebound.status.complete).toBe(1);
+      expect(rebound.labels).toEqual([0, 1, 0xffffffff, 1, 0]);
+      expect(await fixture.run({values: replacement})).toEqual(rebound);
+      expect(await fixture.run()).toEqual(result);
+    } finally {
+      replacement.destroy();
+    }
   } finally {
     fixture.destroy();
   }

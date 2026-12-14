@@ -9,7 +9,7 @@ import {
   VECCHIA_MARGINAL_EXPECTED
 } from './vecchia-marginal-expectations';
 import {expect, expectTypeOf, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   buildVecchiaConditioningSets,

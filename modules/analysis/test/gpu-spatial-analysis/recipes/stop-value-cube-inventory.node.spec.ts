@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {addStopValueCubeRecipe} from '../../../src/gpu-spatial-analysis/index';
 import {getGPUAnalysisOperator} from '@luma-contributors/analysis/catalog';

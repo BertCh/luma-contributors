@@ -5,14 +5,14 @@
 import {resolveKernelShapeName} from '../shared/kernel-shape-name';
 import {
   createTransientView,
-  GPUReduction,
-  GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getGPUGridIndexMaximumCellCount,
@@ -596,7 +596,7 @@ export class GPUAdaptiveBandwidthKernelDensity<
 const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SUPPORT_FACTOR: f32 = ${supportFactor};
 ${domainConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}${ADAPTIVE_PARAMETER_VALIDITY_WGSL}
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}${ADAPTIVE_PARAMETER_VALIDITY_WGSL}
 ${getKernelValueWGSL(kernel)}`;
     const getScan = getDensityNeighborScanWGSL;
 
@@ -615,7 +615,7 @@ ${getKernelValueWGSL(kernel)}`;
         ],
         invocationCount: pointCount,
         declarations: `${domainConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}`,
         body: getAdaptivePointWeightsWGSL(Boolean(weights), Boolean(mask))
       }),
       ...new GPUReduction({

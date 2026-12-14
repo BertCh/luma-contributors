@@ -5,9 +5,9 @@
 import {createContributorTransientView} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateSinglePackedView,
   validateRequirement
@@ -130,11 +130,13 @@ ${getFlowDirectionCodeWGSL(directionEncoding)}
 
 fn getFlowReceiver(cell: u32, code: u32) -> u32 {
   if (code == 0u || code > 128u || (code & (code - 1u)) != 0u) { return NO_CELL; }
-  var columnOffsets = array<i32, 8>(1, 1, 0, -1, -1, -1, 0, 1);
-  var rowOffsets = array<i32, 8>(0, 1, 1, 1, 0, -1, -1, -1);
-  let direction = firstTrailingBit(code);
-  let column = i32(cell % GRID_WIDTH) + columnOffsets[direction];
-  let row = i32(cell / GRID_WIDTH) + rowOffsets[direction];
+  // Decode the one-hot ESRI word directly, without dynamically indexed local arrays.
+  let east = (code & (128u | 1u | 2u)) != 0u;
+  let west = (code & (8u | 16u | 32u)) != 0u;
+  let south = (code & (2u | 4u | 8u)) != 0u;
+  let north = (code & (32u | 64u | 128u)) != 0u;
+  let column = i32(cell % GRID_WIDTH) + select(0, 1, east) - select(0, 1, west);
+  let row = i32(cell / GRID_WIDTH) + select(0, 1, south) - select(0, 1, north);
   if (column < 0 || row < 0 || column >= i32(GRID_WIDTH) || row >= i32(GRID_HEIGHT)) {
     return NO_CELL;
   }

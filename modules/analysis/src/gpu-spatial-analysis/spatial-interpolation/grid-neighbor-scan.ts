@@ -52,8 +52,8 @@ export function getRingScanWGSL(visitSample: string): string {
     let highColumn = i32(columnHigh);
     let lowRow = i32(rowLow);
     let highRow = i32(rowHigh);
-    let centerColumn = clamp(i32(getCoordinate(centerPoint.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH)), lowColumn, highColumn);
-    let centerRow = clamp(i32(getCoordinate(centerPoint.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT)), lowRow, highRow);
+    let centerColumn = clamp(i32(getAnalysisGridCoordinate(centerPoint.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH)), lowColumn, highColumn);
+    let centerRow = clamp(i32(getAnalysisGridCoordinate(centerPoint.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT)), lowRow, highRow);
     let lastRing = max(max(centerColumn - lowColumn, highColumn - centerColumn), max(centerRow - lowRow, highRow - centerRow));
     for (var ring = 0; ring <= lastRing; ring++) {
       let ringColumnLow = max(centerColumn - ring, lowColumn);
@@ -119,8 +119,8 @@ export function getWrappedRectangleScanWGSL(visitSample: string): string {
         let intervalMinimum = rawBox.minimum.x + shift;
         let intervalMaximum = rawBox.maximum.x + shift;
         if (intervalMaximum < DOMAIN_MIN.x || intervalMinimum > DOMAIN_MAX.x) { continue; }
-        let first = getCoordinate(max(intervalMinimum, DOMAIN_MIN.x), DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
-        let last = getCoordinate(min(intervalMaximum, DOMAIN_MAX.x), DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
+        let first = getAnalysisGridCoordinate(max(intervalMinimum, DOMAIN_MIN.x), DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
+        let last = getAnalysisGridCoordinate(min(intervalMaximum, DOMAIN_MAX.x), DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
         let firstColumn = max(nextColumn, first - min(first, 1u));
         let lastColumn = min(columnHigh, min(last + 1u, INDEX_WIDTH - 1u));
         if (firstColumn > lastColumn) { continue; }

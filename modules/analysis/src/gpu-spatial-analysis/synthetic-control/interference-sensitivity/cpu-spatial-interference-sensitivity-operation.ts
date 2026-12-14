@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -121,7 +121,7 @@ function fitSpatialInterferenceSensitivityOnCPU(
 }
 
 /** CPU twin with the same named inputs, outputs and count layout as the GPU operation. */
-export class CPUSpatialInterferenceSensitivityOperation extends GPUCPUOperation {
+export class CPUSpatialInterferenceSensitivityOperation extends CPUAnalysisOperation {
   readonly inference = SPATIAL_DIFFERENCE_IN_DIFFERENCES_INFERENCE;
 
   constructor(props: SpatialInterferenceSensitivityOperationProps) {
@@ -139,7 +139,7 @@ export class CPUSpatialInterferenceSensitivityOperation extends GPUCPUOperation 
       outputs: Object.fromEntries(
         outputs.map(([, descriptor]) => [
           descriptor.value,
-          gpuGraph.vector(descriptor.format, {length: descriptor.length})
+          {type: 'vector', format: descriptor.format, length: descriptor.length}
         ])
       ),
       execute({inputs}) {

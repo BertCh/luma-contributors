@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
-import {Texture} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {Texture} from '@luma.gl/core/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCapacity,

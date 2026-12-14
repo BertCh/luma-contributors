@@ -4,9 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUReduction,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {Texture} from '@luma.gl/core';
 import {expect, it, vi} from 'vitest';
 import {

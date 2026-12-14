@@ -14,9 +14,9 @@ import {
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUScan,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createLinePrefixNode,
   createSegmentizeCountNode,

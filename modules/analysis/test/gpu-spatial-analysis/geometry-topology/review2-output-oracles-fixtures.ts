@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUOffsetCurveComponents} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-offset-curve-components';
 import {createPolygonizeDanglePruningNodes} from '../../../src/gpu-spatial-analysis/geometry-topology/polygonize-dangle-pruning';
 import type {OracleAllocate} from './noding-polygonize-output-oracles-fixtures';

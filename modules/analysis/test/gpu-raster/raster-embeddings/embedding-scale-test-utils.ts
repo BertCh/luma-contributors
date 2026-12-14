@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer, type Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  createGPUCopyCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import {createVectorView, readFloat32, readUint32} from '../../utils/gpu-contributor-test-utils';
 
@@ -116,7 +116,8 @@ export function createEmbeddingScaleHarness(device: Device) {
       const zeros = rows(`${contributor.id}-metadata-zeros`, 'uint32', [metadata.length], 1, [0]);
       zeros.write(new Array<number>(metadata.length).fill(0));
       const source = zeros.view.data[0];
-      const poison = createGPUCopyCommandNode({
+      const poison = {
+        type: 'copy',
         id: `${contributor.id}-poison-metadata`,
         resources: [
           {buffer: source, usage: 'copy-source'},
@@ -132,7 +133,7 @@ export function createEmbeddingScaleHarness(device: Device) {
               size: metadata.length * 4
             })
         })
-      });
+      } satisfies GPUCommandGraphCopyNode;
       graph.add({getCommandNodes: () => [...nodes, poison]});
     },
     destroy() {

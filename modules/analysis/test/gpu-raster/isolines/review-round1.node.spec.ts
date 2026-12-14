@@ -5,7 +5,7 @@
 import {Buffer} from 'node:buffer';
 import {runInNewContext} from 'node:vm';
 import {expect, it, vi} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUIsolines,
   decodeGPUIsolinesPolylines

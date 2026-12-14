@@ -7,17 +7,19 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
-  GPUScan,
-  doGraphDataViewsOverlap,
-  validatePackedUint32View,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {
+  analysisViewsOverlap,
+  validateAnalysisIndexView,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -254,17 +256,17 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
     if (!Number.isInteger(maximumIterations) || maximumIterations < 1) {
       throw new Error(`${id} maximumIterations must be a positive integer`);
     }
-    validatePackedView(props.velocities, ['float32x2'], `${id} velocities`);
+    validateSinglePackedView(props.velocities, ['float32x2'], `${id} velocities`);
     if (props.velocities.length !== props.fieldWidth * props.fieldHeight) {
       throw new Error(`${id} velocities must have fieldWidth * fieldHeight rows`);
     }
-    validatePackedView(props.parameters, ['float32'], `${id} parameters`);
+    validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     if (props.parameters.length < GPU_STREAMLINES_PARAMETER_LENGTH) {
       throw new Error(
         `${id} parameters must contain ${GPU_STREAMLINES_PARAMETER_LENGTH} float32 rows`
       );
     }
-    validatePackedUint32View(props.uint32Parameters, `${id} uint32Parameters`);
+    validateAnalysisIndexView(props.uint32Parameters, `${id} uint32Parameters`);
     if (props.uint32Parameters.length < GPU_STREAMLINES_UINT32_PARAMETER_LENGTH) {
       throw new Error(
         `${id} uint32Parameters must contain ${GPU_STREAMLINES_UINT32_PARAMETER_LENGTH} uint32 rows`
@@ -287,17 +289,17 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
           output.status?.iterationLimitReached,
           output.candidates?.positions,
           output.candidates?.spans
-        ].some(view => view && doGraphDataViewsOverlap(view, candidate)),
+        ].some(view => view && analysisViewsOverlap(view, candidate)),
       'output.lines.status.candidateOverflow must not overlap other outputs'
     );
     if (output.lines.ids.length < 1) {
       throw new Error(`${id} output.lines.ids must hold at least one line`);
     }
-    validatePackedUint32View(output.lineOffsets, `${id} output.lineOffsets`);
+    validateAnalysisIndexView(output.lineOffsets, `${id} output.lineOffsets`);
     if (output.lineOffsets.length !== output.lines.ids.length + 1) {
       throw new Error(`${id} output.lineOffsets must have lines.ids.length + 1 rows`);
     }
-    validatePackedView(output.positions, ['float32x2'], `${id} output.positions`);
+    validateSinglePackedView(output.positions, ['float32x2'], `${id} output.positions`);
     if (output.positions.length < 1) {
       throw new Error(`${id} output.positions must hold at least one point`);
     }
@@ -306,15 +308,19 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
       ['status.iterationLimitReached', output.status?.iterationLimitReached]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} output.${name}`);
+        validateAnalysisIndexView(view, `${id} output.${name}`);
         if (view.length < 1) {
           throw new Error(`${id} output.${name} must contain one uint32 row`);
         }
       }
     }
     if (output.candidates) {
-      validatePackedView(output.candidates.positions, ['float32x2'], `${id} candidates.positions`);
-      validatePackedUint32View(output.candidates.spans, `${id} candidates.spans`);
+      validateSinglePackedView(
+        output.candidates.positions,
+        ['float32x2'],
+        `${id} candidates.positions`
+      );
+      validateAnalysisIndexView(output.candidates.spans, `${id} candidates.spans`);
       if (
         output.candidates.positions.length !== seedCount * (2 * props.stepsPerDirection + 1) ||
         output.candidates.spans.length !== seedCount * 4

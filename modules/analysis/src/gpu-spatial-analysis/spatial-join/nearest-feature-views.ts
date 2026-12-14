@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
-import type {GPUFloat32Positions, GPUScalarRows} from '@luma.gl/graph/geospatial';
+import type {
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import type {GPUFloat32Positions, GPUScalarRows} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUUint32Rows} from '../../analysis-core/kernels/gpu-contributor-types';
 import type {
   GPULonLatPolygonStatusPort,

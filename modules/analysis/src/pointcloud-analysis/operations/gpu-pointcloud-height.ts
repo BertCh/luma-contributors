@@ -5,8 +5,15 @@
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
-import type {GPUCommandGraph, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import type {
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   validateCommandNodeBudget,

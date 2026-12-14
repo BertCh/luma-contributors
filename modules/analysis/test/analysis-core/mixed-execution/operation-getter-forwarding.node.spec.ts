@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUGraph, GPUGraphCompiler, type GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import {GPUGraph, GPUGraphCompiler, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPULineSimplificationOperation} from '../../../src/gpu-spatial-analysis/line-simplification/gpu-line-simplification-operation';
 import {GPURasterReconstructionOperation} from '../../../src/raster-analysis/raster-morphology/gpu-raster-reconstruction-operation';

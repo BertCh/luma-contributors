@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {
   GPUSphericalConvexContains,

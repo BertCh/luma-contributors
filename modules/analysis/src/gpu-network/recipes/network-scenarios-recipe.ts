@@ -4,7 +4,8 @@
 
 import {addPreparedRecipe} from '../../gpu-spatial-analysis/recipes/prepared-recipe';
 
-import {GPUReduction, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUNetworkCostMatrix,
   type GPUNetworkCostMatrixProps

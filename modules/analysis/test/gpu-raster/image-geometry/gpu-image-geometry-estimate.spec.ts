@@ -4,9 +4,9 @@
 
 /// <reference types="vite/client" />
 
-import type {Buffer, Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createWGSLKernelNode,
@@ -20,26 +20,26 @@ import {
   type ImageGeometryWeightLayout
 } from '../../../src/raster-analysis/image-geometry';
 import {resolveImageGeometryProps} from '../../../src/raster-analysis/image-geometry/gpu-image-geometry-estimate';
+import {getImageGeometryTiledAttention} from '../../../src/raster-analysis/image-geometry/image-geometry-attention';
 import {
   getImageGeometryCameraKernel,
+  IMAGE_GEOMETRY_CAMERA_COARSE_PROBES,
   IMAGE_GEOMETRY_CAMERA_WORDS,
+  IMAGE_GEOMETRY_CAMERA_SAMPLE_COUNT,
+  IMAGE_GEOMETRY_CAMERA_SAMPLE_WORDS,
   IMAGE_GEOMETRY_DEFAULT_ITERATIONS
 } from '../../../src/raster-analysis/image-geometry/image-geometry-camera';
 import {
+  getImageGeometryConvolutionKernel,
   getImageGeometryNormalPublicationKernel,
   getImageGeometryPointPublicationKernel,
   IMAGE_GEOMETRY_WORKGROUP_SIZE
 } from '../../../src/raster-analysis/image-geometry/image-geometry-kernels';
 import {createImageGeometryNodes} from '../../../src/raster-analysis/image-geometry/image-geometry-nodes';
+import {getImageGeometryElementCount} from '../../../src/raster-analysis/image-geometry/image-geometry-parameters';
 import {DEPTH_GELU_WGSL} from '../../../src/raster-analysis/monocular-depth/monocular-depth-kernels';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
-import {
-  createInputBuffer,
-  createOutputBuffer,
-  readFloat32,
-  readUint32,
-  submitGraph
-} from '../../utils/gpu-contributor-test-utils';
+import {submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {runOperationGraph, type OperationGraphInput} from '../../utils/mixed-execution-test-utils';
 import checkpoint from './checkpoint-expected.json';
 import synthetic from './synthetic-expected.json';
@@ -47,61 +47,19 @@ import {
   band,
   createImage,
   decodeFloats,
-  readFloats,
   SYNTHETIC_GEOMETRY_MODEL,
   SYNTHETIC_SHARD_BYTES
 } from './image-geometry-test-data';
+import {
+  createHarness,
+  imageGeometryFixtureURL,
+  loadCheckpoint,
+  outputViews
+} from './image-geometry-test-harness';
 
-type Format = 'float32' | 'float32x2' | 'float32x3' | 'uint32';
 type Fixture = Pick<typeof synthetic, 'width' | 'height' | 'tokenBudget' | 'outputs'> & {
   stages: Record<string, string>;
 };
-
-function createHarness(device: Device) {
-  const graph = new GPUCommandGraph(device);
-  const buffers: Buffer[] = [];
-  const outputs = new Map<string, {buffer: Buffer; format: Format}>();
-  let serial = 0;
-  const attach = <FormatName extends Format>(
-    buffer: Buffer,
-    format: FormatName,
-    length: number
-  ) => {
-    buffers.push(buffer);
-    const handle = graph.importBuffer(
-      {id: `geometry-test-${serial++}`, byteLength: buffer.byteLength, usage: buffer.usage},
-      buffer
-    );
-    return graph.createDataView(handle, {format, length});
-  };
-  return {
-    graph,
-    floats(values: Float32Array) {
-      const buffer = createInputBuffer(device, values);
-      return {buffer, view: attach(buffer, 'float32', values.length)};
-    },
-    mask(values: Uint32Array) {
-      const buffer = createInputBuffer(device, values);
-      return {buffer, view: attach(buffer, 'uint32', values.length)};
-    },
-    output<FormatName extends Format>(name: string, format: FormatName, length: number) {
-      const components = format === 'float32x3' ? 3 : format === 'float32x2' ? 2 : 1;
-      const buffer = createOutputBuffer(device, length * components);
-      outputs.set(name, {buffer, format});
-      return attach(buffer, format, length);
-    },
-    async read(name: string) {
-      const entry = outputs.get(name);
-      if (!entry) throw new Error(`Missing test output ${name}`);
-      return entry.format === 'uint32' ? readUint32(entry.buffer) : readFloat32(entry.buffer);
-    },
-    destroy() {
-      for (const buffer of buffers) buffer.destroy();
-      buffers.length = 0;
-      outputs.clear();
-    }
-  };
-}
 
 function expectClose(
   name: string,
@@ -128,26 +86,8 @@ function expectClose(
   }
   expect(
     largestError,
-    `${name}[${largestIndex}]: GPU ${actual[largestIndex]}, NumPy ${expected[largestIndex]}`
+    `${name}[${largestIndex}]: GPU ${actual[largestIndex]}, expected ${expected[largestIndex]}`
   ).toBeLessThanOrEqual(1);
-}
-
-function outputViews(harness: ReturnType<typeof createHarness>, pixels: number) {
-  return {
-    pointMap: harness.output('pointMap', 'float32x3', pixels),
-    depth: harness.output('depth', 'float32', pixels),
-    normals: harness.output('normals', 'float32x3', pixels),
-    validity: harness.output('validity', 'uint32', pixels),
-    fieldOfView: harness.output('fieldOfView', 'float32x2', 1),
-    cameraBoundary: harness.output('cameraBoundary', 'uint32', 1),
-    status: {
-      complete: harness.output('complete', 'uint32', 1),
-      approximation: harness.output('approximation', 'uint32', 1),
-      converged: harness.output('converged', 'uint32', 1),
-      iterationLimitReached: harness.output('iterationLimitReached', 'uint32', 1),
-      iterationCount: harness.output('iterationCount', 'uint32', 1)
-    }
-  };
 }
 
 async function runModel(
@@ -157,7 +97,8 @@ async function runModel(
   loadShard: (index: number) => Promise<Float32Array>,
   model?: GPUImageGeometryEstimateProps['model'],
   compare = {stages: 8e-5, camera: 0.002, output: 0.002, fov: 0.025},
-  replayMask = false
+  replayMask = false,
+  executionMode: GPUImageGeometryEstimateProps['executionMode'] = 'reference'
 ) {
   const harness = createHarness(device);
   let compiled: ReturnType<typeof harness.graph.compile> | undefined;
@@ -179,6 +120,7 @@ async function runModel(
       grid: {width, height},
       tokenBudget,
       model,
+      executionMode,
       image: [band(red, inputMask?.view), band(green), band(blue)],
       weights: {layout, buffers},
       output: outputViews(harness, width * height)
@@ -280,7 +222,10 @@ async function runModel(
   }
 }
 
-it('matches independent float64 NumPy through RGB resize, encoder, all decoder heads and metric geometry, including masked replay', async () => {
+it.each([
+  'reference',
+  'optimized'
+] as const)('matches independent float64 NumPy through all stages and masked replay in %s mode', async executionMode => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   await runModel(
@@ -290,7 +235,8 @@ it('matches independent float64 NumPy through RGB resize, encoder, all decoder h
     async index => decodeFloats(synthetic.shards[index]),
     SYNTHETIC_GEOMETRY_MODEL,
     undefined,
-    true
+    true,
+    executionMode
   );
 }, 120_000);
 
@@ -363,23 +309,48 @@ function addCameraFit(
   width: number,
   height: number,
   points: GraphDataView<'float32'>,
-  maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS
+  maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS,
+  prepared = false
 ) {
   const camera = harness.output('camera', 'float32', IMAGE_GEOMETRY_CAMERA_WORDS);
-  harness.graph.add(
-    createWGSLKernelNode(harness.graph, {
-      id: 'fit-camera',
-      operation: 'GPUImageGeometryEstimate',
-      ...getImageGeometryCameraKernel(width, height, maximumIterations),
-      workgroupSize: IMAGE_GEOMETRY_WORKGROUP_SIZE,
-      guardIndex: false,
-      bindings: [
-        getWGSLKernelBinding('points', points),
-        getWGSLKernelBinding('imageFlags', harness.mask(Uint32Array.of(0)).view),
-        getWGSLKernelBinding('destination', camera, 'read_write')
-      ]
-    })
-  );
+  const addStage = (
+    stage: Parameters<typeof getImageGeometryCameraKernel>[3],
+    destination: GraphDataView<'float32'>,
+    bindings: ReturnType<typeof getWGSLKernelBinding>[]
+  ) =>
+    harness.graph.add(
+      createWGSLKernelNode(harness.graph, {
+        id: `fit-camera-${stage}`,
+        operation: 'GPUImageGeometryEstimate',
+        ...getImageGeometryCameraKernel(width, height, maximumIterations, stage),
+        workgroupSize: IMAGE_GEOMETRY_WORKGROUP_SIZE,
+        guardIndex: stage === 'samples',
+        bindings: [...bindings, getWGSLKernelBinding('destination', destination, 'read_write')]
+      })
+    );
+  const pointsBinding = getWGSLKernelBinding('points', points);
+  const imageFlags = getWGSLKernelBinding('imageFlags', harness.mask(Uint32Array.of(0)).view);
+  if (prepared) {
+    const range = harness.output('camera-range', 'float32', 4);
+    const samples = harness.output(
+      'camera-samples',
+      'float32',
+      IMAGE_GEOMETRY_CAMERA_SAMPLE_COUNT * IMAGE_GEOMETRY_CAMERA_SAMPLE_WORDS
+    );
+    const coarse = harness.output(
+      'camera-coarse',
+      'float32',
+      2 * IMAGE_GEOMETRY_CAMERA_COARSE_PROBES
+    );
+    const rangeBinding = getWGSLKernelBinding('cameraRange', range);
+    const preparedBindings = [rangeBinding, getWGSLKernelBinding('cameraSamples', samples)];
+    addStage('range', range, [pointsBinding, imageFlags]);
+    addStage('samples', samples, [pointsBinding, rangeBinding]);
+    addStage('coarse', coarse, preparedBindings);
+    addStage('refine', camera, [...preparedBindings, getWGSLKernelBinding('coarseScores', coarse)]);
+  } else {
+    addStage('direct', camera, [pointsBinding, imageFlags]);
+  }
   return camera;
 }
 
@@ -388,12 +359,13 @@ async function fitAnalyticCamera(
   width: number,
   height: number,
   points: Float32Array,
-  maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS
+  maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS,
+  prepared = false
 ) {
   const harness = createHarness(device);
   let compiled: ReturnType<typeof harness.graph.compile> | undefined;
   try {
-    addCameraFit(harness, width, height, harness.floats(points).view, maximumIterations);
+    addCameraFit(harness, width, height, harness.floats(points).view, maximumIterations, prepared);
     compiled = harness.graph.compile();
     submitGraph(device, compiled, undefined);
     return await harness.read('camera');
@@ -435,7 +407,10 @@ it('rejects uninformative depth variation and identifies nearly equal depths by 
   expectClose('nearest fitted depth', resolved.slice(6), [2 ** -18], 0, 2e-4);
 }, 120_000);
 
-it('finds a positive focal length between infeasible coarse probes', async () => {
+it.each([
+  false,
+  true
+])('finds a positive focal length between infeasible coarse probes with preparation %s', async prepared => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {interiorCamera, interiorPoints, interiorMask} = synthetic.handChecks;
@@ -445,11 +420,21 @@ it('finds a positive focal length between infeasible coarse probes', async () =>
       keep ? 1 : -1
     ])
   );
-  const fit = await fitAnalyticCamera(device, 4, 1, points);
+  const fit = await fitAnalyticCamera(
+    device,
+    4,
+    1,
+    points,
+    IMAGE_GEOMETRY_DEFAULT_ITERATIONS,
+    prepared
+  );
   expectClose('interior camera', fit, interiorCamera, 0, 0.005);
 }, 120_000);
 
-it('distinguishes a settled domain endpoint from an exhausted interior refinement', async () => {
+it.each([
+  false,
+  true
+])('distinguishes a settled domain endpoint from an exhausted interior refinement with preparation %s', async prepared => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {boundaryCamera, exhaustedCamera, maskedPoints, mask} = synthetic.handChecks;
@@ -460,7 +445,14 @@ it('distinguishes a settled domain endpoint from an exhausted interior refinemen
     600,
     (column, row) => maskedPoints[(row * 3 + column) * 3 + 2]
   );
-  const boundaryFit = await fitAnalyticCamera(device, 3, 2, boundary);
+  const boundaryFit = await fitAnalyticCamera(
+    device,
+    3,
+    2,
+    boundary,
+    IMAGE_GEOMETRY_DEFAULT_ITERATIONS,
+    prepared
+  );
   expectClose('boundary camera', boundaryFit, boundaryCamera, 3e-4, 2e-4);
   expect(boundaryFit.slice(2, 6)).toEqual([1, 0, 1, 23]);
 
@@ -472,7 +464,7 @@ it('distinguishes a settled domain endpoint from an exhausted interior refinemen
     (column, row) => maskedPoints[(row * 3 + column) * 3 + 2]
   );
   for (const [pixel, valid] of mask.entries()) interior[pixel * 4 + 3] = valid ? 1 : -1;
-  const exhaustedFit = await fitAnalyticCamera(device, 3, 2, interior, 3);
+  const exhaustedFit = await fitAnalyticCamera(device, 3, 2, interior, 3, prepared);
   expectClose('exhausted camera', exhaustedFit, exhaustedCamera, 3e-4, 2e-4);
   expect(exhaustedFit.slice(2, 6)).toEqual([1, 1, 0, 3]);
 }, 120_000);
@@ -493,7 +485,7 @@ function addGeometryPublication(
     createWGSLKernelNode(graph, {
       id: 'project-test-points',
       operation: 'GPUImageGeometryEstimate',
-      ...getImageGeometryPointPublicationKernel(width, height),
+      ...getImageGeometryPointPublicationKernel(width, height, true),
       bindings: [
         getWGSLKernelBinding('points', points),
         getWGSLKernelBinding('normalLogits', normals),
@@ -711,12 +703,7 @@ it('retains a negative GELU activation through a large projection weight', async
   }
 }, 120_000);
 
-it.each([
-  {valid: true},
-  {valid: false}
-])('runs the public operation graph with valid input $valid', async ({valid}) => {
-  const device = await getWebGPUTestDevice();
-  requireTestDevice(device);
+async function runSyntheticOperation(device: Device, valid: boolean, includeNormals: boolean) {
   const {width, height, tokenBudget} = synthetic;
   const [red, green, blue] = createImage(width, height);
   const inputValidity = new Uint32Array(red.length).fill(1);
@@ -732,8 +719,10 @@ it.each([
     inputs[name] = {format: 'float32', values: decodeFloats(encoded)};
     return name;
   });
-  const outputs = Object.keys(synthetic.outputs);
-  const result = await runOperationGraph(device, {
+  const outputs = Object.keys(synthetic.outputs).filter(
+    name => includeNormals || name !== 'normals'
+  );
+  return runOperationGraph(device, {
     inputs,
     outputs,
     operations: [
@@ -742,6 +731,7 @@ it.each([
         grid: {width, height},
         tokenBudget,
         model: SYNTHETIC_GEOMETRY_MODEL,
+        executionMode: 'optimized',
         image: [{values: 'red', validity: 'mask'}, {values: 'green'}, {values: 'blue'}],
         weights: {
           layout: getImageGeometryWeightLayout(SYNTHETIC_GEOMETRY_MODEL, SYNTHETIC_SHARD_BYTES),
@@ -750,7 +740,7 @@ it.each([
         output: {
           pointMap: 'pointMap',
           depth: 'depth',
-          normals: 'normals',
+          ...(includeNormals ? {normals: 'normals'} : {}),
           fieldOfView: 'fieldOfView',
           validity: 'validity',
           cameraBoundary: 'cameraBoundary',
@@ -765,6 +755,15 @@ it.each([
       })
     ]
   });
+}
+
+it.each([
+  {valid: true},
+  {valid: false}
+])('runs the public operation graph with valid input $valid', async ({valid}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runSyntheticOperation(device, valid, true);
   for (const [name, expected] of Object.entries(synthetic.outputs)) {
     const actual = result[name];
     if (valid && typeof expected === 'string') {
@@ -785,39 +784,406 @@ it.each([
   }
 }, 120_000);
 
+it('publishes identical synthetic geometry and camera status with and without normals', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const withNormals = await runSyntheticOperation(device, true, true);
+  const withoutNormals = await runSyntheticOperation(device, true, false);
+  expect(Array.from(withNormals['validity'])).toEqual(synthetic.outputs.validity);
+  expect(withoutNormals).not.toHaveProperty('normals');
+  for (const name of Object.keys(synthetic.outputs).filter(name => name !== 'normals')) {
+    expect(withoutNormals[name], name).toEqual(withNormals[name]);
+  }
+}, 120_000);
+
 const weightDirectory = import.meta.env['VITE_MOGE_WEIGHTS'];
+
+it('adds the final mask bias after opposite projected branches cancel', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createHarness(device);
+  let compiled: ReturnType<typeof harness.graph.compile> | undefined;
+  try {
+    const {width, height, tokenBudget} = synthetic;
+    const model = SYNTHETIC_GEOMETRY_MODEL;
+    const layout = getImageGeometryWeightLayout(model, SYNTHETIC_SHARD_BYTES);
+    const shards = synthetic.shards.map(decodeFloats);
+    const finalBias = 2 ** -23;
+    const replaceTensor = (name: string, replacement: number[]) => {
+      const {buffer, offset, shape} = layout.tensors[name];
+      const length = getImageGeometryElementCount(shape);
+      shards[buffer].fill(0, offset, offset + length);
+      shards[buffer].set(replacement, offset);
+    };
+    replaceTensor('mask_head.input_blocks.4.weight', []);
+    replaceTensor('mask_head.input_blocks.4.bias', [2]);
+    replaceTensor('mask_head.resamplers.3.1.weight', []);
+    replaceTensor('mask_head.resamplers.3.1.bias', [-2]);
+    replaceTensor('mask_head.output_blocks.4.weight', [1]);
+    replaceTensor('mask_head.output_blocks.4.bias', [finalBias]);
+    const buffers = shards.map(shard => harness.floats(shard).view);
+    const [red, green, blue] = createImage(width, height).map(channel =>
+      band(harness.floats(channel).view)
+    );
+    const modes = [
+      {id: 'reference', executionMode: 'reference'},
+      {id: 'polyphase', executionMode: 'optimized'}
+    ] as const;
+    for (const {id, executionMode} of modes) {
+      const plan = resolveImageGeometryProps({
+        id,
+        device,
+        grid: {width, height},
+        tokenBudget,
+        model,
+        executionMode,
+        image: [red, green, blue],
+        weights: {layout, buffers},
+        output: outputViews(harness, width * height, false, `${id}-`)
+      });
+      harness.graph.add({
+        getCommandNodes: graph =>
+          createImageGeometryNodes(graph, plan, (name, source) => {
+            if (name !== 'mask_head-logits') return [];
+            return [
+              createWGSLKernelNode(graph, {
+                id: `${id}-capture-mask`,
+                operation: 'ObserveImageGeometryStage',
+                invocationCount: source.length,
+                bindings: [
+                  getWGSLKernelBinding('source', source),
+                  getWGSLKernelBinding(
+                    'destination',
+                    harness.output(`${id}-mask`, 'float32', source.length),
+                    'read_write'
+                  )
+                ],
+                body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
+              })
+            ];
+          })
+      });
+    }
+    compiled = harness.graph.compile();
+    submitGraph(device, compiled, undefined);
+    for (const {id} of modes) {
+      const logits = await harness.read(`${id}-mask`);
+      expect(logits.length).toBeGreaterThan(0);
+      expect(
+        logits.every(logit => logit === finalBias),
+        id
+      ).toBe(true);
+    }
+  } finally {
+    compiled?.destroy();
+    harness.destroy();
+  }
+}, 120_000);
+
+it('keeps extreme finite decoder inputs representable in the direct float32 kernel', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createHarness(device);
+  let compiled: ReturnType<typeof harness.graph.compile> | undefined;
+  try {
+    const shape = {width: 4, height: 4, channels: 1};
+    const value = 2 ** 123;
+    const source = harness.floats(new Float32Array(16).fill(value)).view;
+    const weights = harness.floats(Float32Array.of(0, 0, 0, 0, 1, 0, 0, 0, 0)).view;
+    const bias = harness.floats(Float32Array.of(0)).view;
+    const {graph} = harness;
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'direct-identity',
+        operation: 'GPUImageGeometryEstimate',
+        ...getImageGeometryConvolutionKernel(shape, shape, 3, false, false),
+        guardIndex: false,
+        workgroupSize: IMAGE_GEOMETRY_WORKGROUP_SIZE,
+        bindings: [
+          getWGSLKernelBinding('source', source),
+          getWGSLKernelBinding('weights', weights),
+          getWGSLKernelBinding('bias', bias),
+          getWGSLKernelBinding('destination', harness.output('direct', 'float32', 16), 'read_write')
+        ]
+      })
+    );
+    compiled = graph.compile();
+    submitGraph(device, compiled, undefined);
+    expect(await harness.read('direct')).toEqual(new Array(16).fill(value));
+    // Both Winograd axes amplify this input. WGSL does not prescribe a GPU overflow result.
+    const largestFloat32 = (2 - 2 ** -23) * 2 ** 127;
+    expect(36 * value).toBeGreaterThan(largestFloat32);
+  } finally {
+    compiled?.destroy();
+    harness.destroy();
+  }
+}, 120_000);
+
+async function runTiledAttention(
+  device: Device,
+  tokens: number,
+  heads: number,
+  queriesPerGroup: number,
+  projections: Float32Array
+) {
+  const harness = createHarness(device);
+  let compiled: ReturnType<typeof harness.graph.compile> | undefined;
+  try {
+    const width = heads * 64;
+    const kernel = getImageGeometryTiledAttention(tokens, width, heads, 16 * 1024);
+    if (!kernel) throw new Error('Expected an eligible tiled attention kernel');
+    expect(kernel.invocationCount).toBe(
+      Math.ceil(tokens / queriesPerGroup) * heads * kernel.workgroupSize
+    );
+    harness.graph.add(
+      createWGSLKernelNode(harness.graph, {
+        id: 'tiled-attention',
+        operation: 'GPUImageGeometryEstimate',
+        ...kernel,
+        guardIndex: false,
+        bindings: [
+          getWGSLKernelBinding('projections', harness.floats(projections).view),
+          getWGSLKernelBinding(
+            'destination',
+            harness.output('output', 'float32', tokens * width),
+            'read_write'
+          )
+        ]
+      })
+    );
+    compiled = harness.graph.compile();
+    submitGraph(device, compiled, undefined);
+    return await harness.read('output');
+  } finally {
+    compiled?.destroy();
+    harness.destroy();
+  }
+}
+
+it('normalizes tiled attention before accumulating very large V channels', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const tokens = 32;
+  const headWidth = 64;
+  const value = 2 ** 123;
+  const projections = new Float32Array(tokens * 3 * headWidth);
+  for (let token = 0; token < tokens; token++) {
+    const offset = (token * 3 + 2) * headWidth;
+    projections.fill(value, offset, offset + headWidth);
+  }
+  const output = await runTiledAttention(device, tokens, 1, 8, projections);
+  expect(output.every(actual => actual === value)).toBe(true);
+}, 120_000);
+
+it('matches a softmax oracle for tiled attention with four queries per group and padded keys', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const tokens = 401;
+  const heads = 2;
+  const headWidth = 64;
+  const width = headWidth * heads;
+  const projections = new Float32Array(tokens * 3 * width);
+  for (let token = 0; token < tokens; token++) {
+    const base = token * 3 * width;
+    for (let head = 0; head < heads; head++) {
+      const headStart = base + head * headWidth;
+      projections[headStart] = (token % 5) - head;
+      projections[headStart + width] = ((token * (head + 1)) % 23) / 4;
+      for (let channel = 0; channel < headWidth; channel++) {
+        projections[headStart + 2 * width + channel] = (token % 11) / 8 + head + channel / 64;
+      }
+    }
+  }
+  const output = await runTiledAttention(device, tokens, heads, 4, projections);
+  for (const query of [0, 3, 4, 63, 199, tokens - 1]) {
+    for (let head = 0; head < heads; head++) {
+      const headStart = head * headWidth;
+      const queryValue = projections[query * 3 * width + headStart];
+      const probabilities = Array.from({length: tokens}, (_, key) =>
+        Math.exp((queryValue / 8) * projections[(key * 3 + 1) * width + headStart])
+      );
+      const total = probabilities.reduce((sum, value) => sum + value, 0);
+      const expected = Array.from({length: headWidth}, (_, channel) =>
+        probabilities.reduce(
+          (sum, weight, key) =>
+            sum + (weight / total) * projections[(key * 3 + 2) * width + headStart + channel],
+          0
+        )
+      );
+      const start = query * width + headStart;
+      expectClose(
+        `attention query ${query} head ${head}`,
+        output.slice(start, start + headWidth),
+        expected,
+        2e-6,
+        2e-6
+      );
+    }
+  }
+}, 120_000);
+
 it.runIf(Boolean(weightDirectory))(
   'matches the offline NumPy fixture for the original pinned checkpoint',
   async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
-    const directory = String(weightDirectory).replace(/\/$/, '');
-    const encoded = directory.split('/').map(encodeURIComponent).join('/');
-    const root = directory.startsWith('/') ? `/@fs${encoded}` : `/${encoded}`;
-    const response = await fetch(`${root}/moge-2-vits-normal-layout.json`);
-    expect(response.ok).toBe(true);
-    const layout = (await response.json()) as ImageGeometryWeightLayout & {shardFiles: string[]};
-    expect(layout.shardFiles).toHaveLength(checkpoint.sha256.length);
-    expect(layout.bufferLengths).toEqual(checkpoint.bufferLengths);
-    await runModel(
-      device,
-      checkpoint,
-      layout,
-      async index => {
-        const relativePath = layout.shardFiles[index].split('/').map(encodeURIComponent).join('/');
-        const url = `${root}/${relativePath}`;
-        const shard = await fetch(url);
-        expect(shard.ok, url).toBe(true);
-        const bytes = await shard.arrayBuffer();
-        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-        expect(Array.from(digest, value => value.toString(16).padStart(2, '0')).join('')).toBe(
-          checkpoint.sha256[index]
-        );
-        return readFloats(bytes);
-      },
-      undefined,
-      {stages: 0.006, camera: 0.005, output: 0.008, fov: 0.15}
+    const {layout, loadShard} = await loadCheckpoint(String(weightDirectory));
+    await runModel(device, checkpoint, layout, loadShard, undefined, {
+      stages: 0.006,
+      camera: 0.005,
+      output: 0.008,
+      fov: 0.15
+    });
+  },
+  240_000
+);
+
+async function checkCheckpointParity(
+  tokenBudget: number,
+  grid: {width: number; height: number},
+  rgb: readonly Float32Array[],
+  expectMixedValidity = false
+) {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createHarness(device);
+  let compiled: ReturnType<typeof harness.graph.compile> | undefined;
+  try {
+    const {layout, loadShard} = await loadCheckpoint(String(weightDirectory));
+    const buffers = [];
+    for (const [index, length] of layout.bufferLengths.entries()) {
+      const shard = await loadShard(index);
+      expect(shard.length).toBe(length);
+      buffers.push(harness.floats(shard).view);
+    }
+    const {width, height} = grid;
+    const [red, green, blue] = rgb.map(channel => band(harness.floats(channel).view));
+    for (const executionMode of ['reference', 'optimized'] as const) {
+      harness.graph.add(
+        new GPUImageGeometryEstimate({
+          id: executionMode,
+          device,
+          grid: {width, height},
+          tokenBudget,
+          executionMode,
+          image: [red, green, blue],
+          weights: {layout, buffers},
+          output: outputViews(harness, width * height, false, `${executionMode}-`)
+        })
+      );
+    }
+    compiled = harness.graph.compile();
+    submitGraph(device, compiled, undefined);
+    const referenceValidity = await harness.read('reference-validity');
+    expect(referenceValidity).toContain(1);
+    if (expectMixedValidity) expect(referenceValidity).toContain(0);
+    for (const name of [
+      'validity',
+      'complete',
+      'approximation',
+      'converged',
+      'cameraBoundary',
+      'iterationLimitReached'
+    ]) {
+      expect(await harness.read(`optimized-${name}`), name).toEqual(
+        await harness.read(`reference-${name}`)
+      );
+    }
+    expectClose(
+      'depth',
+      await harness.read('optimized-depth'),
+      await harness.read('reference-depth'),
+      0,
+      0.005
     );
+    expectClose(
+      'pointMap',
+      await harness.read('optimized-pointMap'),
+      await harness.read('reference-pointMap'),
+      1e-6,
+      0.005
+    );
+    expectClose(
+      'fieldOfView',
+      await harness.read('optimized-fieldOfView'),
+      await harness.read('reference-fieldOfView'),
+      0,
+      0.005
+    );
+  } finally {
+    compiled?.destroy();
+    harness.destroy();
+  }
+}
+
+it.runIf(Boolean(weightDirectory)).each([300, 400])(
+  'keeps optimized checkpoint depth within 0.5% at 256x192 and %i tokens without normals',
+  async tokenBudget => {
+    await checkCheckpointParity(tokenBudget, {width: 256, height: 192}, createImage(256, 192));
+  },
+  240_000
+);
+
+it.runIf(Boolean(weightDirectory))(
+  'preserves checkpoint validity and depth on a held-out camera frame',
+  async context => {
+    const url = `${imageGeometryFixtureURL(String(weightDirectory))}/held-out-camera.jpg`;
+    const response = await fetch(url);
+    if (response.status === 404 || response.headers.get('content-type')?.includes('text/html')) {
+      context.skip('Optional held-out-camera.jpg is missing from the local checkpoint directory');
+    }
+    expect(response.ok, url).toBe(true);
+    const width = 192;
+    const height = 256;
+    const decodeWidth = width * 2;
+    const decodeHeight = height * 2;
+    const bitmap = await createImageBitmap(await response.blob(), {
+      resizeWidth: decodeWidth,
+      resizeHeight: decodeHeight,
+      resizeQuality: 'high',
+      premultiplyAlpha: 'none',
+      colorSpaceConversion: 'none'
+    });
+    let pixels: Uint8ClampedArray;
+    try {
+      const canvas = new OffscreenCanvas(decodeWidth, decodeHeight).getContext('2d');
+      if (!canvas) throw new Error('Camera fixture requires an offscreen 2D context');
+      canvas.drawImage(bitmap, 0, 0);
+      pixels = canvas.getImageData(0, 0, decodeWidth, decodeHeight).data;
+    } finally {
+      bitmap.close();
+    }
+    // The demo uses the already-rectified JPEG, a uniform working scale, and a centered crop.
+    // With zero distortion the ray unprojection and reprojection cancel the intrinsics.
+    const workingSensorWidth = (1550 * height) / 2048;
+    const cropX = (workingSensorWidth - width) / 2;
+    const workingRGB = new Uint8ClampedArray(width * height * 3);
+    for (let row = 0; row < height; row++) {
+      for (let column = 0; column < width; column++) {
+        const sampleX = ((column + 0.5 + cropX) * decodeWidth) / workingSensorWidth - 0.5;
+        const sampleY = ((row + 0.5) * decodeHeight) / height - 0.5;
+        const x = Math.floor(sampleX);
+        const y = Math.floor(sampleY);
+        const xWeight = sampleX - x;
+        const yWeight = sampleY - y;
+        const upper = 4 * (y * decodeWidth + x);
+        const lower = upper + 4 * decodeWidth;
+        for (let channel = 0; channel < 3; channel++) {
+          const top =
+            (1 - xWeight) * pixels[upper + channel] + xWeight * pixels[upper + 4 + channel];
+          const bottom =
+            (1 - xWeight) * pixels[lower + channel] + xWeight * pixels[lower + 4 + channel];
+          workingRGB[(row * width + column) * 3 + channel] = (1 - yWeight) * top + yWeight * bottom;
+        }
+      }
+    }
+    const bands = [0, 1, 2].map(channel =>
+      Float32Array.from(
+        {length: width * height},
+        (_, pixel) => workingRGB[pixel * 3 + channel] / 255
+      )
+    );
+    await checkCheckpointParity(300, {width, height}, bands, true);
   },
   240_000
 );

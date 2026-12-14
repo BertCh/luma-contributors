@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUConvolution,
   type GPUCommandGraph,
   type GPUCommandGraphGPUIndirectCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUConvolution} from '@luma.gl/graph/gpu-primitives';
 import {
   GPUDenseNetwork,
   getGPUDenseNetworkControlValues,

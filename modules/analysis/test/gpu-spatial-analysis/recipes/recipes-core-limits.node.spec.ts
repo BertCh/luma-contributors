@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {addChangeOfSupportRecipe} from '../../../src/gpu-spatial-analysis/recipes/change-of-support-recipe';
 import {addClusterAndOutlineRecipe} from '../../../src/gpu-spatial-analysis/recipes/cluster-and-outline-recipe';

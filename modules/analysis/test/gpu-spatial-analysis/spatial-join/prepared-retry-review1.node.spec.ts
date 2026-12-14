@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
-import {GPUData} from '@luma.gl/graph/gpu-data';
-import {
-  createGPUCopyCommandNode,
-  createTransientView,
-  GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DynamicBuffer} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -29,7 +26,8 @@ for (const dynamic of [false, true])
       byteLength: 512,
       usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
     });
-    const wrapper = new DynamicBuffer(device, {buffer, ownsBuffer: false});
+    buffer.transferOwnershipTo(null);
+    const wrapper = new DynamicBuffer(device, {buffer});
     const source = original.importGPUData(
       'original',
       new GPUData({
@@ -37,7 +35,7 @@ for (const dynamic of [false, true])
         format: 'float32x2',
         length: 1,
         byteOffset: 256,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
     );
     // The producer handle promises only STORAGE. Its backing allocation has extra copy usages;
@@ -79,13 +77,12 @@ for (const dynamic of [false, true])
     // Host encoding shells preserve the original storage resource uses/hazards. NullDevice has
     // no compute pass; execute the actual emitted writer/reader separately with the interpreter.
     for (const node of [writer, reader])
-      fresh.add(
-        createGPUCopyCommandNode({
-          id: node.id,
-          resources: node.resources,
-          compile: () => ({encode: () => {}})
-        })
-      );
+      fresh.add({
+        type: 'copy',
+        id: node.id,
+        resources: node.resources,
+        compile: () => ({encode: () => {}})
+      } satisfies GPUCommandGraphCopyNode);
     const compiled = fresh.compile();
     const encoder = device.createCommandEncoder();
     try {
@@ -148,7 +145,7 @@ it('S1 candidates validate supplied right views before substituting the prepared
     usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
   });
   const data = () =>
-    new GPUData({buffer, format: 'float32x2' as const, length: 1, ownsBuffer: false});
+    new GPUData({buffer, format: 'float32x2' as const, length: 1, bufferOwnership: 'borrow'});
   const positions = graph.importGPUData('positions', data());
   const foreign = other.importGPUData('foreign', data());
   const prepared = new GPUSpatialJoinPrepared({geometry: {kind: 'points', positions}});
@@ -183,7 +180,13 @@ it('B2 failed prepared declaration accepts captured explicit fresh geometry view
   });
   const positions = original.importGPUData(
     'old',
-    new GPUData({buffer, format: 'float32x2', length: 1, byteOffset: 256, ownsBuffer: false})
+    new GPUData({
+      buffer,
+      format: 'float32x2',
+      length: 1,
+      byteOffset: 256,
+      bufferOwnership: 'borrow'
+    })
   );
   const prepared = new GPUSpatialJoinPrepared({
     id: 'mapped-retry',

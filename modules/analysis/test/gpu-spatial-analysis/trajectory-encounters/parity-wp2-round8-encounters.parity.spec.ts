@@ -5,7 +5,7 @@
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUTrajectoryEncounters} from '../../../src/gpu-spatial-analysis/trajectory-encounters/index';

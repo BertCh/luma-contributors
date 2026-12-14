@@ -9,8 +9,8 @@ import {
   GPUGraph,
   gpuGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {CPUMultimodalAnalogueSearchOperation} from '../../../src/gpu-spatial-analysis/analogue-search/cpu-multimodal-analogue-search-operation';

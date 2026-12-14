@@ -7,7 +7,7 @@ import {
   findStatisticsNonFiniteConstants,
   findStatisticsBarrierRisks
 } from '../spatial-weights/statistics-wgsl-audit';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect, WgslExec, WgslParser} from 'wgsl_reflect';
 import {SCAN_DRAW_INTERVAL_WGSL} from '../../../src/gpu-spatial-analysis/scan-statistics/scan-draw-interval';

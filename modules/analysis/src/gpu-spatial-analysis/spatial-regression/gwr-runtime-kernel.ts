@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 /**
@@ -24,7 +24,7 @@ export function createGWRRuntimeKernelNode<Parameters>(
   props: WGSLKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
   const workgroupSize = props.workgroupSize ?? 256;
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(props.invocationCount, 1),
     workgroupSize,
@@ -49,7 +49,8 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   let index = workgroupIndex * ${workgroupSize}u + localInvocationIndex;
   ${props.body}
 }`;
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     condition: props.condition,
     resources: [
@@ -96,5 +97,5 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

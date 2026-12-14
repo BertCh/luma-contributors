@@ -7,7 +7,10 @@ import {
   getSmolVLMWeightShapes,
   type SmolVLMModel
 } from '../../../src/raster-analysis/smolvlm/smolvlm-parameters';
-import {GraphDataView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import type {GPUSmolVLMContinuation} from '../../../src/raster-analysis/smolvlm/smolvlm-ports';
 
 export const TINY_MODEL: SmolVLMModel = {

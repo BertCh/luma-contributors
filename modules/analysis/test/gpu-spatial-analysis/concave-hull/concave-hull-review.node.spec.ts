@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUGroupConcaveHull} from '../../../src/gpu-spatial-analysis/concave-hull/gpu-concave-hull';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

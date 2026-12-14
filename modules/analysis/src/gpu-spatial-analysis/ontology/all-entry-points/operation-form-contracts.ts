@@ -121,7 +121,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
   },
   '@luma-contributors/analysis/geospatial-analysis:createAdaptiveS2PredicateOperations': {
     signature:
-      'function createAdaptiveS2PredicateOperations(props: AdaptiveS2PredicateOperationProps): readonly [GPUContributorOperation, GPUCPUOperation]',
+      'function createAdaptiveS2PredicateOperations(props: AdaptiveS2PredicateOperationProps): readonly [GPUContributorOperation, CPUAnalysisOperation]',
     supportedInputs: ['props: AdaptiveS2PredicateOperationProps'],
     defaults: [
       "props.id ?? 'adaptive-s2-predicate'",
@@ -1612,7 +1612,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:createCPUPointsInPolygonsChoroplethOperation': {
     signature:
-      'function createCPUPointsInPolygonsChoroplethOperation(input: PointsInPolygonsChoroplethOperationProps): GPUCPUOperation',
+      'function createCPUPointsInPolygonsChoroplethOperation(input: PointsInPolygonsChoroplethOperationProps): CPUAnalysisOperation',
     supportedInputs: ['input: PointsInPolygonsChoroplethOperationProps'],
     defaults: ['Shares the defaults of createPointsInPolygonsChoroplethOperation.'],
     limits: [
@@ -9775,7 +9775,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     optionHandling: [
       'Binds each RGB band, supplied validity mask and checkpoint shard by graph value name.',
-      'Declares one row per pixel for XYZ, depth, normals and validity, and one row each for field of view, cameraBoundary and the five status fields.'
+      'Declares one row per pixel for XYZ, depth, validity and optional normals, plus one row each for field of view, cameraBoundary and the five status fields.'
     ],
     source:
       'modules/analysis/src/raster-analysis/image-geometry/gpu-image-geometry-estimate-operation.ts'

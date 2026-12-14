@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUSegmentedSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUSortSegment,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSegmentedSort, type GPUSortSegment} from '@luma.gl/graph/gpu-primitives';
 import {validateMaximumCount} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,

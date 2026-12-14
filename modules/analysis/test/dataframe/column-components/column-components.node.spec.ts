@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {
@@ -267,6 +271,14 @@ it('captures shape and ports and declares bounded tiles, one local eigensolve an
     expect(fits).toHaveLength(1);
     expect(fits[0].constants).toMatchObject({MAXIMUM_ITERATIONS: 0, INVOCATION_COUNT: 1});
     expect(fits[0].source).toContain('COLUMN_COUNT: u32 = 3u');
+    // 2,061 rows give 17, 2, then 1 tile. Three columns share two packed extent
+    // records for PCA, while Pearson requires all six pair-specific records.
+    const extentInvocations = (id: string) =>
+      kernels
+        .filter(kernel => kernel.id.includes(id) && kernel.id.includes('-extents'))
+        .map(kernel => kernel.constants['INVOCATION_COUNT']);
+    expect(extentInvocations('test-pca')).toEqual([34, 4, 2]);
+    expect(extentInvocations('test-pearson')).toEqual([102, 12, 6]);
     expect(
       kernels.filter(kernel => kernel.source.includes('override PREVIOUS_TILE_COUNT'))
     ).toHaveLength(8);

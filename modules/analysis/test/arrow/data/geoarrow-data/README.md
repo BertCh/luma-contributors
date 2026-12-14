@@ -14,9 +14,3 @@ geometry samples. This directory retains provenance material; the current checko
 executable test or loader consuming these assets. The 2026-11-19 consumer audit found 52 `.arrows`
 files plus this README, and no loader-to-test path through computed filenames, directory enumeration,
 globs, URLs or IPC reads.
-
-Current dense-union conversion tests in `modules/kepler/test/geometry-preparation/` and
-`modules/kepler/test/resident-select-geometry.node.spec.ts` construct Arrow vectors from inline WKT,
-WKB or their own JSON oracles and pass them to the published converter. They do not load this
-sample directory. The fixture audit does not authorize removal or replace the provenance above;
-retention or cleanup remains an owner decision.

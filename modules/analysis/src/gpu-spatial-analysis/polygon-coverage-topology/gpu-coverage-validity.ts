@@ -3,13 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -213,8 +218,24 @@ export class GPUCoverageValidity implements GPUCommandNodeProducer {
   /** Resolved spatial context: native planar coordinates. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUCoverageValidityProps) {
-    const id = props.id ?? 'coverage-validity';
+  constructor(inputProps: GPUCoverageValidityProps) {
+    const {id, props} = captureContributorProps(inputProps, 'coverage-validity', {
+      positions: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      parameters: true,
+      spatialSort: true,
+      leafCapacity: true,
+      output: {
+        segmentFlags: true,
+        featureInvalidCounts: true,
+        isValid: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['invalidCount'])
+      }
+    });
     this.id = id;
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
@@ -222,9 +243,9 @@ export class GPUCoverageValidity implements GPUCommandNodeProducer {
     if (props.positions.length < 1) {
       throw new Error(`${id} positions must hold at least one vertex`);
     }
-    validatePackedUint32View(props.ringOffsets, `${id} ringOffsets`);
-    validatePackedUint32View(props.polygonOffsets, `${id} polygonOffsets`);
-    validatePackedUint32View(props.featureOffsets, `${id} featureOffsets`);
+    validateAnalysisIndexView(props.ringOffsets, `${id} ringOffsets`);
+    validateAnalysisIndexView(props.polygonOffsets, `${id} polygonOffsets`);
+    validateAnalysisIndexView(props.featureOffsets, `${id} featureOffsets`);
     for (const [name, view] of [
       ['ringOffsets', props.ringOffsets],
       ['polygonOffsets', props.polygonOffsets],
@@ -244,12 +265,12 @@ export class GPUCoverageValidity implements GPUCommandNodeProducer {
     this.leafCapacity = props.leafCapacity ?? getNextPowerOfTwo(props.positions.length);
     validatePowerOfTwo(id, 'leafCapacity', this.leafCapacity, props.positions.length);
     const {output} = props;
-    validatePackedUint32View(output.segmentFlags, `${id} output.segmentFlags`);
+    validateAnalysisIndexView(output.segmentFlags, `${id} output.segmentFlags`);
     if (output.segmentFlags.length !== props.positions.length) {
       throw new Error(`${id} output.segmentFlags length must equal positions length`);
     }
     if (output.featureInvalidCounts) {
-      validatePackedUint32View(output.featureInvalidCounts, `${id} output.featureInvalidCounts`);
+      validateAnalysisIndexView(output.featureInvalidCounts, `${id} output.featureInvalidCounts`);
       if (output.featureInvalidCounts.length !== props.featureOffsets.length - 1) {
         throw new Error(`${id} output.featureInvalidCounts length must equal the feature count`);
       }
@@ -259,7 +280,7 @@ export class GPUCoverageValidity implements GPUCommandNodeProducer {
       ['isValid', output.isValid]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} output.${name}`);
+        validateAnalysisIndexView(view, `${id} output.${name}`);
         if (view.length < 1) {
           throw new Error(`${id} output.${name} must hold one uint32`);
         }

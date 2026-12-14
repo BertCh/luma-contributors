@@ -18,17 +18,17 @@ import {
 
 import {
   createTransientView,
-  GPU_GRID_COORDINATE_WGSL,
-  GPUGridIndex,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getGPUGridIndexMaximumCellCount,
   validateCapacity,
@@ -631,7 +631,7 @@ export const GRID_COORDINATE_WGSL = /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
 ${IS_NAN_BITS_WGSL}// WGSL rejects NaN constants, so build one from a runtime bit pattern.
 ${GET_NAN_WGSL}
-${GPU_GRID_COORDINATE_WGSL}`;
+${ANALYSIS_GRID_COORDINATE_WGSL}`;
 
 /**
  * Log-space weighted mean: weights are `exp2(logWeight - maximumLogWeight)`, rescaled whenever a
@@ -848,12 +848,12 @@ function getGatherBody(
     let clampedMax = min(queryMax, DOMAIN_MAX);
     // Widen by one index cell per side to absorb f32 rounding in the binning pass; the exact
     // distance test rejects the extra candidates.
-    var columnLow = getCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
-    var rowLow = getCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
+    var columnLow = getAnalysisGridCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
+    var rowLow = getAnalysisGridCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
     columnLow = columnLow - min(columnLow, 1u);
     rowLow = rowLow - min(rowLow, 1u);
-    let columnHigh = min(getCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
-    let rowHigh = min(getCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
+    let columnHigh = min(getAnalysisGridCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
+    let rowHigh = min(getAnalysisGridCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
     // With a per-frame k, the k nearest are order independent (total order (d^2, row)), so an
     // expanding-ring walk may stop early. Radius-only sums depend on the visiting order, so they
     // keep the fixed sorted row-major sweep.

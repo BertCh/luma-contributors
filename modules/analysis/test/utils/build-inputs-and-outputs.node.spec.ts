@@ -73,7 +73,9 @@ function fixture() {
     'tsconfig.build.json',
     JSON.stringify({
       files: [],
-      references: ['analysis', 'lenses', 'kepler'].map(name => ({path: `./modules/${name}`}))
+      references: ['analysis', 'acoustics', 'lenses'].map(name => ({
+        path: `./modules/${name}`
+      }))
     })
   );
   mkdirSync(join(directory, 'node_modules/.bin'), {recursive: true});
@@ -85,7 +87,7 @@ function fixture() {
     `#!${process.execPath}\nrequire('node:child_process').execFileSync(process.execPath, [${JSON.stringify(join(ROOT, 'node_modules/typescript/lib/tsc.js'))}, ...process.argv.slice(2)], {stdio:'inherit'});`
   );
   chmodSync(join(directory, 'node_modules/.bin/tspc'), 0o755);
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     write(
       directory,
       `modules/${name}/src/index.ts`,
@@ -723,19 +725,19 @@ it.each([
       `
         exports.getMarker = () => 11;
         const fs = require('node:fs');
-        const installed = ${JSON.stringify(['analysis', 'lenses', 'kepler'].map(name => join(directory, 'modules', name, 'dist/index.js')))}.every(file => fs.existsSync(file));
+        const installed = ${JSON.stringify(['analysis', 'acoustics', 'lenses'].map(name => join(directory, 'modules', name, 'dist/index.js')))}.every(file => fs.existsSync(file));
         throw new Error('live-only resolution sentinel; all installed: ' + installed);
       `
     );
   }
   const previousLatest = '{"previous":"release"}\n';
   write(directory, '.typecheck/release-build-latest.json', previousLatest);
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     write(directory, `modules/${name}/dist/previous.txt`, `previous ${name} output`);
     write(directory, `modules/${name}/tsconfig.tsbuildinfo`, `previous ${name} cache`);
   }
   const previousTrees = Object.fromEntries(
-    ['analysis', 'lenses', 'kepler'].map(name => [
+    ['analysis', 'acoustics', 'lenses'].map(name => [
       name,
       captureTree(join(directory, 'modules', name, 'dist'))
     ])
@@ -743,7 +745,7 @@ it.each([
   const result = run(directory, 'build-release.mjs', {}, ['--promote']);
   if (state === 'external declaration') {
     expect(result.status, result.output).toBe(0);
-    // One verifier run in the snapshot and one against all three installed packages.
+    // One verifier run in the snapshot and one against all installed packages.
     expect(result.output.match(/verified 3 entry points/g)).toHaveLength(2);
     expect(readFileSync(join(directory, 'modules/analysis/dist/index.d.ts'), 'utf8')).toContain(
       'marker: 11'
@@ -766,7 +768,7 @@ it.each([
     expect(readFileSync(join(directory, '.typecheck/release-build-latest.json'), 'utf8')).toBe(
       previousLatest
     );
-    for (const name of ['analysis', 'lenses', 'kepler']) {
+    for (const name of ['analysis', 'acoustics', 'lenses']) {
       assertRestoredTree(join(directory, 'modules', name, 'dist'), previousTrees[name]!);
       expect(readFileSync(join(directory, `modules/${name}/dist/previous.txt`), 'utf8')).toBe(
         `previous ${name} output`
@@ -1133,7 +1135,7 @@ it('release-style snapshots verify with the existing named-script copy list', ()
     mkdirSync(workspace, {recursive: true});
     copyFileSync(join(directory, file), join(workspace, file));
   }
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     for (const file of ['package.json', 'tsconfig.json', 'src']) {
       mkdirSync(join(workspace, 'modules', name), {recursive: true});
       cpSync(join(directory, 'modules', name, file), join(workspace, 'modules', name, file), {
@@ -1165,7 +1167,7 @@ await buildPackages(${JSON.stringify(workspace)}, ${JSON.stringify(join(director
   result = run(workspace, 'verify-package-exports.mjs');
   expect(result.status, result.output).toBe(0);
   // Promotion moves only dist: the same external declaration must have the same identity live.
-  for (const name of ['analysis', 'lenses', 'kepler'])
+  for (const name of ['analysis', 'acoustics', 'lenses'])
     renameSync(join(workspace, 'modules', name, 'dist'), join(directory, 'modules', name, 'dist'));
   result = run(directory, 'verify-package-exports.mjs');
   expect(result.status, result.output).toBe(0);
@@ -1207,7 +1209,7 @@ it('B3 verifies a no-config package using the supported fallback planner', () =>
   const directory = fixture();
   let result = run(directory);
   expect(result.status, result.output).toBe(0);
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     rmSync(join(directory, 'modules', name, 'tsconfig.json'));
     rmSync(join(directory, 'modules', name, 'dist/.build-record.json'));
     for (const file of ['index.js', 'index.cjs', 'index.d.ts']) {

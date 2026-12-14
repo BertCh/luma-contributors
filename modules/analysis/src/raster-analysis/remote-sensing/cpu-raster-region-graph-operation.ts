@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
@@ -106,47 +106,33 @@ export function computeRasterRegionGraphOnCPU(
       adjacency[other * regionCount + label]++;
     }
   }
-  const originalMeans = Float64Array.from(sums, (sum, region) =>
-    counts[region] > 0 ? sum / counts[region] : NaN
-  );
   const weights = new Float32Array(regionCount ** 2).fill(NaN);
   if (fixed) {
-    const preciseWeights = new Float64Array(regionCount ** 2).fill(NaN);
-    // Original-region means define static edge weights for both fixed search routes.
-    for (let first = 0; first < regionCount; first++) {
-      for (let second = first + 1; second < regionCount; second++) {
-        if (adjacency[first * regionCount + second] === 0) continue;
-        const weight = Math.abs(originalMeans[first] - originalMeans[second]);
+    // Keep float64 precision for comparisons without a second regionCount² weight matrix.
+    const originalMeans = Float64Array.from(sums, (sum, region) =>
+      counts[region] > 0 ? sum / counts[region] : NaN
+    );
+    const edgeWeight = (first: number, second: number) =>
+      Math.abs(originalMeans[first] - originalMeans[second]);
+    if (boundaryEdges) {
+      for (const {first, second} of boundaryEdges) {
+        const weight = edgeWeight(first, second);
         weights[first * regionCount + second] = weight;
         weights[second * regionCount + first] = weight;
-        preciseWeights[first * regionCount + second] = weight;
-        preciseWeights[second * regionCount + first] = weight;
       }
-    }
-    if (dense) {
-      for (let round = 0; round < options.maximumIterations; round++) {
-        const previous = mapping.slice();
-        let changed = false;
-        for (let region = 0; region < regionCount; region++) {
-          for (let neighbor = 0; neighbor < regionCount; neighbor++) {
-            const weight = preciseWeights[region * regionCount + neighbor];
-            if (Number.isFinite(weight) && weight <= mergeThreshold)
-              mapping[region] = Math.min(mapping[region], previous[neighbor]);
-          }
-          changed ||= mapping[region] !== previous[region];
-        }
-        if (!changed) break;
-      }
-    } else {
       const rounds = Math.min(options.maximumIterations, Math.ceil(Math.log2(regionCount)));
+      const selectedEdges = new Int32Array(regionCount);
+      const selectedWeights = new Float64Array(regionCount);
       for (let round = 0; round < rounds; round++) {
-        const selectedEdges = new Int32Array(regionCount).fill(-1);
-        const selectedWeights = new Float64Array(regionCount).fill(Infinity);
+        selectedEdges.fill(-1);
+        selectedWeights.fill(Infinity);
         // Boundaries retain raster traversal order, matching the GPU edge-index tie break.
-        boundaryEdges!.forEach(({first, second}, edge) => {
+        let changed = false;
+        boundaryEdges.forEach(({first, second}, edge) => {
           if (mapping[first] === mapping[second]) return;
-          const weight = preciseWeights[first * regionCount + second];
+          const weight = edgeWeight(first, second);
           if (!Number.isFinite(weight) || weight > mergeThreshold) return;
+          changed = true;
           for (const root of [mapping[first], mapping[second]]) {
             if (weight < selectedWeights[root]) {
               selectedWeights[root] = weight;
@@ -154,22 +140,52 @@ export function computeRasterRegionGraphOnCPU(
             }
           }
         });
+        if (!changed) break;
         for (const edge of selectedEdges) {
           if (edge < 0) continue;
-          const {first, second} = boundaryEdges![edge];
-          mergeRoots(mapping, mapping[first], mapping[second]);
+          const {first, second} = boundaryEdges[edge];
+          if (mapping[first] !== mapping[second])
+            mergeRoots(mapping, mapping[first], mapping[second]);
         }
       }
-    }
-    for (let region = 0; region < regionCount; region++) {
-      for (let neighbor = 0; neighbor < regionCount; neighbor++) {
-        const weight = preciseWeights[region * regionCount + neighbor];
-        if (
-          Number.isFinite(weight) &&
-          weight <= mergeThreshold &&
-          mapping[neighbor] < mapping[region]
+      iterationLimitReached = Number(
+        boundaryEdges.some(
+          ({first, second}) =>
+            mapping[first] !== mapping[second] && edgeWeight(first, second) <= mergeThreshold
         )
-          iterationLimitReached = 1;
+      );
+    } else {
+      // An undirected edge propagates in both directions from the same previous round.
+      // The final pass only checks whether another propagation would change any label.
+      const previous = new Uint32Array(regionCount);
+      for (let round = 0; round <= options.maximumIterations; round++) {
+        previous.set(mapping);
+        let changed = false;
+        for (let first = 0; first < regionCount; first++) {
+          for (let second = first + 1; second < regionCount; second++) {
+            if (adjacency[first * regionCount + second] === 0) continue;
+            const weight = edgeWeight(first, second);
+            if (round === 0) {
+              weights[first * regionCount + second] = weight;
+              weights[second * regionCount + first] = weight;
+            }
+            if (
+              previous[first] === previous[second] ||
+              !Number.isFinite(weight) ||
+              weight > mergeThreshold
+            )
+              continue;
+            changed = true;
+            if (round === options.maximumIterations) {
+              iterationLimitReached = 1;
+              break;
+            }
+            mapping[first] = Math.min(mapping[first], previous[second]);
+            mapping[second] = Math.min(mapping[second], previous[first]);
+          }
+          if (iterationLimitReached) break;
+        }
+        if (!changed || iterationLimitReached) break;
       }
     }
   } else {
@@ -276,7 +292,7 @@ function validateRegionOptions(
 }
 
 /** CPU twin; drops GPU region/round caps and preserves the explicit iteration budget. */
-export class CPURasterRegionGraphOperation extends GPUCPUOperation {
+export class CPURasterRegionGraphOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterRegionGraphOperationProps) {
     const props = snapshotRasterRegionGraphOperationProps(inputProps);
     const id = props.id ?? 'raster-region-graph';
@@ -304,12 +320,16 @@ export class CPURasterRegionGraphOperation extends GPUCPUOperation {
       id,
       inputs: inputNames,
       outputs: {
-        [props.output.adjacency]: gpuGraph.vector('uint32', {length: props.regionCount ** 2}),
-        [props.output.weights]: gpuGraph.vector('float32', {length: props.regionCount ** 2}),
-        [props.output.mapping]: gpuGraph.vector('uint32', {length: props.regionCount}),
-        [props.output.status.iterationLimitReached]: gpuGraph.vector('uint32', {length: 1}),
+        [props.output.adjacency]: {
+          type: 'vector',
+          format: 'uint32',
+          length: props.regionCount ** 2
+        },
+        [props.output.weights]: {type: 'vector', format: 'float32', length: props.regionCount ** 2},
+        [props.output.mapping]: {type: 'vector', format: 'uint32', length: props.regionCount},
+        [props.output.status.iterationLimitReached]: {type: 'vector', format: 'uint32', length: 1},
         ...(props.output.status.complete !== undefined
-          ? {[props.output.status.complete]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[props.output.status.complete]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

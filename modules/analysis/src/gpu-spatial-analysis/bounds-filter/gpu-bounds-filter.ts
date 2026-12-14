@@ -14,12 +14,12 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUCompactOutput,
   GPUUint32Rows

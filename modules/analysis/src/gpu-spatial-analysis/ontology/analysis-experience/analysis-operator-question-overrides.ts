@@ -2,6 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUAnalysisQuestion} from './analysis-experience-types';
+import {
+  HYDROCLIMATE_OPERATORS,
+  WATER_OPTICS_OPERATORS,
+  RIVER_HYDRAULICS_OPERATORS,
+  LANDSCAPE_WINDOW_OPERATORS,
+  RADAR_DEFORMATION_OPERATORS
+} from '../all-entry-points/environmental-raster-metadata';
 
 /**
  * Operators whose question the rules below get wrong or cannot see. The first question is the
@@ -11,6 +18,18 @@ import type {GPUAnalysisQuestion} from './analysis-experience-types';
  */
 export const OPERATOR_QUESTION_OVERRIDES: ReadonlyMap<string, readonly GPUAnalysisQuestion[]> =
   new Map<string, readonly GPUAnalysisQuestion[]>([
+    // These models estimate a local value, even when the name includes solar radiation.
+    ...Object.keys(HYDROCLIMATE_OPERATORS).map(name => [name, ['what-is-at-each-place']] as const),
+    ...Object.keys(WATER_OPTICS_OPERATORS).map(name => [name, ['what-is-at-each-place']] as const),
+    ...Object.keys(RIVER_HYDRAULICS_OPERATORS).map(
+      name => [name, ['how-it-moves', 'what-is-at-each-place']] as const
+    ),
+    ...Object.keys(LANDSCAPE_WINDOW_OPERATORS).map(
+      name => [name, ['what-is-at-each-place']] as const
+    ),
+    ...Object.keys(RADAR_DEFORMATION_OPERATORS).map(
+      name => [name, ['what-changed', 'what-is-at-each-place']] as const
+    ),
     ['GPUSplatRayGrid', ['prepare-data']],
     ['GPUSplatCrossSection', ['shape-of-the-surface']],
     ['GPUSplatChangeDetection', ['what-changed']],

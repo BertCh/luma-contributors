@@ -3,7 +3,11 @@
 
 import {createRequire} from 'node:module';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, GraphVectorView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {
   GPUPointCloudChange,
   type GPUPointCloudChangeProps
@@ -186,10 +190,10 @@ it('ENT-02: VoxelMerge accepts chunked vectors from the CommonJS module conditio
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
-    const {GraphVectorView: ForeignVector} = createRequire(import.meta.url)(
-      '@luma.gl/graph/gpu-core'
+    const {GPUGraphVectorView: ForeignVector} = createRequire(import.meta.url)(
+      '@luma.gl/graph/api'
     ) as {
-      GraphVectorView: new (
+      GPUGraphVectorView: new (
         props: ConstructorParameters<typeof GraphVectorView>[0]
       ) => GraphVectorView;
     };

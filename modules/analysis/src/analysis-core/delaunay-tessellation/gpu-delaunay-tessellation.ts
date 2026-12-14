@@ -25,12 +25,12 @@ import {clamp} from '@math.gl/core/matrix';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../contracts/spatial-context';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   validateCommandNodeBudget,
   validateCapacity,
@@ -49,7 +49,7 @@ import {validateGPUStatusPort, type GPUBoundedResultStatusPort} from '../contrac
 import {EXACT_ORIENTATION_WGSL} from '../kernels/exact-orientation-wgsl';
 import {IS_FINITE_BITS_WGSL} from '../kernels/wgsl-common';
 
-import {getCoreDefaultBuffer} from '../contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -66,15 +66,11 @@ export function validateDelaunayLogicalOutputs(
   for (let firstIndex = 0; firstIndex < fields.length; firstIndex++) {
     const [firstName, first] = fields[firstIndex];
     if (first.length === 0) continue;
-    const firstBuffer = first.buffer.defaultBuffer
-      ? getCoreDefaultBuffer(first.buffer.defaultBuffer)
-      : first.buffer;
+    const firstBuffer = getGraphViewPhysicalBufferIdentity(first);
     for (let secondIndex = firstIndex + 1; secondIndex < fields.length; secondIndex++) {
       const [secondName, second] = fields[secondIndex];
       if (second.length === 0) continue;
-      const secondBuffer = second.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(second.buffer.defaultBuffer)
-        : second.buffer;
+      const secondBuffer = getGraphViewPhysicalBufferIdentity(second);
       validateRequirement(
         id,
         firstBuffer !== secondBuffer ||

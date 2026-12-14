@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
 import {GPUAdjacencyMatrix} from '../../src/gpu-network/adjacency-matrix/gpu-adjacency-matrix';
 import {GPUNetworkCostWeights} from '../../src/gpu-network/network-cost-weights/gpu-network-cost-weights';

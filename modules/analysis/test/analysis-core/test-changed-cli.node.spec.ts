@@ -1604,7 +1604,7 @@ describe('test-changed execution', () => {
     const [dropped, accepted] = NODE_SPECS;
     const reason = 'fixture typecheck exclusion';
     writeFile(root, 'scripts/typecheck-tests.mjs', "'--roots';");
-    writeJSON(root, 'test/kepler-compute-example-specs.json', {
+    writeJSON(root, 'test/spec-exclusions.json', {
       excludedFromTypecheck: {[dropped]: reason}
     });
     const selector = writeSelector(root, {typecheckRoots: NODE_SPECS});
@@ -2267,8 +2267,8 @@ describe('test-changed execution', () => {
 
   it('passes backed specs to W4 and records owed cross-tree consumer stages', async () => {
     const {root} = makeFixture();
-    const exampleConsumer = 'examples/deck/kepler-compute/src/consumer.ts';
-    const exampleConfig = 'examples/deck/kepler-compute/tsconfig.json';
+    const exampleConsumer = 'examples/deck/react-spatial-analysis/src/consumer.ts';
+    const exampleConfig = 'examples/deck/react-spatial-analysis/tsconfig.json';
     const websiteConsumer = 'website/src/consumer.ts';
     const excludedConsumer = 'website/src/excluded.ts';
     const websiteConfig = 'website/tsconfig.json';
@@ -2286,7 +2286,11 @@ describe('test-changed execution', () => {
       exclude: ['src/**/*.ts']
     });
     writeFile(root, script);
-    writeFile(root, exampleSpec, "import '../examples/deck/kepler-compute/src/consumer';\n");
+    writeFile(
+      root,
+      exampleSpec,
+      "import '../examples/deck/react-spatial-analysis/src/consumer';\n"
+    );
     writeFile(root, websiteSpec, "import '../../../../website/src/consumer';\n");
     writeFile(root, 'scripts/typecheck-tests.mjs', "'--roots'; '--source-roots';");
     const selector = writeSelector(root, {

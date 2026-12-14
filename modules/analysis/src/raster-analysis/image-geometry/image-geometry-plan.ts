@@ -6,26 +6,39 @@ import {
   DEPTH_BICUBIC_WGSL,
   DEPTH_GELU_WGSL,
   getDepthAttentionKernel,
+  getDepthAttentionWorkgroupByteLength,
   getDepthLayerNormBody
 } from '../monocular-depth/monocular-depth-kernels';
 import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
 import {TESSERA_NANO_ATTENTION_WORKGROUP_SIZE} from '../tessera-encoder/tessera-nano-kernels';
-import {getImageGeometryCameraKernel, IMAGE_GEOMETRY_CAMERA_WORDS} from './image-geometry-camera';
+import {getImageGeometryTiledAttention} from './image-geometry-attention';
+import {
+  getImageGeometryCameraKernel,
+  IMAGE_GEOMETRY_CAMERA_COARSE_PROBES,
+  IMAGE_GEOMETRY_CAMERA_SAMPLE_COUNT,
+  IMAGE_GEOMETRY_CAMERA_SAMPLE_WORDS,
+  IMAGE_GEOMETRY_CAMERA_WORDS
+} from './image-geometry-camera';
 import {
   getImageGeometryConvolutionKernel,
+  getImageGeometryMatrixKernel,
+  getImageGeometryPolyphaseFilterKernel,
   getImageGeometryRemapBody,
   getImageGeometryPointPublicationKernel,
   getImageGeometryNormalPublicationKernel,
-  getImageGeometryTransposeBody,
+  getImageGeometryTransposeKernel,
   IMAGE_GEOMETRY_BILINEAR_WGSL,
   IMAGE_GEOMETRY_TRIANGLE_WGSL,
-  IMAGE_GEOMETRY_UV_WGSL
+  IMAGE_GEOMETRY_UV_WGSL,
+  IMAGE_GEOMETRY_WIDE_MATRIX_WORKGROUP_BYTES
 } from './image-geometry-kernels';
 import {
-  IMAGE_GEOMETRY_HEADS,
+  type IMAGE_GEOMETRY_HEADS,
   IMAGE_GEOMETRY_PATCH_SIZE,
+  IMAGE_GEOMETRY_WORD_BYTES,
   type ImageGeometryModel
 } from './image-geometry-parameters';
+import {getImageGeometryWinograd4x4Kernels, WINOGRAD_TILE_SIZE} from './image-geometry-winograd';
 
 export const IMAGE_GEOMETRY_RGB = ['red', 'green', 'blue'] as const;
 
@@ -47,32 +60,21 @@ type ImageGeometryKernel = {
   workgroupSize?: number;
   declarations?: string;
 };
-type ImageGeometryMatrix = {
-  source: ImageGeometryStorage;
-  weights: string;
-  destination: ImageGeometryActivation;
-  rows: number;
-  inner: number;
-  columns: number;
+type ImageGeometryStep = {
+  name: string;
+  bindings: ImageGeometryBinding[];
+  kernel: ImageGeometryKernel;
+  capture?: ImageGeometryActivation;
 };
-export type ImageGeometryStep =
-  | {
-      name: string;
-      bindings: ImageGeometryBinding[];
-      kernel: ImageGeometryKernel;
-      capture?: ImageGeometryActivation;
-    }
-  | {name: string; matrix: ImageGeometryMatrix};
 
 type ImageShape = {width: number; height: number};
 type ImageTensor = ImageShape & {channels: number; data: ImageGeometryActivation};
 
-export function getImageGeometryStepStorage(
-  step: ImageGeometryStep
-): readonly ImageGeometryStorage[] {
-  if ('matrix' in step) return [step.matrix.source, step.matrix.weights, step.matrix.destination];
-  return step.bindings.map(binding => binding.storage);
-}
+/** Kernel choices used for controlled performance comparisons within the optimized mode. */
+export type ImageGeometryKernelVariants = {
+  wideMatrix: boolean;
+  preparedCamera: boolean;
+};
 
 export function createImageGeometryPlan(options: {
   width: number;
@@ -81,9 +83,30 @@ export function createImageGeometryPlan(options: {
   patchHeight: number;
   model: ImageGeometryModel;
   masks: readonly boolean[];
+  includeNormals: boolean;
   maximumIterations: number;
+  executionMode: 'reference' | 'optimized';
+  maximumTransformBytes: number;
+  maximumWorkgroupBytes: number;
+  variants?: Partial<ImageGeometryKernelVariants>;
 }) {
-  const {width, height, patchWidth, patchHeight, model, masks, maximumIterations} = options;
+  const {
+    width,
+    height,
+    patchWidth,
+    patchHeight,
+    model,
+    masks,
+    includeNormals,
+    maximumIterations,
+    executionMode,
+    maximumTransformBytes,
+    maximumWorkgroupBytes
+  } = options;
+  const optimized = executionMode === 'optimized';
+  const {wideMatrix = true, preparedCamera = true} = options.variants ?? {};
+  const useWideMatrix =
+    optimized && wideMatrix && maximumWorkgroupBytes >= IMAGE_GEOMETRY_WIDE_MATRIX_WORKGROUP_BYTES;
   const {
     embeddingWidth,
     decoderWidths,
@@ -100,6 +123,17 @@ export function createImageGeometryPlan(options: {
   const patchElements = 3 * patchSize ** 2;
   const patchCount = patchWidth * patchHeight;
   const tokenCount = patchCount + 1;
+  const tiledAttention = optimized
+    ? getImageGeometryTiledAttention(tokenCount, embeddingWidth, headCount, maximumWorkgroupBytes)
+    : undefined;
+  const attentionKernel = tiledAttention ?? {
+    ...getDepthAttentionKernel(tokenCount, embeddingWidth, headCount),
+    invocationCount: tokenCount * headCount * TESSERA_NANO_ATTENTION_WORKGROUP_SIZE,
+    workgroupSize: TESSERA_NANO_ATTENTION_WORKGROUP_SIZE,
+    cooperative: true
+  };
+  const attentionWorkgroupBytes =
+    tiledAttention?.workgroupBytes ?? getDepthAttentionWorkgroupByteLength(tokenCount);
   const pixelCount = width * height;
   const modelWidth = patchWidth * patchSize;
   const modelHeight = patchHeight * patchSize;
@@ -162,22 +196,11 @@ export function createImageGeometryPlan(options: {
       residual?: ImageGeometryActivation;
       gain?: string;
       capture?: boolean;
+      wide?: boolean;
     } = {}
   ) => {
-    const product = activation(`${stage}-product`, rows * columns);
-    const destination = activation(stage, product.length);
-    steps.push({
-      name: product.name,
-      matrix: {
-        source,
-        weights: `${prefix}.weight`,
-        destination: product,
-        rows,
-        inner,
-        columns
-      }
-    });
-    const bindings = [read('source', product), read('bias', `${prefix}.bias`)];
+    const destination = activation(stage, rows * columns);
+    const bindings = [read('bias', `${prefix}.bias`)];
     let result = 'value';
     if (settings.activation === 'gelu') result = 'gelu(value)';
     if (settings.activation === 'relu') result = 'select(value, 0.0, value < 0.0)';
@@ -185,14 +208,42 @@ export function createImageGeometryPlan(options: {
       bindings.push(read('residual', settings.residual), read('gain', settings.gain));
       result = 'residual[residualOffset + index] + gain[gainOffset + channel] * value';
     }
+    const declarations = settings.activation === 'gelu' ? DEPTH_GELU_WGSL : undefined;
+    if (optimized) {
+      kernel(
+        stage,
+        getImageGeometryMatrixKernel(rows, inner, columns, {
+          wide: useWideMatrix && settings.wide,
+          declarations,
+          store: (row, column, value) => `let index = ${row} * ${columns}u + ${column};
+    let channel = ${column};
+    let value = ${value} + bias[biasOffset + channel];
+    destination[destinationOffset + index] = ${result};`
+        }),
+        [
+          read('source', source),
+          read('weights', `${prefix}.weight`),
+          ...bindings,
+          write('destination', destination)
+        ],
+        settings.capture ? destination : undefined
+      );
+      return destination;
+    }
+    const product = activation(`${stage}-product`, destination.length);
+    kernel(product.name, getImageGeometryMatrixKernel(rows, inner, columns), [
+      read('source', source),
+      read('weights', `${prefix}.weight`),
+      write('destination', product)
+    ]);
     elementwise(
       destination,
-      bindings,
+      [read('source', product), ...bindings],
       `
 let channel = index % ${columns}u;
 let value = source[sourceOffset + index] + bias[biasOffset + channel];
 destination[destinationOffset + index] = ${result};`,
-      settings.activation === 'gelu' ? DEPTH_GELU_WGSL : undefined,
+      declarations,
       settings.capture
     );
     return destination;
@@ -386,17 +437,12 @@ destination[destinationOffset + index] = value;`,
       tokenCount,
       embeddingWidth,
       3 * embeddingWidth,
-      {capture: true}
+      {capture: true, wide: true}
     );
     const attention = activation(`${stage}-attention`, tokenCount * embeddingWidth);
     kernel(
       attention.name,
-      {
-        ...getDepthAttentionKernel(tokenCount, embeddingWidth, headCount),
-        invocationCount: tokenCount * headCount * TESSERA_NANO_ATTENTION_WORKGROUP_SIZE,
-        workgroupSize: TESSERA_NANO_ATTENTION_WORKGROUP_SIZE,
-        cooperative: true
-      },
+      attentionKernel,
       [read('projections', projections), write('destination', attention)],
       attention
     );
@@ -407,7 +453,7 @@ destination[destinationOffset + index] = value;`,
       tokenCount,
       embeddingWidth,
       embeddingWidth,
-      {residual: tokens, gain: `${prefix}.ls1.gamma`}
+      {residual: tokens, gain: `${prefix}.ls1.gamma`, wide: true}
     );
     const mlpInput = normalize(`${stage}-norm2`, `${prefix}.norm2`, residual, tokenCount);
     const hidden = projection(
@@ -426,7 +472,7 @@ destination[destinationOffset + index] = value;`,
       tokenCount,
       feedForwardWidth,
       embeddingWidth,
-      {residual, gain: `${prefix}.ls2.gamma`, capture: true}
+      {residual, gain: `${prefix}.ls2.gamma`, capture: true, wide: true}
     );
     const tap = featureBlocks.indexOf(block);
     if (tap !== -1) {
@@ -474,7 +520,15 @@ destination[destinationOffset + index] = value;`,
     source: ImageTensor,
     channels: number,
     size: number,
-    settings: {resize?: boolean; rectify?: boolean; capture?: boolean} = {}
+    settings: {
+      resize?: boolean;
+      rectify?: boolean;
+      capture?: boolean;
+      skip?: ImageGeometryActivation;
+      outputBias?: string;
+      polyphase?: boolean;
+      parameters?: {weights: ImageGeometryStorage; bias: ImageGeometryStorage};
+    } = {}
   ) => {
     const factor = settings.resize ? 2 : 1;
     const destination = tensor(
@@ -482,24 +536,125 @@ destination[destinationOffset + index] = value;`,
       {width: source.width * factor, height: source.height * factor},
       channels
     );
-    kernel(
-      stage,
-      getImageGeometryConvolutionKernel(
+    const {weights, bias} = settings.parameters ?? {
+      weights: `${prefix}.weight`,
+      bias: `${prefix}.bias`
+    };
+    const tail = [read('bias', bias)];
+    if (settings.skip) tail.push(read('skip', settings.skip));
+    if (settings.outputBias) tail.push(read('outputBias', settings.outputBias));
+    tail.push(write('destination', destination.data));
+    const capture = settings.capture ? destination.data : undefined;
+    const tileColumns = Math.ceil(destination.width / WINOGRAD_TILE_SIZE);
+    const tileCount = tileColumns * Math.ceil(destination.height / WINOGRAD_TILE_SIZE);
+    const transformLengths = [
+      tileCount * source.channels,
+      source.channels * channels,
+      tileCount * channels
+    ].map(length => length * (WINOGRAD_TILE_SIZE + 2) ** 2);
+    const [inputLength, weightLength, outputLength] = transformLengths;
+    if (
+      optimized &&
+      size === 3 &&
+      tileCount >= 16 &&
+      Math.min(source.channels, channels) >= 16 &&
+      (inputLength + weightLength + outputLength) * IMAGE_GEOMETRY_WORD_BYTES <=
+        maximumTransformBytes
+    ) {
+      const input = activation(`${stage}-winograd-input`, inputLength);
+      const filters = activation(`${stage}-winograd-filters`, weightLength);
+      const product = activation(`${stage}-winograd-product`, outputLength);
+      const shader = getImageGeometryWinograd4x4Kernels(
         source,
         destination,
-        size,
-        Boolean(settings.resize),
-        Boolean(settings.rectify)
-      ),
-      [
-        read('source', source.data),
-        read('weights', `${prefix}.weight`),
-        read('bias', `${prefix}.bias`),
-        write('destination', destination.data)
-      ],
-      settings.capture ? destination.data : undefined
-    );
+        tileColumns,
+        tileCount,
+        {
+          resize: Boolean(settings.resize),
+          rectify: Boolean(settings.rectify),
+          addSkip: Boolean(settings.skip)
+        }
+      );
+      kernel(input.name, shader.input, [read('source', source.data), write('destination', input)]);
+      kernel(filters.name, shader.weights, [
+        read('source', weights),
+        write('destination', filters)
+      ]);
+      kernel(product.name, shader.matrix, [
+        read('source', input),
+        read('weights', filters),
+        write('destination', product)
+      ]);
+      kernel(stage, shader.output, [read('source', product), ...tail], capture);
+    } else {
+      kernel(
+        stage,
+        getImageGeometryConvolutionKernel(
+          source,
+          destination,
+          size,
+          Boolean(settings.resize && !settings.polyphase),
+          Boolean(settings.rectify),
+          {
+            addSkip: Boolean(settings.skip),
+            addOutputBias: Boolean(settings.outputBias),
+            narrowOutput: optimized && channels <= 4,
+            polyphase: Boolean(settings.polyphase)
+          }
+        ),
+        [read('source', source.data), read('weights', weights), ...tail],
+        capture
+      );
+    }
     return destination;
+  };
+  const composeOutputProjection = (
+    stage: string,
+    prefix: string,
+    head: string,
+    inputChannels: number,
+    outputChannels: number,
+    kernelSize: number
+  ) => {
+    const intermediateChannels = decoderWidths[4];
+    const kernelArea = kernelSize ** 2;
+    const weightsPerChannel = inputChannels * kernelArea;
+    const weights = activation(`${stage}-filters`, outputChannels * weightsPerChannel);
+    const bias = activation(`${stage}-bias`, outputChannels);
+    const bindings = [
+      read('weights', `${prefix}.weight`),
+      read('bias', `${prefix}.bias`),
+      read('projection', `${head}.output_blocks.4.weight`)
+    ];
+    // The final head is linear: H(P(neck) + U(previous)) = HP(neck) + HU(previous).
+    // Compose each branch with H on the GPU so replay sees any updated weight shard.
+    kernel(
+      `${stage}-compose`,
+      {
+        invocationCount: weights.length + bias.length,
+        body: /* wgsl */ `
+let outputChannel = index / ${weightsPerChannel + 1}u;
+let coefficient = index % ${weightsPerChannel + 1}u;
+let isBias = coefficient == ${weightsPerChannel}u;
+var value = 0.0;
+for (var channel = 0u; channel < ${intermediateChannels}u; channel++) {
+  var weight: f32;
+  if (isBias) {
+    weight = bias[biasOffset + channel];
+  } else {
+    weight = weights[weightsOffset + channel * ${weightsPerChannel}u + coefficient];
+  }
+  value += projection[projectionOffset + outputChannel * ${intermediateChannels}u + channel] * weight;
+}
+if (isBias) {
+  destinationBias[destinationBiasOffset + outputChannel] = value;
+} else {
+  destination[destinationOffset + outputChannel * ${weightsPerChannel}u + coefficient] = value;
+}`
+      },
+      [...bindings, write('destination', weights), write('destinationBias', bias)]
+    );
+    return {weights, bias};
   };
   const transpose = (stage: string, prefix: string, source: ImageTensor, channels: number) => {
     const destination = tensor(
@@ -507,15 +662,12 @@ destination[destinationOffset + index] = value;`,
       {width: source.width * 2, height: source.height * 2},
       channels
     );
-    elementwise(
-      destination.data,
-      [
-        read('source', source.data),
-        read('weights', `${prefix}.weight`),
-        read('bias', `${prefix}.bias`)
-      ],
-      getImageGeometryTransposeBody(source, channels)
-    );
+    kernel(stage, getImageGeometryTransposeKernel(source, channels), [
+      read('source', source.data),
+      read('weights', `${prefix}.weight`),
+      read('bias', `${prefix}.bias`),
+      write('destination', destination.data)
+    ]);
     return destination;
   };
   const pyramid = decoderWidths.map((channels, level) => ({
@@ -552,32 +704,98 @@ destination[destinationOffset + index] = value;`,
     );
     return input;
   });
-  const decode = (name: string, inputs: readonly ImageTensor[]) => {
+  const decode = (name: string, inputs: readonly ImageTensor[], outputChannels?: number) => {
     let previous: ImageTensor | undefined;
     const outputs: ImageTensor[] = [];
     for (const [level, input] of inputs.entries()) {
       const channels = decoderWidths[level];
       const stage = `${name}-level-${level}`;
+      if (level === 4 && outputChannels !== undefined && previous) {
+        const project = composeOutputProjection(
+          `${stage}-project`,
+          `${name}.input_blocks.4`,
+          name,
+          input.channels,
+          outputChannels,
+          1
+        );
+        const upsample = composeOutputProjection(
+          `${stage}-upsample`,
+          `${name}.resamplers.3.1`,
+          name,
+          previous.channels,
+          outputChannels,
+          3
+        );
+        const projected = convolution(
+          `${stage}-project`,
+          `${name}.input_blocks.4`,
+          input,
+          outputChannels,
+          1,
+          {parameters: project}
+        );
+        // Fold the bilinear taps into four filters on the low-resolution lattice. One
+        // block then reuses the same low-resolution samples across the four output parities.
+        const phaseKernel = getImageGeometryPolyphaseFilterKernel(
+          previous.channels,
+          outputChannels
+        );
+        const upsampleWeights = activation(`${stage}-phase-filters`, phaseKernel.invocationCount);
+        kernel(upsampleWeights.name, phaseKernel, [
+          read('source', upsample.weights),
+          write('destination', upsampleWeights)
+        ]);
+        outputs.push(
+          convolution(`${name}-logits`, `${name}.resamplers.3.1`, previous, outputChannels, 3, {
+            resize: true,
+            polyphase: true,
+            parameters: {weights: upsampleWeights, bias: upsample.bias},
+            skip: projected.data,
+            // Preserve the final bias across cancellation between the two projected branches.
+            outputBias: `${name}.output_blocks.4.bias`,
+            capture: true
+          })
+        );
+        continue;
+      }
       let current = convolution(
         `${stage}-project`,
         `${name}.input_blocks.${level}`,
         input,
         channels,
-        1
+        1,
+        optimized ? {skip: previous?.data} : undefined
       );
-      if (previous) current = {...current, data: add(`${stage}-fuse`, current.data, previous.data)};
+      if (!optimized && previous)
+        current = {...current, data: add(`${stage}-fuse`, current.data, previous.data)};
       if (level >= 1 && level <= 3) {
         const residual = `${name}.res_blocks.${level}.0.layers`;
         const first = convolution(`${stage}-residual-0`, `${residual}.2`, current, channels, 3, {
           rectify: true
         });
-        const second = convolution(`${stage}-residual-1`, `${residual}.5`, first, channels, 3, {
-          rectify: true
-        });
-        current = {...current, data: add(`${stage}-output`, current.data, second.data, true)};
+        const second = convolution(
+          optimized ? `${stage}-output` : `${stage}-residual-1`,
+          `${residual}.5`,
+          first,
+          channels,
+          3,
+          {
+            rectify: true,
+            ...(optimized ? {skip: current.data, capture: true} : {})
+          }
+        );
+        current = optimized
+          ? second
+          : {...current, data: add(`${stage}-output`, current.data, second.data, true)};
       }
       outputs.push(current);
       if (level < 4) {
+        // The composed final head consumes the level-three tensor directly in its resize kernel.
+        if (level === 3 && outputChannels !== undefined) {
+          previous = current;
+          continue;
+        }
         const next = decoderWidths[level + 1];
         const resampler = `${name}.resamplers.${level}`;
         const upsampled =
@@ -590,12 +808,14 @@ destination[destinationOffset + index] = value;`,
     return outputs;
   };
   const neck = decode('neck', neckInputs);
-  const heads = IMAGE_GEOMETRY_HEADS.map(name => {
-    const decoded = decode(name, neck)[4];
+  const decodeHead = (name: (typeof IMAGE_GEOMETRY_HEADS)[number]) => {
     const channels = name === 'mask_head' ? 1 : 3;
-    const logits = convolution(`${name}-logits`, `${name}.output_blocks.4`, decoded, channels, 1, {
-      capture: true
-    });
+    const decoded = decode(name, neck, optimized ? channels : undefined)[4];
+    const logits = optimized
+      ? decoded
+      : convolution(`${name}-logits`, `${name}.output_blocks.4`, decoded, channels, 1, {
+          capture: true
+        });
     const resized = tensor(`${name}-resized`, {width, height}, channels);
     elementwise(
       resized.data,
@@ -610,8 +830,10 @@ destination[destinationOffset + index] = sampleLinear(coordinate, vec2u(${logits
       true
     );
     return resized;
-  });
-  const [pointLogits, normalLogits, maskLogits] = heads;
+  };
+  const pointLogits = decodeHead('points_head');
+  const normalLogits = includeNormals ? decodeHead('normal_head') : undefined;
+  const maskLogits = decodeHead('mask_head');
   const points = tensor('affine-points', {width, height}, 4);
   kernel(
     points.data.name,
@@ -624,32 +846,75 @@ destination[destinationOffset + index] = sampleLinear(coordinate, vec2u(${logits
     points.data
   );
   const camera = activation('camera-fit', IMAGE_GEOMETRY_CAMERA_WORDS);
-  kernel(
-    camera.name,
-    getImageGeometryCameraKernel(width, height, maximumIterations),
-    [read('points', points.data), read('imageFlags', imageFlags), write('destination', camera)],
-    camera
-  );
+  if (optimized && preparedCamera) {
+    const range = activation('camera-range', 4);
+    const samples = activation(
+      'camera-samples',
+      IMAGE_GEOMETRY_CAMERA_SAMPLE_COUNT * IMAGE_GEOMETRY_CAMERA_SAMPLE_WORDS
+    );
+    const coarse = activation('camera-coarse', 2 * IMAGE_GEOMETRY_CAMERA_COARSE_PROBES);
+    kernel(range.name, getImageGeometryCameraKernel(width, height, maximumIterations, 'range'), [
+      read('points', points.data),
+      read('imageFlags', imageFlags),
+      write('destination', range)
+    ]);
+    kernel(
+      samples.name,
+      getImageGeometryCameraKernel(width, height, maximumIterations, 'samples'),
+      [read('points', points.data), read('cameraRange', range), write('destination', samples)]
+    );
+    const inputs = [read('cameraRange', range), read('cameraSamples', samples)];
+    kernel(coarse.name, getImageGeometryCameraKernel(width, height, maximumIterations, 'coarse'), [
+      ...inputs,
+      write('destination', coarse)
+    ]);
+    kernel(
+      camera.name,
+      getImageGeometryCameraKernel(width, height, maximumIterations, 'refine'),
+      [...inputs, read('coarseScores', coarse), write('destination', camera)],
+      camera
+    );
+  } else {
+    kernel(
+      camera.name,
+      getImageGeometryCameraKernel(width, height, maximumIterations),
+      [read('points', points.data), read('imageFlags', imageFlags), write('destination', camera)],
+      camera
+    );
+  }
 
-  // Split geometry and normals publication to fit the minimum eight storage bindings.
-  const availability = activation('availability', pixelCount, 'uint32');
-  kernel('publish-points', getImageGeometryPointPublicationKernel(width, height), [
-    read('points', points.data),
-    read('normalLogits', normalLogits.data),
+  const pointsBinding = read('points', points.data);
+  const projectionBindings = [
     read('camera', camera),
     read('scale', scale),
     read('imageFlags', imageFlags),
     write('pointMap', 'pointMap'),
-    write('depth', 'depth'),
-    write('availability', availability)
-  ]);
-  kernel('publish-normals', getImageGeometryNormalPublicationKernel(pixelCount), [
-    read('source', normalLogits.data),
-    read('availability', availability),
-    write('normals', 'normals'),
-    write('validity', 'validity'),
-    atomic('flags', outputFlags)
-  ]);
+    write('depth', 'depth')
+  ];
+  if (normalLogits) {
+    // Split geometry and normals publication to fit the minimum eight storage bindings.
+    const availability = activation('availability', pixelCount, 'uint32');
+    kernel('publish-points', getImageGeometryPointPublicationKernel(width, height, true), [
+      pointsBinding,
+      read('normalLogits', normalLogits.data),
+      ...projectionBindings,
+      write('availability', availability)
+    ]);
+    kernel('publish-normals', getImageGeometryNormalPublicationKernel(pixelCount), [
+      read('source', normalLogits.data),
+      read('availability', availability),
+      write('normals', 'normals'),
+      write('validity', 'validity'),
+      atomic('flags', outputFlags)
+    ]);
+  } else {
+    kernel('publish-points', getImageGeometryPointPublicationKernel(width, height, false), [
+      pointsBinding,
+      ...projectionBindings,
+      write('validity', 'validity'),
+      atomic('flags', outputFlags)
+    ]);
+  }
   kernel(
     'publish-camera',
     {
@@ -692,5 +957,5 @@ iterationCount[iterationCountOffset] = u32(camera[cameraOffset + 5u]);`
       write('iterationCount', 'iterationCount')
     ]
   );
-  return {steps, tokenCount};
+  return {steps, attentionWorkgroupBytes};
 }

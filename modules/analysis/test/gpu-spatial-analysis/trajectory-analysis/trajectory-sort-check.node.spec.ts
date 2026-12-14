@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphEntry} from '@luma.gl/graph/api';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {addTrajectorySortCheck} from '../../../src/gpu-spatial-analysis/trajectory-analysis/trajectory-sort-check';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -14,7 +19,7 @@ function countInvalidTimes(times: number[], low?: number[], offsets = [0, times.
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const nodes: GPUCommandNode[] = [];
-  graph.add = node => {
+  (graph as {add(entry: GPUCommandGraphEntry): void}).add = node => {
     nodes.push(node as GPUCommandNode);
   };
   try {
@@ -68,7 +73,7 @@ it('rejects a zero-length status subview before adding either graph node', () =>
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const nodes: GPUCommandNode[] = [];
-  graph.add = node => {
+  (graph as {add(entry: GPUCommandGraphEntry): void}).add = node => {
     nodes.push(node as GPUCommandNode);
   };
   try {
@@ -97,7 +102,7 @@ it('accepts padded status storage and leaves its tail untouched', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const nodes: GPUCommandNode[] = [];
-  graph.add = node => {
+  (graph as {add(entry: GPUCommandGraphEntry): void}).add = node => {
     nodes.push(node as GPUCommandNode);
   };
   try {

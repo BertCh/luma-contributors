@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {IS_FINITE_FLOAT_WGSL} from '../../../src/analysis-core/kernels/wgsl-common';
 import {getCoverageSnapKeyWGSL} from '../../../src/gpu-spatial-analysis/polygon-coverage-topology/coverage-topology-kernels';

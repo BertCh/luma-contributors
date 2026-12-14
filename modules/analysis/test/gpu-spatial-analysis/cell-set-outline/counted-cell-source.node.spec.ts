@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import type {
   GPUCellSetOutlineInput,
@@ -9,7 +9,7 @@ import type {
   GPUCellSetOutlineProps,
   GPUCellCompactionProps
 } from '../../../src/gpu-spatial-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCellSetOutline} from '../../../src/gpu-spatial-analysis/cell-set-outline';
 import {GPUCellCompaction} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-cell-compaction';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

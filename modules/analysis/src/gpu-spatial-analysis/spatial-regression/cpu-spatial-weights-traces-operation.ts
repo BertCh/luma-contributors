@@ -4,7 +4,8 @@
 
 import {snapshotRegressionOperationProps} from './regression-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getTypedArrayName,
   validateCapacity,
@@ -312,7 +313,7 @@ export function computeSpatialWeightsTracesOnCPU(
  * Named completeness ports are refused; use the pure function with concrete certificates
  * or GPUSpatialWeightsTraces with GPU status views.
  */
-export class CPUSpatialWeightsTracesOperation extends GPUCPUOperation {
+export class CPUSpatialWeightsTracesOperation extends CPUAnalysisOperation {
   constructor(props: SpatialWeightsTracesOperationProps) {
     const id = props.id ?? 'spatial-weights-traces';
     validateTraceOperationCertificates(id, props.weights);
@@ -351,12 +352,7 @@ export class CPUSpatialWeightsTracesOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const weights =
           'chunks' in props.weights

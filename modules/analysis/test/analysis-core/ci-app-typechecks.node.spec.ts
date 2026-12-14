@@ -37,7 +37,7 @@ test('CI checks all four apps using their unchanged project configurations', () 
   for (const application of [
     'spatial-analysis-showcase',
     'spatial-analysis-explorer',
-    'kepler-compute'
+    'react-spatial-analysis'
   ]) {
     expect(exampleSteps).toContain(`npx tsc --noEmit -p examples/deck/${application}`);
   }

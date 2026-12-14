@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCompaction, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph} from '@luma.gl/graph/api';
 import {createParallelTreeBuilder} from '../../analysis-core/kernels/parallel-merge-tree';
 import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUPointMinimumSpanningForestProps} from './gpu-point-minimum-spanning-forest';

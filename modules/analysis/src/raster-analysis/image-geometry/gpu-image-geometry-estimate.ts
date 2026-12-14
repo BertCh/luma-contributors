@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
   GPUApproximationStatusPort,
@@ -28,7 +28,6 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {getDepthAttentionWorkgroupByteLength} from '../monocular-depth/monocular-depth-kernels';
 import {TESSERA_NANO_ATTENTION_WORKGROUP_SIZE} from '../tessera-encoder/tessera-nano-kernels';
 import {
   IMAGE_GEOMETRY_CAMERA_WORKGROUP_BYTES,
@@ -36,7 +35,7 @@ import {
   IMAGE_GEOMETRY_MAXIMUM_ITERATIONS
 } from './image-geometry-camera';
 import {
-  IMAGE_GEOMETRY_CONVOLUTION_WORKGROUP_BYTES,
+  IMAGE_GEOMETRY_BLOCKED_WORKGROUP_BYTES,
   IMAGE_GEOMETRY_WORKGROUP_SIZE
 } from './image-geometry-kernels';
 import {createImageGeometryNodes} from './image-geometry-nodes';
@@ -57,14 +56,11 @@ import {
 } from './image-geometry-parameters';
 import {
   createImageGeometryPlan,
-  getImageGeometryStepStorage,
   IMAGE_GEOMETRY_RGB,
-  type ImageGeometryActivation
+  type ImageGeometryActivation,
+  type ImageGeometryKernelVariants
 } from './image-geometry-plan';
 
-// Published GPUMatMul uses a 16 by 16 tile with two workgroup arrays.
-const MATRIX_TILE = 16;
-const MATRIX_LANES = MATRIX_TILE ** 2;
 // Rectangular rounding can add tokens beyond the requested budget. Attention keeps one score per token.
 const MAXIMUM_ROUNDED_PATCH_COUNT = 4096;
 const STATUS_NAMES = [
@@ -90,11 +86,11 @@ export type GPUImageGeometryEstimateStatus = Required<
 export type GPUImageGeometryEstimateOutput = {
   /** Per-pixel metric XYZ, interleaved with three float32 components. X right, Y down, Z forward. */
   pointMap: GraphDataView<'float32x3'>;
-  /** Per-pixel unit camera-space normals, with zero on invalid pixels. */
-  normals: GraphDataView<'float32x3'>;
+  /** Per-pixel unit camera-space normals, with zero on invalid pixels. Omit to skip the normal head. */
+  normals?: GraphDataView<'float32x3'>;
   /** Metric Z in the point map, in the same pixel order. */
   depth: GraphDataView<'float32'>;
-  /** One for usable geometry with a learned normal of length at least 1e-12, zero otherwise. */
+  /** One for finite, positive-depth geometry passing the mask and any requested normal check. */
   validity: GraphDataView<'uint32'>;
   /** One row with horizontal and vertical angles in degrees. */
   fieldOfView: GraphDataView<'float32x2'>;
@@ -115,6 +111,8 @@ export type GPUImageGeometryEstimateProps = {
   tokenBudget?: number;
   /** Maximum camera refinement rounds following the camera probes. Defaults to 28. */
   maximumIterations?: number;
+  /** Float32 execution. Optimized mode can reassociate decoder operations. Default 'reference'. */
+  executionMode?: 'reference' | 'optimized';
   /** Defaults to the MoGe-2 ViT-S normal checkpoint topology. */
   model?: ImageGeometryModel;
 };
@@ -124,7 +122,8 @@ export type GPUImageGeometryEstimateProps = {
  * are camera-space and have no projected CRS. Nonfinite or masked source RGB invalidates the
  * image: every token participates in global attention.
  *
- * Compile-time: grid, device, tokenBudget, model dimensions, maximumIterations, weight layout and view topology.
+ * Compile-time: grid, device, tokenBudget, model dimensions, maximumIterations, executionMode,
+ * weight layout and view topology.
  * Per-frame: contents of RGB, input masks and weight shards.
  */
 export class GPUImageGeometryEstimate implements GPUCommandNodeProducer {
@@ -167,7 +166,7 @@ function roundPatchAxis(value: number): number {
 export function resolveImageGeometryShape(
   props: Pick<
     GPUImageGeometryEstimateProps,
-    'id' | 'device' | 'grid' | 'model' | 'tokenBudget' | 'maximumIterations'
+    'id' | 'device' | 'grid' | 'model' | 'tokenBudget' | 'maximumIterations' | 'executionMode'
   >
 ) {
   const {
@@ -176,16 +175,23 @@ export function resolveImageGeometryShape(
     grid,
     model = IMAGE_GEOMETRY_SMALL_MODEL,
     tokenBudget = IMAGE_GEOMETRY_DEFAULT_TOKENS,
-    maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS
+    maximumIterations = IMAGE_GEOMETRY_DEFAULT_ITERATIONS,
+    executionMode = 'reference'
   } = captureConstructionFields(props, [
     'id',
     'device',
     'grid',
     'model',
     'tokenBudget',
-    'maximumIterations'
+    'maximumIterations',
+    'executionMode'
   ]);
   validateRequirement(id, device?.type === 'webgpu', 'device must support WebGPU compute');
+  validateRequirement(
+    id,
+    executionMode === 'reference' || executionMode === 'optimized',
+    'executionMode must be reference or optimized'
+  );
   validateRequirement(id, Boolean(grid), 'grid must supply width and height');
   const {width, height} = captureConstructionFields(grid, ['width', 'height']);
   validateCapacity(id, 'grid.width', width, 1, IMAGE_GEOMETRY_MAXIMUM_INPUT_SIZE);
@@ -216,6 +222,7 @@ export function resolveImageGeometryShape(
     patchHeight,
     tokenBudget,
     maximumIterations,
+    executionMode,
     model: snapshotImageGeometryModel(id, model)
   };
 }
@@ -334,7 +341,10 @@ export function snapshotImageGeometryLayout(
   return {bufferLengths, tensors};
 }
 
-export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) {
+export function resolveImageGeometryProps(
+  props: GPUImageGeometryEstimateProps,
+  variants?: Partial<ImageGeometryKernelVariants>
+) {
   const shape = resolveImageGeometryShape(props);
   const {id, device, model, width, height} = shape;
   const {image, weights, output} = captureConstructionFields(props, ['image', 'weights', 'output']);
@@ -374,7 +384,7 @@ export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) 
   validateRequirement(
     id,
     Boolean(output),
-    'output must supply pointMap, normals, depth, validity, fieldOfView, cameraBoundary and status'
+    'output must supply pointMap, depth, validity, fieldOfView, cameraBoundary and status'
   );
   const fields = captureConstructionFields(output, [
     'pointMap',
@@ -386,9 +396,14 @@ export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) 
     'status'
   ]);
   const status = captureImageGeometryStatus(id, fields.status);
+  const pointMap = checkView(id, 'output.pointMap', fields.pointMap, 'float32x3', pixels);
+  const normals =
+    fields.normals === undefined
+      ? undefined
+      : checkView(id, 'output.normals', fields.normals, 'float32x3', pixels);
   const outputs = {
-    pointMap: checkView(id, 'output.pointMap', fields.pointMap, 'float32x3', pixels),
-    normals: checkView(id, 'output.normals', fields.normals, 'float32x3', pixels),
+    pointMap,
+    ...(normals === undefined ? {} : {normals}),
     depth: checkView(id, 'output.depth', fields.depth, 'float32', pixels),
     validity: checkView(id, 'output.validity', fields.validity, 'uint32', pixels),
     fieldOfView: checkView(id, 'output.fieldOfView', fields.fieldOfView, 'float32x2', 1),
@@ -496,23 +511,28 @@ export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) 
     'shard count × maxBufferSize'
   );
 
-  const {steps, tokenCount} = createImageGeometryPlan({...shape, masks});
+  const {steps, attentionWorkgroupBytes} = createImageGeometryPlan({
+    ...shape,
+    masks,
+    includeNormals: normals !== undefined,
+    variants,
+    maximumTransformBytes: Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize / 4),
+    maximumWorkgroupBytes: limits.maxComputeWorkgroupStorageSize
+  });
   validateCommandNodeBudget(id, steps.length);
-  preflight('matrix tile invocations', MATRIX_LANES, 'maxComputeInvocationsPerWorkgroup');
-  preflight(
-    'kernel workgroup size X',
-    Math.max(IMAGE_GEOMETRY_WORKGROUP_SIZE, TESSERA_NANO_ATTENTION_WORKGROUP_SIZE),
-    'maxComputeWorkgroupSizeX'
-  );
-  preflight('matrix workgroup size Y', MATRIX_TILE, 'maxComputeWorkgroupSizeY');
-  preflight(
-    'matrix workgroup bytes',
-    2 * MATRIX_LANES * IMAGE_GEOMETRY_WORD_BYTES,
-    'maxComputeWorkgroupStorageSize'
+  const maximumWorkgroupSize = Math.max(
+    IMAGE_GEOMETRY_WORKGROUP_SIZE,
+    TESSERA_NANO_ATTENTION_WORKGROUP_SIZE
   );
   preflight(
-    'convolution workgroup bytes',
-    IMAGE_GEOMETRY_CONVOLUTION_WORKGROUP_BYTES,
+    'kernel workgroup invocations',
+    maximumWorkgroupSize,
+    'maxComputeInvocationsPerWorkgroup'
+  );
+  preflight('kernel workgroup size X', maximumWorkgroupSize, 'maxComputeWorkgroupSizeX');
+  preflight(
+    'matrix and convolution workgroup bytes',
+    IMAGE_GEOMETRY_BLOCKED_WORKGROUP_BYTES,
     'maxComputeWorkgroupStorageSize'
   );
   preflight(
@@ -520,24 +540,12 @@ export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) 
     IMAGE_GEOMETRY_CAMERA_WORKGROUP_BYTES,
     'maxComputeWorkgroupStorageSize'
   );
-  preflight(
-    'attention workgroup bytes',
-    getDepthAttentionWorkgroupByteLength(tokenCount),
-    'maxComputeWorkgroupStorageSize'
-  );
+  preflight('attention workgroup bytes', attentionWorkgroupBytes, 'maxComputeWorkgroupStorageSize');
 
   const lifetimes = new Map<ImageGeometryActivation, {first: number; last: number}>();
   for (const [index, step] of steps.entries()) {
-    const invocations =
-      'matrix' in step
-        ? Math.ceil(step.matrix.rows / MATRIX_TILE) *
-          Math.ceil(step.matrix.columns / MATRIX_TILE) *
-          MATRIX_LANES
-        : step.kernel.invocationCount;
-    const lanes =
-      'matrix' in step
-        ? MATRIX_LANES
-        : (step.kernel.workgroupSize ?? IMAGE_GEOMETRY_WORKGROUP_SIZE);
+    const invocations = step.kernel.invocationCount;
+    const lanes = step.kernel.workgroupSize ?? IMAGE_GEOMETRY_WORKGROUP_SIZE;
     validateCapacity(
       id,
       `${step.name} dispatch invocations`,
@@ -554,10 +562,10 @@ export function resolveImageGeometryProps(props: GPUImageGeometryEstimateProps) 
     );
     preflight(
       `${step.name} storage bindings`,
-      'matrix' in step ? 3 : step.bindings.length,
+      step.bindings.length,
       'maxStorageBuffersPerShaderStage'
     );
-    for (const storage of getImageGeometryStepStorage(step)) {
+    for (const {storage} of step.bindings) {
       if (typeof storage === 'string') continue;
       const lifetime = lifetimes.get(storage);
       if (lifetime) {

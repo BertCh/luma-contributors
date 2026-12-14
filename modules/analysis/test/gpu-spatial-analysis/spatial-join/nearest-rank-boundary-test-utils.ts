@@ -31,7 +31,7 @@ export const NEAREST_RANK_BOUNDARY_CASES = [
   }
 ];
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
 import type {JoinReviewCase} from './join-review-response-fixture';
 

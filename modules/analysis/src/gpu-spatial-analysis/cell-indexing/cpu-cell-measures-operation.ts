@@ -7,7 +7,8 @@
 
 import {resolveCellPrecision} from './cell-precision';
 import {snapshotCellConstruction} from './cell-construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {dggs} from '@luma.gl/shaders';
 import {
   validateCapacity,
@@ -206,7 +207,7 @@ export function computeCellMeasuresOnCPU(
 }
 
 /** CPU twin with the contributor's exact vector output layouts and optional ports. */
-export class CPUCellMeasuresOperation extends GPUCPUOperation {
+export class CPUCellMeasuresOperation extends CPUAnalysisOperation {
   constructor(inputProps: CellMeasuresOperationProps) {
     const props = snapshotCellConstruction(inputProps, [
       'id',
@@ -231,12 +232,7 @@ export class CPUCellMeasuresOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const cells = getCPUOperationUint32Rows(id, inputs, 'cells', 'uint32x2');
         if (cells.length !== props.rowCount * 2)

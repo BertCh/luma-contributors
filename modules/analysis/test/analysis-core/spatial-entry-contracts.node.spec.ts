@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -9,10 +10,9 @@ import * as typescript from 'typescript';
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUGather,
-  GPUTranspose,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGather, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import * as spatial from '@luma-contributors/analysis/gpu-spatial-analysis';
 import * as regression from '../../src/gpu-spatial-analysis/spatial-regression/index';
 import * as statusDecoders from '../../src/gpu-spatial-analysis/spatial-regression/regression-status-decoders';
@@ -173,7 +173,7 @@ it('CMP-11 accepts readonly predictor columns and retains their coefficient orde
     const first = createTransientView(graph, 'x', 'float32', 5);
     const second = createTransientView(graph, 'z', 'float32', 5);
     expect(spatial.createOrdinaryLeastSquaresDesign(graph, [first])).toBe(first);
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     const columns: readonly GraphDataView<'float32'>[] = [first, second];
     const predictors = spatial.createOrdinaryLeastSquaresDesign(graph, columns);
     expect(predictors.length).toBe(10);

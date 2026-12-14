@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {TRAJECTORY_SATURATED_COUNT_WGSL} from '../trajectory-analysis/trajectory-counts-wgsl';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {
-  GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -147,11 +147,11 @@ ${SPATIAL_JOIN_WGSL_HELPERS}
 ${props.shape.geodesic ? GEODESIC_WGSL : ''}
 ${getShapeConstants(props.shape)}
 // Use the builder's public rule, including its extreme-domain overflow guard.
-${GPU_GRID_COORDINATE_WGSL}
+${ANALYSIS_GRID_COORDINATE_WGSL}
 // Expand the builder's cell by the search radius in cell units and a rounding bound.
 // No padding term depends on the absolute world coordinate. Wrapped cells are deduplicated below.
 fn getEncounterAxisRange(value: f32, reach: f32, minimum: f32, maximum: f32, size: u32) -> vec2u {
-  let center = getCoordinate(value, minimum, maximum, size);
+  let center = getAnalysisGridCoordinate(value, minimum, maximum, size);
   var scaledValue = value;
   var scaledMinimum = minimum;
   var scaledMaximum = maximum;

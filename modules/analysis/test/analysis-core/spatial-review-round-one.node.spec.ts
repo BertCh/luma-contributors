@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {prepareCRSProjection} from '@luma.gl/graph/gpu-project-crs';
 import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
 import {GPUGeometryMeasures} from '../../src/gpu-spatial-analysis/geometry-measures/gpu-geometry-measures';

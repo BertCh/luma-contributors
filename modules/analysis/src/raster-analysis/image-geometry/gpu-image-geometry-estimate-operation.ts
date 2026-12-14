@@ -22,14 +22,15 @@ type ImageGeometryBandPorts = {values: string; validity?: string};
 
 export type ImageGeometryEstimateOperationProps = Pick<
   GPUImageGeometryEstimateProps,
-  'id' | 'device' | 'grid' | 'model' | 'tokenBudget' | 'maximumIterations'
+  'id' | 'device' | 'grid' | 'model' | 'tokenBudget' | 'maximumIterations' | 'executionMode'
 > & {
   image: readonly [ImageGeometryBandPorts, ImageGeometryBandPorts, ImageGeometryBandPorts];
   weights: {buffers: readonly string[]; layout: ImageGeometryWeightLayout};
   output: {
     pointMap: string;
     depth: string;
-    normals: string;
+    /** Omit the graph value name to skip the normal head. */
+    normals?: string;
     validity: string;
     fieldOfView: string;
     cameraBoundary: string;
@@ -47,7 +48,7 @@ export type ImageGeometryEstimateOperationProps = Pick<
 export class GPUImageGeometryEstimateOperation extends GPUContributorOperation {
   constructor(props: ImageGeometryEstimateOperationProps) {
     const shape = resolveImageGeometryShape(props);
-    const {id, model, width, height, device, tokenBudget, maximumIterations} = shape;
+    const {id, model, width, height, device, tokenBudget, maximumIterations, executionMode} = shape;
     const {image, weights, output} = captureConstructionFields(props, [
       'image',
       'weights',
@@ -71,7 +72,7 @@ export class GPUImageGeometryEstimateOperation extends GPUContributorOperation {
     validateRequirement(
       id,
       Boolean(output),
-      'output must supply pointMap, depth, normals, validity, fieldOfView, cameraBoundary and status'
+      'output must supply pointMap, depth, validity, fieldOfView, cameraBoundary and status'
     );
     const fields = captureConstructionFields(output, [
       'pointMap',
@@ -82,6 +83,7 @@ export class GPUImageGeometryEstimateOperation extends GPUContributorOperation {
       'cameraBoundary',
       'status'
     ]);
+    const {normals} = fields;
     const status = captureImageGeometryStatus(id, fields.status);
     const inputs: Record<string, string> = {};
     const bands = [0, 1, 2].map(index => {
@@ -106,7 +108,9 @@ export class GPUImageGeometryEstimateOperation extends GPUContributorOperation {
       outputs: {
         pointMap: {value: fields.pointMap, format: 'float32x3', length: pixels},
         depth: {value: fields.depth, format: 'float32', length: pixels},
-        normals: {value: fields.normals, format: 'float32x3', length: pixels},
+        ...(normals === undefined
+          ? {}
+          : {normals: {value: normals, format: 'float32x3', length: pixels}}),
         validity: {value: fields.validity, format: 'uint32', length: pixels},
         fieldOfView: {value: fields.fieldOfView, format: 'float32x2', length: 1},
         cameraBoundary: {value: fields.cameraBoundary, format: 'uint32', length: 1},
@@ -133,12 +137,13 @@ export class GPUImageGeometryEstimateOperation extends GPUContributorOperation {
           grid: {width, height},
           tokenBudget,
           maximumIterations,
+          executionMode,
           image: [band(0), band(1), band(2)],
           weights: {layout, buffers: weightPorts.map(port => getView(port, 'float32'))},
           output: {
             pointMap: getView<'float32x3'>('pointMap'),
             depth: getView<'float32'>('depth'),
-            normals: getView<'float32x3'>('normals'),
+            ...(normals === undefined ? {} : {normals: getView('normals', 'float32x3')}),
             validity: getView<'uint32'>('validity'),
             fieldOfView: getView<'float32x2'>('fieldOfView'),
             cameraBoundary: getView<'uint32'>('cameraBoundary'),

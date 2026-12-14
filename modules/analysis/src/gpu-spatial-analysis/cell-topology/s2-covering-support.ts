@@ -23,7 +23,7 @@ import {
   validateCapacity,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 /** One uint32 round index starts at each WebGPU-aligned 256-byte slot. */
 export const S2_COVERING_ROUND_SLOT_WORDS = 64;

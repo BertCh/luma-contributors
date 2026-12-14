@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateCPULineFeatureLayout} from '../../analysis-core/contracts/line-feature-provenance';
@@ -142,7 +143,7 @@ export function computeLineLoopRemovalOnCPU(
 }
 
 /** CPU loop erasure twin; explicit intersectionCapacity caps exact noding. */
-export class CPULineLoopRemovalOperation extends GPUCPUOperation {
+export class CPULineLoopRemovalOperation extends CPUAnalysisOperation {
   constructor(props: LineLoopRemovalOperationProps) {
     props = snapshotLineLoopRemovalOperationProps(props);
     const id = props.id ?? 'line-loop-removal';
@@ -154,12 +155,7 @@ export class CPULineLoopRemovalOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const lineOffsets = getCPUOperationUint32Rows(id, inputs, 'inputOffsets');
         if (lineOffsets.length !== props.lineCount + 1)

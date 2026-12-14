@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {computeMultiscaleGeographicallyWeightedRegressionOnCPU} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-multiscale-geographically-weighted-regression-operation';
 import {
   GPUMultiscaleGeographicallyWeightedRegression,

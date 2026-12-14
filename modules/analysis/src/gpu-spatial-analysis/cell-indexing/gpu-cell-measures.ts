@@ -6,11 +6,11 @@ import {resolveCellPrecision, type CellPrecision} from './cell-precision';
 import {snapshotCellConstruction} from './cell-construction-snapshot';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {dggs, fp64, fp64arithmetic} from '@luma.gl/shaders';
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';

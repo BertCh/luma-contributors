@@ -23,7 +23,7 @@ import {CHECKED_TARBALL_BASE64} from './checked-release-archive-fixture';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const directories: string[] = [];
-const MODULES = ['analysis', 'lenses', 'kepler'];
+const MODULES = ['analysis', 'acoustics', 'lenses'];
 const PUBLICATION_ROLLBACK_DIAGNOSTIC =
   /^release build failed: release promotion failed: injected final record EISDIR; rolled-back; journal: [^\r\n]+$/m;
 
@@ -167,14 +167,14 @@ function assertOldOutputs(directory: string) {
 it.each([
   'dist/index.js',
   'tsconfig.tsbuildinfo'
-])('S1 detects swapped lenses/kepler rollback bytes in %s', path => {
+])('S1 detects swapped lenses/acoustics rollback bytes in %s', path => {
   const directory = fixture();
   const lensesPath = join(directory, 'modules/lenses', path);
-  const keplerPath = join(directory, 'modules/kepler', path);
+  const acousticsPath = join(directory, 'modules/acoustics', path);
   const lensesBytes = readFileSync(lensesPath);
-  const keplerBytes = readFileSync(keplerPath);
-  writeFileSync(lensesPath, keplerBytes);
-  writeFileSync(keplerPath, lensesBytes);
+  const acousticsBytes = readFileSync(acousticsPath);
+  writeFileSync(lensesPath, acousticsBytes);
+  writeFileSync(acousticsPath, lensesBytes);
   expect(() => assertOldOutputs(directory)).toThrow();
 });
 
@@ -389,7 +389,7 @@ it('final2 G8 carries the smaller CLI heap through release child invocations', (
   }
 });
 
-it('compiles a tiny three-package snapshot with real project references and loads its native ESM/CommonJS entries', () => {
+it('compiles a tiny workspace snapshot with real project references and loads its native ESM/CommonJS entries', () => {
   const directory = fixture();
   for (const script of [
     'build.mjs',
@@ -478,11 +478,11 @@ it('compiles a tiny three-package snapshot with real project references and load
   );
   write(
     directory,
-    'modules/kepler/src/index.ts',
-    "import {lensValue} from '@luma-contributors/lenses'; export const adapterValue = lensValue + 1;"
+    'modules/acoustics/src/index.ts',
+    "import {value} from '@luma-contributors/analysis'; export const audioValue = value + 1;"
   );
   const result = run(directory);
   expect(result.status, result.output).toBe(0);
-  expect(result.output).toContain('verified 3 entry points');
+  expect(result.output).toContain(`verified ${MODULES.length} entry points`);
   assertOldOutputs(directory);
 });

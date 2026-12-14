@@ -7,9 +7,15 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   GPUCommandGraph,
   createTransientView,
-  createTransientVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createAnalysisScratchVector} from '../../src/analysis-core/kernels/gpu-contributor-utils';
+import {validateCellReadWriteDispatch} from '../../src/analysis-core/graph-support/cell-dispatch-validation';
+import {validateDelaunayLogicalOutputs} from '../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
+import {
+  validateGeometryReadWriteViews,
+  validateGeometryRetainedViews
+} from '../../src/analysis-core/graph-support/geometry-storage-validation';
 import {expect, it, vi} from 'vitest';
 import {
   planGraphChunkDispatch,
@@ -417,6 +423,62 @@ it.each([
   }
 });
 
+it('compares physical byte ranges across two wrappers over the same WebGPU buffer', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const storage = device.createBuffer({byteLength: 512, usage: Buffer.STORAGE});
+  const alias = device.createBuffer({
+    handle: storage.handle,
+    byteLength: storage.byteLength,
+    usage: storage.usage
+  });
+  try {
+    expect(alias).not.toBe(storage);
+    expect(alias.handle).toBe(storage.handle);
+    const first = importGraphBuffer(graph, 'first', storage, 'uint32', 1);
+    const overlapping = importGraphBuffer(graph, 'alias', alias, 'uint32', 1);
+    const adjacent = graph.createDataView(overlapping.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 4
+    });
+    const aligned = graph.createDataView(overlapping.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 256
+    });
+    // These are construction checks. Encoding writable slices requires a single active import.
+    expect(() =>
+      validateDisjointWritableViews('writes', {first, overlapping}, {separateDispatches: true})
+    ).toThrow(/logical byte ranges must not overlap/);
+    expect(() =>
+      validateDisjointWritableViews('writes', {first, adjacent}, {separateDispatches: true})
+    ).not.toThrow();
+    expect(() => validateDisjointWritableViews('writes', {first, adjacent})).toThrow(
+      /aligned binding byte ranges must not overlap/
+    );
+    expect(() => validateDisjointWritableViews('writes', {first, aligned})).not.toThrow();
+    expect(() => validateDelaunayLogicalOutputs('triangles', {first, overlapping})).toThrow(
+      /logical byte ranges must not overlap/
+    );
+    expect(() => validateDelaunayLogicalOutputs('triangles', {first, adjacent})).not.toThrow();
+    expect(() => validateGeometryRetainedViews('geometry', [first], [overlapping])).toThrow(
+      /must not overlap/
+    );
+    expect(() => validateGeometryRetainedViews('geometry', [first], [adjacent])).not.toThrow();
+    expect(() => validateGeometryReadWriteViews('geometry', [first], [aligned])).toThrow(
+      /separate physical buffers/
+    );
+    expect(() => validateCellReadWriteDispatch('cells', {first}, {aligned})).toThrow(
+      /must not share a physical buffer/
+    );
+  } finally {
+    alias.destroy();
+    storage.destroy();
+  }
+});
+
 it('runs published transient topology [0,3,0] with shared empty views in two output fields', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -433,8 +495,8 @@ it('runs published transient topology [0,3,0] with shared empty views in two out
     importGraphBuffer(graph, 'input-values', inputBuffer, 'uint32', 3),
     inputEmpty
   ]);
-  const first = createTransientVectorView(graph, 'first-transient', input);
-  const secondTransient = createTransientVectorView(graph, 'second-transient', input);
+  const first = createAnalysisScratchVector(graph, 'first-transient', input);
+  const secondTransient = createAnalysisScratchVector(graph, 'second-transient', input);
   const second = createVectorView('second-shared-empty', 'uint32', [
     first.data[0],
     secondTransient.data[1],

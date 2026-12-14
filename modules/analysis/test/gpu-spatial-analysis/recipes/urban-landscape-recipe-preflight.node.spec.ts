@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import * as overlayPlanning from '../../../src/gpu-spatial-analysis/polygon-overlay/overlay-planning';
 import type {GPUPolygonOverlayOutput} from '../../../src/gpu-spatial-analysis/polygon-overlay/index';

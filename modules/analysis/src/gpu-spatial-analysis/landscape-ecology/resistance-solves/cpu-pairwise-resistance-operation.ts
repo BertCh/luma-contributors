@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -214,7 +214,7 @@ export type PairwiseResistanceOperationProps = PairwiseResistanceOptions & {
 };
 
 /** Pairwise resistance in a mixed GPUGraph, with caller-named result and status vectors. */
-export class CPUPairwiseResistanceOperation extends GPUCPUOperation {
+export class CPUPairwiseResistanceOperation extends CPUAnalysisOperation {
   constructor(props: PairwiseResistanceOperationProps) {
     const captured = captureConstructionFields(props, [
       'id',
@@ -279,13 +279,13 @@ export class CPUPairwiseResistanceOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [pairs]: gpuGraph.vector('uint32x2', {length: shape.pairCount}),
-        [resistance]: gpuGraph.vector('float32', {length: shape.pairCount}),
-        [validity]: gpuGraph.vector('uint32', {length: shape.pairCount}),
-        [complete]: gpuGraph.vector('uint32', {length: 1}),
-        [invalidCount]: gpuGraph.vector('uint32', {length: 1}),
-        [unresolvedCount]: gpuGraph.vector('uint32', {length: 1}),
-        [iterationLimitReached]: gpuGraph.vector('uint32', {length: 1})
+        [pairs]: {type: 'vector', format: 'uint32x2', length: shape.pairCount},
+        [resistance]: {type: 'vector', format: 'float32', length: shape.pairCount},
+        [validity]: {type: 'vector', format: 'uint32', length: shape.pairCount},
+        [complete]: {type: 'vector', format: 'uint32', length: 1},
+        [invalidCount]: {type: 'vector', format: 'uint32', length: 1},
+        [unresolvedCount]: {type: 'vector', format: 'uint32', length: 1},
+        [iterationLimitReached]: {type: 'vector', format: 'uint32', length: 1}
       },
       execute({inputs: values}) {
         const edges = getCPUOperationUint32Rows(id, values, 'edges', 'uint32x2');

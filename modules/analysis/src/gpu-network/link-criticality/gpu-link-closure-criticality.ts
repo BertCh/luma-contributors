@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {Buffer, Device} from '@luma.gl/core/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   GPUScenarioEnsemble,
   type GPUScenarioEnsembleFold,

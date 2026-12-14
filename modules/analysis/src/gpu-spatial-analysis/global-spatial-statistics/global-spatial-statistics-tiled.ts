@@ -5,15 +5,14 @@ import {getOrderedPairMassNodes} from '../permutation-inference/ordered-pair-mas
 import {getGeneralGProductMomentNodes} from './general-g-product-moments';
 import {getGearyPairDeviationNodes} from './geary-pair-deviations';
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUReduction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   type WGSLKernelBinding,

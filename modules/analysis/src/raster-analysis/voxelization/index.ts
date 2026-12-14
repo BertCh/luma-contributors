@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 export {GPUVolumeVoxelization} from './gpu-volume-voxelization';
+export type {GPUOccupiedVolumeRegionsOutput} from './occupied-volume-regions';
 export type {
   GPUVolumeVoxelizationExtrudedPolygons,
   GPUVolumeVoxelizationOutput,

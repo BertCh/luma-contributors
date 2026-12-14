@@ -4,9 +4,9 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {validateRequirement} from '../kernels/gpu-contributor-utils';
 import {GPUNeuralActivation, type GPUNeuralActivationProps} from './gpu-neural-activation';
 import {GPUNeuralConvolution, type GPUNeuralConvolutionProps} from './gpu-neural-convolution';

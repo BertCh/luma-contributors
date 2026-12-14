@@ -4,7 +4,7 @@
 
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPUPointCloudChange,
   GPUPointCloudFeatures,

@@ -4,8 +4,8 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import type {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import type {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   prepareGPUNetworkMultimodalTransfer,

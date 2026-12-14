@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUData} from '@luma.gl/graph/gpu-data';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUData} from '@luma.gl/graph/api';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
@@ -46,7 +46,7 @@ export function createSpatialPreparationRetryViews<Views extends object, Paramet
             byteOffset: view.byteOffset,
             byteStride: view.byteStride,
             rowByteLength: view.rowByteLength,
-            ownsBuffer: false
+            bufferOwnership: 'borrow'
           })
         )
       ];

@@ -5,12 +5,8 @@
 import {GPU_SPATIAL_ANALYSIS_DATA_KINDS} from '../spatial-analysis-ontology';
 import type {GPUSpatialAnalysisDataKind} from '../spatial-analysis-ontology';
 
-// Three vocabularies say what kind of data something is: the ontology's data kinds (this package),
-// the website's data types, and the geometry kinds of the Kepler catalog bindings. The analysis
-// package must not import the website or Kepler, so the names of the other two are declared here as
-// plain constants, and the translation lives in one place. Keep the two copies in step with
-// `website/src/catalog/taxonomy.ts` (`DATA_TYPES`) and
-// `modules/kepler/src/analysis/catalog-binding-types.ts` (`geometry`, `accepts`).
+// Map website data types and catalog geometry kinds to the analysis ontology without
+// importing the website. Keep the website names in sync with website/src/catalog/taxonomy.ts.
 
 /** Data types of the website catalog (`DATA_TYPES` in `website/src/catalog/taxonomy.ts`). */
 export const GPU_ANALYSIS_WEBSITE_DATA_TYPES = Object.freeze([
@@ -31,7 +27,7 @@ export const GPU_ANALYSIS_WEBSITE_DATA_TYPES = Object.freeze([
 
 export type GPUAnalysisWebsiteDataType = (typeof GPU_ANALYSIS_WEBSITE_DATA_TYPES)[number];
 
-/** Geometry kinds a Kepler catalog binding input accepts. */
+/** Geometry kinds a catalog binding input accepts. */
 export const GPU_ANALYSIS_CATALOG_INPUT_GEOMETRIES = Object.freeze([
   'point',
   'line',
@@ -41,7 +37,7 @@ export const GPU_ANALYSIS_CATALOG_INPUT_GEOMETRIES = Object.freeze([
 export type GPUAnalysisCatalogInputGeometry =
   (typeof GPU_ANALYSIS_CATALOG_INPUT_GEOMETRIES)[number];
 
-/** Geometry kinds of a Kepler catalog output table; `none` is a table without geometry. */
+/** Geometry kinds of a catalog output table; `none` is a table without geometry. */
 export const GPU_ANALYSIS_CATALOG_OUTPUT_GEOMETRIES = Object.freeze([
   ...GPU_ANALYSIS_CATALOG_INPUT_GEOMETRIES,
   'none'
@@ -381,7 +377,7 @@ export function getGPUAnalysisDataKindsForWebsiteDataType(
 }
 
 /**
- * Ontology kind of a Kepler catalog geometry. `point`, `line` and `polygon` map to `points`,
+ * Ontology kind of a catalog geometry. `point`, `line` and `polygon` map to `points`,
  * `lines` and `polygons`; `none` (an output table without geometry) maps to `attributes`. Throws
  * for a name that is not a catalog geometry.
  */

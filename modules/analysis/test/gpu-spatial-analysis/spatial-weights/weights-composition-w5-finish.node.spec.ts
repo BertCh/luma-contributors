@@ -6,7 +6,7 @@
 // interpreter (not GPU execution). Every expectation below is a hand-worked literal.
 
 import {expect, it} from 'vitest';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {createReviewSetup} from './audit-weights-a-review.test-utils';
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
 import {executeCommandNodesOnCPU} from '../segment-intersection/wgsl-graph-executor';

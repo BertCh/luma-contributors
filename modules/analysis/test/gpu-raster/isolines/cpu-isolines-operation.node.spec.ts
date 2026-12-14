@@ -16,7 +16,7 @@ import {
   getGPUIsolinesParameterValues,
   GPU_ISOLINES_PARAMETER_LENGTH
 } from '../../../src/raster-analysis/isolines/isolines-parameters';
-import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/api';
 import {GPUIsolines} from '../../../src/raster-analysis/isolines/gpu-isolines';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {makeContourTestGrid} from './isolines-oracle';

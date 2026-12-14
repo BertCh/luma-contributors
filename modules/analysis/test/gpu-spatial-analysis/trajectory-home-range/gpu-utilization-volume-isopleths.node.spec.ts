@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {MOB07_HOME_RANGE_RECURSION_AUDIT_CASES} from '../../analysis-core/kernel-audit/cases-mob07-home-range-recursion';
 import {

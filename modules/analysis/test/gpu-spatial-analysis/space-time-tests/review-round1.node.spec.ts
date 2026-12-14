@@ -9,7 +9,7 @@ import {getPermutationRejectionFloor} from '../../../src/gpu-spatial-analysis/mu
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUNearRepeatKnox} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-near-repeat-knox';
 import {DRAW_LOCAL_EXPECTED} from './review-round1-fixture';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {computeMantelTestOnCPU} from '../../../src/gpu-spatial-analysis/space-time-tests/cpu-mantel-test-operation';
 import {GPUMantelTest} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-mantel-test';
 import {

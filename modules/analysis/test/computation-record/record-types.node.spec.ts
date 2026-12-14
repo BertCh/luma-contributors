@@ -58,8 +58,7 @@ test.each([
   declarations.set(
     path,
     `import type {GPUComputationNode, GPUComputationWorkload} from '${PACKAGE_ENTRY}';
-          import type {GPUCommandGraphNodePublication, GPUCommandGraphNodeWorkloadEstimate}
-            from '@luma.gl/graph/gpu-graph';
+          import type {GPUCommandGraphNodePublication, GPUCommandGraphNodeWorkloadEstimate} from '@luma.gl/graph/api';
           type Equal<Left, Right> =
             (<Value>() => Value extends Left ? 1 : 2) extends
             (<Value>() => Value extends Right ? 1 : 2) ? true : false;

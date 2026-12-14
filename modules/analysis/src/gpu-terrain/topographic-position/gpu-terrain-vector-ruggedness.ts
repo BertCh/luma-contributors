@@ -2,33 +2,40 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureTerrainWindow,
+  getTerrainWindowElevation,
+  validateTerrainWindowOutput,
+  validateTerrainWindowRadius
+} from './terrain-window';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
+  validateFiniteNumber,
+  validateRequirement,
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getRasterBandViews,
-  getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
   validateParameterTarget,
-  validateRasterGrid,
   validateRasterGridAxisAligned,
   validateRasterGridOrthogonal,
   validateRasterParameters
@@ -66,9 +73,8 @@ const RADIUS_PARAMETER_INDEX = 5;
 export type GPUTerrainVectorRuggednessSettings = TerrainGeomorphometryCellSettings & {
   /**
    * Window half-width in pixels: the window is `(2 * radius + 1)` square. Integer in
-   * `[1, maximumRadius]`. Defaults to `maximumRadius`. The packer throws for a value that is not
-   * an integer of at least 1; a value above `maximumRadius` written to the buffer by other means
-   * is clamped to `maximumRadius` by the kernel.
+   * `[1, maximumRadius]`. Defaults to `maximumRadius`. The packer requires a positive integer
+   * exactly representable in float32. The kernel clamps larger words to `maximumRadius`.
    */
   radius?: number;
 };
@@ -84,23 +90,27 @@ export function getGPUTerrainVectorRuggednessParameterValues(
   grid: GPURasterMetadata,
   target: Float32Array = new Float32Array(GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH)
 ): Float32Array {
-  validateRasterGridOrthogonal('getGPUTerrainVectorRuggednessParameterValues', grid);
-  validateParameterTarget(
-    'getGPUTerrainVectorRuggednessParameterValues',
-    target,
-    GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH
-  );
-  if (
-    settings.radius !== undefined &&
-    (!Number.isSafeInteger(settings.radius) || settings.radius < 1)
-  ) {
-    throw new Error(
-      'getGPUTerrainVectorRuggednessParameterValues radius must be an integer of at least 1'
+  const id = 'getGPUTerrainVectorRuggednessParameterValues';
+  validateRasterGridOrthogonal(id, grid);
+  validateParameterTarget(id, target, GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH);
+  const {radius, zFactor = 1} = settings;
+  if (radius !== undefined) {
+    validateRequirement(
+      id,
+      Number.isSafeInteger(radius) && radius >= 1 && Math.fround(radius) === radius,
+      'radius must be a positive integer exactly representable in float32'
     );
   }
-  target.fill(0, 0, GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH);
-  writeTerrainGeomorphometryCellSettings(settings, grid, target);
-  target[RADIUS_PARAMETER_INDEX] = settings.radius ?? 0;
+  validateFiniteNumber(id, 'zFactor', zFactor);
+  // Validate the encoded georeference before overwriting a reusable parameter block.
+  const values = new Float32Array(GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH);
+  writeTerrainGeomorphometryCellSettings({zFactor}, grid, values);
+  validateFiniteNumber(id, 'grid.cellSizeX', values[0], 2 ** -126);
+  validateFiniteNumber(id, 'grid.cellSizeY', values[1], 2 ** -126);
+  validateFiniteNumber(id, 'grid.northEdge', values[3]);
+  validateFiniteNumber(id, 'grid.southEdge', values[4]);
+  values[RADIUS_PARAMETER_INDEX] = radius ?? 0;
+  target.set(values);
   return target;
 }
 
@@ -177,20 +187,31 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUTerrainVectorRuggednessProps) {
-    this.id = props.id ?? 'terrain-vector-ruggedness';
+  constructor(inputProps: GPUTerrainVectorRuggednessProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'elevation',
+      'output',
+      'parameters',
+      'maximumRadius',
+      'cellSizeMode',
+      'rowDirection',
+      'borderMode'
+    ]);
+    const id = captured.id ?? 'terrain-vector-ruggedness';
+    this.id = id;
+    const {grid, elevation, cellCount: pixelCount} = captureTerrainWindow(id, captured);
+    const output = captureConstructionFields(captured.output, ['vectorRuggedness', 'validity']);
+    validateTerrainWindowOutput(id, output);
+    const props = Object.freeze({...captured, grid, elevation, output});
     this.props = props;
-    const {id} = this;
-    const {output} = props;
     const maximumRadius = props.maximumRadius ?? 1;
     if (!Number.isSafeInteger(maximumRadius) || maximumRadius < 1) {
       throw new Error(`${id} maximumRadius must be an integer of at least 1`);
     }
+    validateTerrainWindowRadius(id, 'maximumRadius', maximumRadius, grid);
     this.requiredHalo = maximumRadius + 1;
-    const pixelCount = validateRasterGrid(id, props.grid);
-    if (!output.vectorRuggedness && !output.validity) {
-      throw new Error(`${id} requires at least one output`);
-    }
     if (output.vectorRuggedness) {
       validateSinglePackedView(
         output.vectorRuggedness,
@@ -240,7 +261,7 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
       output.validity
     ]);
     const pixelCount = width * height;
-    const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
+    const source = getTerrainWindowElevation(graph, id, props);
     const normals = (['x', 'y', 'z'] as const).map(component =>
       createTransientView(graph, `${id}-normal-${component}`, 'float32', pixelCount)
     );
@@ -353,7 +374,11 @@ ${getRasterGroundCellSizeWGSL(props.cellSizeMode ?? 'uniform', TERRAIN_GEOMORPHO
     }
     // Per-frame radius word: 0 (omitted) or invalid selects maximumRadius; larger values clamp.
     const radiusSource = `let radiusWord = settings[settingsOffset + ${RADIUS_PARAMETER_INDEX}u];
-  let radius = select(RADIUS, clamp(i32(radiusWord), 1, RADIUS), radiusWord >= 1.0);`;
+  var radius = RADIUS;
+  // Compare the limit in integer space. Rounding RADIUS to f32 can change it above 2^24.
+  if (isFiniteValue(radiusWord) && radiusWord >= 1.0 && radiusWord < 2147483648.0) {
+    radius = min(i32(radiusWord), RADIUS);
+  }`;
     const finishBody = (
       sumExpression: string
     ) => `let invalidValue = bitcast<f32>(0x7fc00000u | (index & 0u));

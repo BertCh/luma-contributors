@@ -7,9 +7,9 @@ import {resolveRecipeDestinations} from './recipe-utils';
 import {addPreparedRecipe} from './prepared-recipe';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {dggs} from '@luma.gl/shaders';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

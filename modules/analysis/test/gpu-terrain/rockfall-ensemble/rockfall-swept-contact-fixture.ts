@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createOutputBuffer, readFloat32} from '../../utils/gpu-contributor-test-utils';
 import {ROCKFALL_TEST_GRID} from './rockfall-ensemble-fixture';

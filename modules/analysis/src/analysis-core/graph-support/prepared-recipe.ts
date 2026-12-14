@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Device, Resource} from '@luma.gl/core';
+import {Device, Resource} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
-  type GraphDataView,
-  GraphVectorView,
-  GraphTextureHandle,
-  GraphTextureView,
-  type GraphBufferHandle,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  GPUGraphTextureHandle as GraphTextureHandle,
+  GPUGraphTextureView as GraphTextureView,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   isGraphDataView,
   isGraphVectorView,

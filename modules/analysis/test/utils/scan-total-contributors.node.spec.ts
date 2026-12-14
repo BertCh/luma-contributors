@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {Device} from '@luma.gl/core';
 import {getPolygonEdgeSlabNodes} from '../../src/gpu-spatial-analysis/spatial-join/polygon-edge-slabs';

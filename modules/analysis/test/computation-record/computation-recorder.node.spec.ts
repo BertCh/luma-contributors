@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
-import {
-  GPUCommandGraph,
-  createGPUComputeCommandNode,
-  createTransientView
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {describe, expect, test} from 'vitest';
 import {
   GPUComputationRecorder,
@@ -37,7 +34,8 @@ function createChain(recorder?: GPUComputationRecorder) {
     write: typeof input,
     annotation?: Parameters<GPUComputationRecorder['recordNode']>[1]
   ) => {
-    const node = createGPUComputeCommandNode({
+    const node = {
+      type: 'compute',
       id,
       resources: [
         {buffer: read, usage: 'storage-read'},
@@ -45,7 +43,7 @@ function createChain(recorder?: GPUComputationRecorder) {
       ],
       workload: {operation: 'Copy', commandCount: 1},
       compile: () => ({encode: () => {}})
-    });
+    } satisfies GPUCommandGraphComputeNode;
     if (recorder) recorder.addNode(graph, node, annotation);
     else graph.add(node);
   };
@@ -62,7 +60,11 @@ describe('GPUComputationRecorder', () => {
   test('TYP-06: synchronous scopes nest and unwind through exceptions', () => {
     const recorder = new GPUComputationRecorder();
     const node = (id: string) =>
-      createGPUComputeCommandNode({id, compile: () => ({encode: () => {}})});
+      ({
+        type: 'compute',
+        id,
+        compile: () => ({encode: () => {}})
+      }) satisfies GPUCommandGraphComputeNode;
     expect(() =>
       recorder.withSynchronousScope({namespace: 'outer'}, () => {
         recorder.withSynchronousScope({namespace: 'inner'}, () =>
@@ -97,7 +99,11 @@ describe('GPUComputationRecorder', () => {
   test('TYP-06: two interleaved async scopes use independent namespace stacks and shared records', async () => {
     const recorder = new GPUComputationRecorder();
     const node = (id: string) =>
-      createGPUComputeCommandNode({id, compile: () => ({encode: () => {}})});
+      ({
+        type: 'compute',
+        id,
+        compile: () => ({encode: () => {}})
+      }) satisfies GPUCommandGraphComputeNode;
     let resumeFirst!: () => void;
     const firstWait = new Promise<void>(resolve => {
       resumeFirst = resolve;
@@ -133,7 +139,11 @@ describe('GPUComputationRecorder', () => {
   test('review B4: scope snapshots retain declared getter and non-enumerable metadata fields', async () => {
     const recorder = new GPUComputationRecorder();
     const node = (id: string) =>
-      createGPUComputeCommandNode({id, compile: () => ({encode: () => {}})});
+      ({
+        type: 'compute',
+        id,
+        compile: () => ({encode: () => {}})
+      }) satisfies GPUCommandGraphComputeNode;
     let loopId = 'loop';
     let keySpace = 'rows';
     class Loop {
@@ -180,11 +190,12 @@ describe('GPUComputationRecorder', () => {
     const {device, graph} = createChain(recorder);
     const firstRecord = recorder.getNodeRecord('first');
     const unused = createTransientView(graph, 'unused', 'uint32', 1);
-    const duplicate = createGPUComputeCommandNode({
+    const duplicate = {
+      type: 'compute',
       id: 'first',
       resources: [{buffer: unused, usage: 'storage-write'}],
       compile: () => ({encode: () => {}})
-    });
+    } satisfies GPUCommandGraphComputeNode;
     try {
       expect(() => recorder.addNode(graph, duplicate, {label: 'Duplicate'})).toThrow(
         /node id "first" is already in use/
@@ -202,11 +213,12 @@ describe('GPUComputationRecorder', () => {
     const device = createDevice();
     const graph = new GPUCommandGraph(device, {id: 'annotation-retry'});
     const output = createTransientView(graph, 'output', 'uint32', 1);
-    const node = createGPUComputeCommandNode({
+    const node = {
+      type: 'compute',
       id: 'first',
       resources: [{buffer: output, usage: 'storage-write'}],
       compile: () => ({encode: () => {}})
-    });
+    } satisfies GPUCommandGraphComputeNode;
     const error = new Error('label unavailable');
     try {
       expect(() =>
@@ -293,13 +305,12 @@ describe('GPUComputationRecorder', () => {
     const storage = createTransientView(graph, 'storage', 'uint32', 4);
     for (const byteOffset of [0, 4]) {
       const view = graph.createDataView(storage.buffer, {format: 'uint32', length: 1, byteOffset});
-      graph.add(
-        createGPUComputeCommandNode({
-          id: `read-${byteOffset}`,
-          resources: [{buffer: view, usage: 'storage-read'}],
-          compile: () => ({encode: () => {}})
-        })
-      );
+      graph.add({
+        type: 'compute',
+        id: `read-${byteOffset}`,
+        resources: [{buffer: view, usage: 'storage-read'}],
+        compile: () => ({encode: () => {}})
+      } satisfies GPUCommandGraphComputeNode);
     }
     const compiled = graph.compile();
     try {
@@ -322,11 +333,12 @@ describe('GPUComputationRecorder', () => {
     const device = createDevice();
     const graph = new GPUCommandGraph(device);
     const buffer = createTransientView(graph, 'data', 'uint32', 1, Buffer.STORAGE);
-    const node = createGPUComputeCommandNode({
+    const node = {
+      type: 'compute',
       id: 'inner',
       resources: [{buffer, usage: 'storage-read-write'}],
       compile: () => ({encode: () => {}})
-    });
+    } satisfies GPUCommandGraphComputeNode;
     recorder.withSynchronousScope(
       {namespace: 'outer', op: 'Outer', derivedFrom: ['intent:a']},
       () =>
@@ -360,11 +372,12 @@ describe('GPUComputationRecorder', () => {
       });
       const nodes = ['a', 'b'].map(id =>
         recorder.recordNode(
-          createGPUComputeCommandNode({
+          {
+            type: 'compute',
             id,
             workload: {operation: 'Copy'},
             compile: () => ({encode: () => {}})
-          }),
+          } satisfies GPUCommandGraphComputeNode,
           annotation
         )
       );
@@ -430,11 +443,12 @@ describe('GPUComputationRecorder', () => {
     ] as const) {
       graph.add(
         recorder.recordNode(
-          createGPUComputeCommandNode({
+          {
+            type: 'compute',
             id,
             workload: {operation: 'Scale'},
             compile: () => ({encode: () => {}})
-          }),
+          } satisfies GPUCommandGraphComputeNode,
           createGPUKernelAnnotation({
             op: 'Scale',
             moduleId: 'Scale',
@@ -520,7 +534,11 @@ describe('GPUComputationRecorder', () => {
     for (const entryPoint of ['a', 'b'] as const)
       graph.add(
         recorder.recordNode(
-          createGPUComputeCommandNode({id: entryPoint, compile: () => ({encode: () => {}})}),
+          {
+            type: 'compute',
+            id: entryPoint,
+            compile: () => ({encode: () => {}})
+          } satisfies GPUCommandGraphComputeNode,
           createGPUKernelAnnotation({
             op: 'Scale',
             moduleId: 'Scale',

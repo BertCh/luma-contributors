@@ -2,32 +2,39 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureTerrainWindow,
+  getTerrainWindowElevation,
+  validateTerrainWindowOutput,
+  validateTerrainWindowRadius
+} from './terrain-window';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getStorageBindingElementLimit,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getRasterBandViews,
-  getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
-  validateRasterBuffersDistinct,
-  validateRasterGrid
+  validateRasterBuffersDistinct
 } from '../../raster-analysis/raster-band-utils';
 import {
   addTerrainSummedAreaTableNodes,
@@ -151,52 +158,47 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
   /** Receptive field in pixels (`GPURasterHaloStage` contract): the largest radius. */
   readonly requiredHalo: number;
 
-  constructor(props: GPUTerrainTopographicPositionProps) {
-    this.id = props.id ?? 'terrain-topographic-position';
-    this.props = props;
-    const {id} = this;
-    const {output} = props;
-    const pixelCount = validateRasterGrid(id, props.grid);
-    const {scales} = props;
+  constructor(inputProps: GPUTerrainTopographicPositionProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'elevation',
+      'output',
+      'scales',
+      'quantum'
+    ]);
+    const id = captured.id ?? 'terrain-topographic-position';
+    this.id = id;
+    const {grid, elevation, cellCount: pixelCount} = captureTerrainWindow(id, captured);
+    const output = captureConstructionFields(captured.output, [
+      'topographicPositionIndex',
+      'deviationFromMean',
+      'maximumDeviation',
+      'maximumDeviationRadius',
+      'validity'
+    ]);
+    validateTerrainWindowOutput(id, output);
+    const {scales: declaredScales} = captured;
     if (
-      !Array.isArray(scales) ||
-      scales.length < 1 ||
-      scales.length > GPU_TERRAIN_TOPOGRAPHIC_POSITION_MAXIMUM_SCALES
+      !Array.isArray(declaredScales) ||
+      declaredScales.length < 1 ||
+      declaredScales.length > GPU_TERRAIN_TOPOGRAPHIC_POSITION_MAXIMUM_SCALES
     ) {
       throw new Error(
         `${id} scales must contain 1 to ${GPU_TERRAIN_TOPOGRAPHIC_POSITION_MAXIMUM_SCALES} entries`
       );
     }
-    for (const scale of scales) {
-      const innerRadius = scale.innerRadius ?? 0;
-      if (
-        !Number.isSafeInteger(scale.radius) ||
-        scale.radius < 1 ||
-        !Number.isSafeInteger(innerRadius) ||
-        innerRadius < 0 ||
-        innerRadius >= scale.radius
-      ) {
-        throw new Error(`${id} scales need integer radius >= 1 and 0 <= innerRadius < radius`);
-      }
-    }
-    const quantum = props.quantum ?? GPU_TERRAIN_TOPOGRAPHIC_POSITION_DEFAULT_QUANTUM;
-    if (
-      !(quantum > 0) ||
-      !Number.isFinite(quantum) ||
-      2 ** Math.round(Math.log2(quantum)) !== quantum
-    ) {
-      throw new Error(`${id} quantum must be a positive power of two`);
-    }
+    const scales = Object.freeze(
+      Array.from(declaredScales, (scale: GPUTerrainTopographicPositionScale) => {
+        if (!scale || typeof scale !== 'object')
+          throw new Error(`${id} scales need integer radius >= 1 and 0 <= innerRadius < radius`);
+        return captureConstructionFields(scale, ['radius', 'innerRadius']);
+      })
+    );
+    const props = Object.freeze({...captured, grid, elevation, output, scales});
+    this.props = props;
+    validateTopographicScales(id, props.grid, scales, props.quantum);
     this.requiredHalo = Math.max(...scales.map(scale => scale.radius));
-    if (
-      !output.topographicPositionIndex &&
-      !output.deviationFromMean &&
-      !output.maximumDeviation &&
-      !output.maximumDeviationRadius &&
-      !output.validity
-    ) {
-      throw new Error(`${id} requires at least one output`);
-    }
     for (const [name, view, length] of [
       ['topographicPositionIndex', output.topographicPositionIndex, pixelCount * scales.length],
       ['deviationFromMean', output.deviationFromMean, pixelCount * scales.length],
@@ -264,7 +266,8 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
       );
     }
     const quantum = props.quantum ?? GPU_TERRAIN_TOPOGRAPHIC_POSITION_DEFAULT_QUANTUM;
-    const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
+    validateTerrainBindings(graph, id, props);
+    const source = getTerrainWindowElevation(graph, id, props);
     const summedArea = addTerrainSummedAreaTableNodes(graph, {
       id,
       width,
@@ -409,4 +412,32 @@ fn getCentredSum(box: TerrainBoxSums, magnitude: u32, isNegative: bool) -> vec2<
     });
     return [...source.nodes, ...summedArea.nodes, evaluate];
   }
+}
+
+/** Both the direct position operator and Weiss classification use the same table. @internal */
+export function validateTopographicScales(
+  id: string,
+  grid: GPURasterMetadata,
+  scales: readonly GPUTerrainTopographicPositionScale[],
+  quantum = GPU_TERRAIN_TOPOGRAPHIC_POSITION_DEFAULT_QUANTUM
+): void {
+  for (const scale of scales) {
+    const innerRadius = scale.innerRadius ?? 0;
+    if (
+      !Number.isSafeInteger(scale.radius) ||
+      scale.radius < 1 ||
+      !Number.isSafeInteger(innerRadius) ||
+      innerRadius < 0 ||
+      innerRadius >= scale.radius
+    ) {
+      throw new Error(`${id} scales need integer radius >= 1 and 0 <= innerRadius < radius`);
+    }
+    validateTerrainWindowRadius(id, 'scales.radius', scale.radius, grid);
+  }
+  // Both the quantizer and its inverse must survive float32 subnormal flushing.
+  validateRequirement(
+    id,
+    quantum >= 2 ** -126 && quantum <= 2 ** 126 && 2 ** Math.round(Math.log2(quantum)) === quantum,
+    'quantum must be a positive power of two in [2^-126, 2^126]'
+  );
 }

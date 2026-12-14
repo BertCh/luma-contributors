@@ -13,13 +13,15 @@ import {
 
 import {
   createTransientView,
-  validatePackedUint32View,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {
+  validateAnalysisIndexView,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -298,7 +300,7 @@ export class GPULocalMoran implements GPUCommandNodeProducer {
       true
     );
     for (const view of getRegressionCompletenessViews(props.weights)) {
-      validatePackedUint32View(view, `${id} weights.status`);
+      validateAnalysisIndexView(view, `${id} weights.status`);
       validateCapacity(id, 'weights.status length', view.length, 1);
     }
     for (const [name, view] of [
@@ -309,7 +311,7 @@ export class GPULocalMoran implements GPUCommandNodeProducer {
       ['adjustedPValues', props.output.adjustedPValues]
     ] as const) {
       if (view) {
-        validatePackedView(view, ['float32'], `${id} ${name}`);
+        validateSinglePackedView(view, ['float32'], `${id} ${name}`);
       }
     }
     for (const [name, view] of [
@@ -317,7 +319,7 @@ export class GPULocalMoran implements GPUCommandNodeProducer {
       ['neighborCounts', props.output.neighborCounts]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
       }
     }
     for (const [name, view] of [

@@ -4,7 +4,7 @@
 // Declare every literal fixture dependency to the browser runner before dynamic execution.
 import {luma} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import '@luma.gl/graph';
+import '@luma.gl/graph/api';
 import '@luma-contributors/analysis/analysis-core';
 import {
   GPUTerrainDerivatives,

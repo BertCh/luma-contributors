@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createContributorTransientView} from '../../src/analysis-core/kernels/contributor-transient-view';
 import {recordWGSLKernelNodes} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';

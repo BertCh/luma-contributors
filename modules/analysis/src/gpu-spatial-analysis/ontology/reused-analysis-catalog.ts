@@ -262,7 +262,7 @@ const REUSED_OPERATOR_DESCRIPTORS: readonly OperatorDescriptor[] = [
   }
 ];
 
-/** Public analysis operations extracted from the Kepler host; arithmetic/upload helpers stay helpers. */
+/** Public analysis operations for data preparation; arithmetic/upload helpers stay helpers. */
 export const REUSED_ANALYSIS_OPERATORS: readonly GPUAnalysisOperator[] = freezeCatalog(
   REUSED_OPERATOR_DESCRIPTORS.map(resolveOperatorDescriptor)
 );

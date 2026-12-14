@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphEntry} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {MOB10_FLOW_MODELS_AUDIT_CASES} from './cases-mob10-flow-models';
 import {QUANTILE_LISA_AUDIT_CASES} from './cases-quantile-lisa';
@@ -103,7 +104,7 @@ it('review B9 refuses a greater-tail mutation even though its modules are valid'
     ...original,
     build(context) {
       const add = context.graph.add.bind(context.graph);
-      context.graph.add = contributor => {
+      (context.graph as {add(entry: GPUCommandGraphEntry): void}).add = contributor => {
         if (contributor instanceof GPUQuantileLISA)
           add(new GPUQuantileLISA({...contributor.props, alternative: 'greater'}));
         else add(contributor);

@@ -5,7 +5,7 @@
 import derivativesFixture from '../oracles/fixtures/terrain-derivatives.json';
 import ruggednessFixture from '../oracles/fixtures/terrain-ruggedness.json';
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';

@@ -5,7 +5,11 @@
 import * as arrow from 'apache-arrow';
 import {Buffer, luma, type Device} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph, type GraphBufferHandle, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {afterAll, beforeAll, expect, it, vi} from 'vitest';
 import {
   createGeoParquetPointGeometryView,

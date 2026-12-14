@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUTerrainRGBDecode} from '../../../src/gpu-terrain/terrain-decode/gpu-terrain-rgb-decode';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';

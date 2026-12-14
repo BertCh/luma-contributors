@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUViewshedCoveragePlacementOutput} from '../../../src/gpu-terrain/sensor-placement/gpu-viewshed-coverage-placement';
 import {
   GPU_TERRAIN_VISIBILITY,

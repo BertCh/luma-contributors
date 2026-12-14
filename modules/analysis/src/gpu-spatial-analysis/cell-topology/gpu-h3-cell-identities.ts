@@ -3,18 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright 2020-2021 Uber Technologies, Inc.
 // Vertex ownership and orientation follow H3 vertex.c (Apache-2.0).
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -146,7 +146,7 @@ export class GPUH3CellIdentities implements GPUCommandNodeProducer {
     validateGraphChunkBindingRanges(graph, id, {output: props.output});
     const invocationsPerRow = 6;
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length * invocationsPerRow, 1),
         CHUNK_WORKGROUP_SIZE,
@@ -226,7 +226,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         const kernelBindings = kernelProps.bindings;
         const operationName = kernelProps.operation;
         const layout = layouts[chunk.chunkIndex];
-        return createGPUComputeCommandNode<Parameters>({
+        return {
+          type: 'compute',
           id: `${kernelProps.id}-${chunk.chunkIndex}`,
           resources: kernelProps.bindings.map(binding => ({
             buffer: binding.view,
@@ -266,7 +267,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<Parameters>;
       });
     return [...nodes, ...chunkNodes];
   }

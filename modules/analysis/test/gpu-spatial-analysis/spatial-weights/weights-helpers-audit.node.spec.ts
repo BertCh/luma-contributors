@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createIslandAttachmentFallbackNodes,
@@ -51,7 +51,7 @@ import {
   STAGE_RIGHT,
   SET_EXPECTED
 } from './weights-helpers-audit-fixtures';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {createSortRowsAuditNodes} from './weights-helpers-audit-fixtures';
 import {
   getWeightsLossSources,

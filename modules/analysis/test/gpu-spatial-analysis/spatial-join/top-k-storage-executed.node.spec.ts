@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, getViewBinding} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
-import {createGPUComputeCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {createTransientView, GPUCommandGraph, getViewBinding} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {getStorageTopKNodeRecord} from '../../../src/analysis-core/kernels/storage-backed-top-k';
 import {describe, expect, it} from 'vitest';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUInverseDistanceWeighting} from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-inverse-distance-weighting';
 import {GPUNearestFeatureWeights} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-weights';
 import {getNearestNeighborNodes} from '../../../src/gpu-spatial-analysis/spatial-join/nearest-nodes';
@@ -70,7 +70,8 @@ function executeTopKNodes(
       ...recordedBindings,
       {name: 'selectionSettings', view: settings, type: 'u32' as const, access: 'read' as const}
     ];
-    const executable = createGPUComputeCommandNode({
+    const executable = {
+      type: 'compute',
       id: (node as {id: string}).id,
       resources: bindings.map(binding => ({
         buffer: binding.view,
@@ -103,7 +104,7 @@ function executeTopKNodes(
           destroy: () => kernel.destroy()
         };
       }
-    });
+    } satisfies GPUCommandGraphComputeNode;
     executeCommandNodesOnCPU([executable], memory);
   }
 }

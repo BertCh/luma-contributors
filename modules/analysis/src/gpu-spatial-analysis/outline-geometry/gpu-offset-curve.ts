@@ -3,18 +3,24 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureConstructionFields,
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {
   GPULineGeometryFields,
   GPUPolygonGeometryFields
@@ -290,8 +296,50 @@ export class GPUOffsetCurve implements GPUCommandNodeProducer {
   /** Upper bound including the published scan's hierarchy nodes. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUOffsetCurveProps) {
-    this.id = props.id ?? 'offset-curve';
+  constructor(inputProps: GPUOffsetCurveProps) {
+    const {id, props} = captureContributorProps(inputProps, 'offset-curve', {
+      geometryType: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      positions: true,
+      lineOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      joinStyle: true,
+      quadSegments: true,
+      insideTurns: true,
+      parameters: true,
+      output: (output, contributorId) => {
+        const {layout} = output;
+        if (layout !== 'compact')
+          return Object.freeze({
+            layout,
+            ...captureConstructionFields(output, ['positions', 'counts'])
+          });
+        validateRequirement(
+          contributorId,
+          !('measures' in output && output.measures),
+          'output.measures is unsupported for offset corners'
+        );
+        return Object.freeze({
+          layout,
+          ...captureConstructionFields(output, [
+            'positions',
+            'lineOffsets',
+            'sourceLineIndices',
+            'sourceRows'
+          ]),
+          status: captureWritableStatusFields(contributorId, output.status, [
+            'count',
+            'requiredCount',
+            'overflow',
+            'vertexCount',
+            'requiredVertexCount'
+          ])
+        });
+      }
+    });
+    this.id = id;
     this.props = props;
     this.estimatedCommandNodeCount =
       props.output.layout === 'compact' ? 4 + COMPACT_SCAN_MAXIMUM_COMMAND_NODE_COUNT : 1;
@@ -313,7 +361,6 @@ export class GPUOffsetCurve implements GPUCommandNodeProducer {
       this.quadSegments,
       this.insideTurns
     );
-    const {id} = this;
     if (this.insideTurns !== 'intersection' && this.insideTurns !== 'buffer') {
       throw new Error(`${id} insideTurns must be 'intersection' or 'buffer'`);
     }
@@ -359,11 +406,6 @@ export class GPUOffsetCurve implements GPUCommandNodeProducer {
     validateCapacity(id, `${offsetsName}.length`, this.boundaryOffsets.length, 2);
     if (props.output.layout === 'compact') {
       validateLineGeometryOutput(id, props.output, this.boundaryOffsets.length - 1);
-      validateRequirement(
-        id,
-        !('measures' in props.output && props.output.measures),
-        'output.measures is unsupported for offset corners'
-      );
     } else {
       validateRequirement(
         id,

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphRenderNode} from '@luma.gl/graph/api';
 import {Buffer, Texture, type CommandEncoder} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  createGPURenderCommandNode,
-  createTransientView
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, test, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../src/testing/index';
 import {
@@ -73,17 +70,15 @@ test('R4 texture estimates use descriptors and recorded external textures are im
     usage: Texture.SAMPLE
   });
   const externalTexture = graph.importExternalTexture({id: 'external', width: 8, height: 8});
-  recorder.addNode(
-    graph,
-    createGPURenderCommandNode({
-      id: 'sample',
-      resources: [
-        {texture, usage: 'sampled'},
-        {externalTexture, usage: 'sampled'}
-      ],
-      compile: () => ({encode: () => {}})
-    })
-  );
+  recorder.addNode(graph, {
+    type: 'render',
+    id: 'sample',
+    resources: [
+      {texture, usage: 'sampled'},
+      {externalTexture, usage: 'sampled'}
+    ],
+    compile: () => ({encode: () => {}})
+  } satisfies GPUCommandGraphRenderNode);
   const compiled = graph.compile();
   try {
     const recorded = describeGPUCommandGraph(compiled, {recorder}).graph.resources!;
@@ -492,24 +487,20 @@ test('recorded texture hazards distinguish layers and aspects and retain whole-v
     ['second-depth', secondDepth],
     ['first-stencil', firstStencil]
   ] as const) {
-    recorder.addNode(
-      graph,
-      createGPURenderCommandNode({
-        id,
-        resources: [{texture: view, usage: 'render-attachment'}],
-        compile: () => ({encode: () => {}})
-      })
-    );
-  }
-  recorder.addNode(
-    graph,
-    createGPURenderCommandNode({
-      id: 'read-depth',
-      dependsOn: ['first-stencil'],
-      resources: [{texture: firstDepth, usage: 'sampled'}],
+    recorder.addNode(graph, {
+      type: 'render',
+      id,
+      resources: [{texture: view, usage: 'render-attachment'}],
       compile: () => ({encode: () => {}})
-    })
-  );
+    } satisfies GPUCommandGraphRenderNode);
+  }
+  recorder.addNode(graph, {
+    type: 'render',
+    id: 'read-depth',
+    dependsOn: ['first-stencil'],
+    resources: [{texture: firstDepth, usage: 'sampled'}],
+    compile: () => ({encode: () => {}})
+  } satisfies GPUCommandGraphRenderNode);
   graph.addRenderPass({
     id: 'read-whole',
     resources: [{texture, usage: 'sampled'}],

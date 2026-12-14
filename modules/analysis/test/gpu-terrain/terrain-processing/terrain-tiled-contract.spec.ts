@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUTerrainTiledFlow} from '../../../src/gpu-terrain/terrain-processing/gpu-terrain-tiled-flow';
@@ -211,7 +211,7 @@ it('burns without compiling empty pit-path kernels at the largest accepted step 
   const {GPUTerrainBreach} = await import(
     '../../../src/gpu-terrain/terrain-processing/gpu-terrain-breach'
   );
-  const {createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {createTransientView} = await import('@luma.gl/graph/api');
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device);

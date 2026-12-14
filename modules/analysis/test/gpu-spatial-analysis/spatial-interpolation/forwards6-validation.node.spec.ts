@@ -3,7 +3,11 @@
 
 import {runInNewContext} from 'node:vm';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, GraphVectorView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {decodeInterpolationPredictionStatus} from '../../../src/gpu-spatial-analysis/spatial-interpolation/interpolation-neighborhood-loss';

@@ -5,7 +5,7 @@
 import {afterEach, expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   getImageGeometryWeightLayout,
   GPUImageGeometryEstimate,
@@ -14,6 +14,7 @@ import {
   type GPUImageGeometryEstimateProps,
   type ImageGeometryWeightLayout
 } from '../../../src/raster-analysis/image-geometry';
+import {resolveImageGeometryProps} from '../../../src/raster-analysis/image-geometry/gpu-image-geometry-estimate';
 import {
   createKernelAuditContext,
   getAuditResourceCounts
@@ -159,6 +160,10 @@ it('checks construction topology, image and output contracts with named refusals
   refusal({...props, grid: {width: 1025, height: 2}}, /grid\.width.*1024/);
   refusal({...props, grid: {width: 2, height: 0}}, /grid\.height.*1024/);
   refusal({...props, tokenBudget: 3601}, /tokenBudget.*3600/);
+  refusal(
+    {...props, executionMode: 'half' as never},
+    /executionMode must be reference or optimized/
+  );
   refusal({...props, maximumIterations: -1}, /maximumIterations.*64/);
   refusal({...props, maximumIterations: 65}, /maximumIterations.*64/);
   expect(() => new GPUImageGeometryEstimate({...props, maximumIterations: 0})).not.toThrow();
@@ -365,14 +370,19 @@ it('preflights storage binding, workgroup, dispatch and activation limits before
   refusal(props, /red needs 3268 bytes in one binding \(limit 3264\)/);
   setLimit({maxBufferSize: 512});
   refusal(props, /red buffer bytes must be at most 512/);
-  setLimit({maxComputeInvocationsPerWorkgroup: 128});
-  refusal(props, /matrix tile invocations must be at most 128/);
+  setLimit({
+    maxComputeInvocationsPerWorkgroup: 64,
+    maxComputeWorkgroupSizeX: 64,
+    maxComputeWorkgroupSizeY: 1,
+    maxComputeWorkgroupStorageSize: 4096
+  });
+  expect(() => new GPUImageGeometryEstimate(props)).not.toThrow();
+  setLimit({maxComputeInvocationsPerWorkgroup: 63});
+  refusal(props, /kernel workgroup invocations must be at most 63/);
   setLimit({maxComputeWorkgroupSizeX: 32});
   refusal(props, /kernel workgroup size X must be at most 32/);
-  setLimit({maxComputeWorkgroupSizeY: 8});
-  refusal(props, /matrix workgroup size Y must be at most 8/);
-  setLimit({maxComputeWorkgroupStorageSize: 1024});
-  refusal(props, /matrix workgroup bytes must be at most 1024/);
+  setLimit({maxComputeWorkgroupStorageSize: 4095});
+  refusal(props, /matrix and convolution workgroup bytes must be at most 4095/);
   setLimit({maxComputeWorkgroupsPerDimension: 1});
   refusal(props, /dispatch workgroups must be at most 1/);
   setLimit({maxStorageBuffersPerShaderStage: 7});
@@ -380,6 +390,66 @@ it('preflights storage binding, workgroup, dispatch and activation limits before
   setLimit({maxBufferSize: 30_000});
   refusal(props, /(?:peak logical )?activation bytes must be at most 30000/);
   expect(getAuditResourceCounts({device, graph})).toEqual(before);
+});
+
+it('omits all normal decoder work and scratch storage without a normals destination', () => {
+  const {props, graph} = fixture();
+  const output = {...props.output};
+  delete output.normals;
+  const withoutNormals = {...props, output};
+  const fullPlan = resolveImageGeometryProps(props);
+  const plan = resolveImageGeometryProps(withoutNormals);
+  const keep = ({name}: {name: string}) => !/normal_head|publish-normals|^availability$/.test(name);
+  expect(plan.steps.map(step => step.name)).toEqual(
+    fullPlan.steps.filter(keep).map(step => step.name)
+  );
+  expect(plan.activations.map(activation => activation.name)).toEqual(
+    fullPlan.activations.filter(keep).map(activation => activation.name)
+  );
+  const contributor = new GPUImageGeometryEstimate(withoutNormals);
+  expect(contributor.weightByteLength).toBe(fullPlan.weightByteLength);
+  expect(contributor.getCommandNodes(graph)).toHaveLength(plan.steps.length);
+  const publication = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph)).find(
+    ({id}) => id.endsWith('-publish-points')
+  );
+  if (!publication) throw new Error('Missing point publication kernel');
+  expect(publication.source).not.toContain('normalLogits');
+  expect(publication.source).toContain('atomicOr(&flags');
+  expect(auditWGSLModule(publication.source, publication.constants)).toEqual([]);
+});
+
+it('keeps the default pipeline and uses transformed and composed filters only in optimized mode', () => {
+  const {props, graph} = fixture(true);
+  const output = {...props.output};
+  delete output.normals;
+  const input = {...props, output, tokenBudget: 300};
+  const legacy = resolveImageGeometryProps(input);
+  const reference = resolveImageGeometryProps({...input, executionMode: 'reference'});
+  const optimizedProps = {...input, executionMode: 'optimized'} as const;
+  const optimized = resolveImageGeometryProps(optimizedProps);
+  expect(reference.steps).toEqual(legacy.steps);
+  expect(reference.steps.map(step => step.name)).toContain('block-0-qkv-product');
+  const names = optimized.steps.map(step => step.name);
+  expect(names).toContain('block-0-qkv');
+  expect(names).not.toContain('block-0-qkv-product');
+  expect(names).toContain('neck-level-1-residual-0-winograd-product');
+  expect(
+    optimized.steps.find(({name}) => name === 'block-0-attention')?.kernel.declarations
+  ).toContain('queryTile');
+  expect(
+    reference.steps.find(({name}) => name === 'block-0-attention')?.kernel.declarations
+  ).not.toContain('queryTile');
+  expect(names).toContain('points_head-level-4-project-compose');
+  expect(names).toContain('mask_head-level-4-upsample-compose');
+  expect(names).not.toContain('points_head-level-4-fuse');
+  expect(names.some(name => name.includes('normal_head'))).toBe(false);
+  expect(optimized.weightByteLength).toBe(reference.weightByteLength);
+
+  const nodes = new GPUImageGeometryEstimate(optimizedProps).getCommandNodes(graph);
+  expect(nodes).toHaveLength(names.length);
+  for (const {id, source, constants} of getGPUCommandNodeKernelSources(nodes)) {
+    expect(auditWGSLModule(source, constants), id).toEqual([]);
+  }
 });
 
 it('snapshots model, layout and ports and declares bounded kernels for all stages', () => {
@@ -422,7 +492,8 @@ it('snapshots model, layout and ports and declares bounded kernels for all stage
   expect(joined).toMatch(/const TOKEN_CAPACITY = 3u/);
   expect(joined).toMatch(/sampleBicubic\(/);
   expect(joined).toMatch(/triangleWeight\(/);
-  expect(joined).toMatch(/filters\[component \* 8u \+ tileColumn\]/);
+  expect(joined).toMatch(/filters\[row \+ channelLane \+ 0u\]/);
+  expect(joined).toMatch(/rightTile\[base \+ columnLane \+ 0u\]/);
   expect(joined).toMatch(/metricDepth/);
   for (const {source, constants, id} of sources) {
     expect(() => new WgslReflect(source), id).not.toThrow();

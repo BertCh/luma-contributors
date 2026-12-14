@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphBufferUse} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
 import {
   makeGPURasterBand,
   makeGPURasterMetadata

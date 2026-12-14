@@ -4,7 +4,7 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {expect, test} from 'vitest';
 import * as arrow from 'apache-arrow';
 import {
@@ -31,7 +31,7 @@ function makeIntegerVectors(device: Device, chunks: readonly (readonly (bigint |
         new GPUData({
           format: 'uint32x2',
           length: values.length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: device.createBuffer({
             data: Uint32Array.from(
               values.length ? values.flatMap(value => splitBigIntToWords(value ?? 0n)) : [0, 0]
@@ -51,7 +51,7 @@ function makeIntegerVectors(device: Device, chunks: readonly (readonly (bigint |
         new GPUData({
           format: 'uint32',
           length: values.length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: device.createBuffer({
             data: Uint32Array.from(
               values.length ? values.map(value => (value === null ? 0 : 1)) : [0]
@@ -107,7 +107,7 @@ test('shared Decimal128 summary retains cross-word carry sums and scale-normaliz
       new GPUData({
         format: 'uint32x4',
         length: values.length,
-        ownsBuffer: true,
+        bufferOwnership: 'adopt',
         buffer: device.createBuffer({
           data: Uint32Array.from(values.flatMap(splitDecimal128ToWords)),
           usage: Buffer.STORAGE | Buffer.COPY_DST

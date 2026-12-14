@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {readFileSync} from 'node:fs';
 import {expect, it, vi} from 'vitest';
 import {ShaderFactory} from '@luma.gl/core';
-import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {createTerrainFlowAccumulationNodes} from '../../../src/gpu-terrain/hydrology/terrain-flow-passes';
 import {createTerrainFlowRoutingAccumulationNodes} from '../../../src/gpu-terrain/hydrology/terrain-flow-routing';
 import {GPUTerrainStreamOrder} from '../../../src/gpu-terrain/hydrology/gpu-terrain-stream-order';
@@ -148,10 +152,11 @@ fn tryFinalize(cell: u32) -> bool {
 }
 
 it('B4 leaves non-compute command nodes unchanged', () => {
-  const node = createGPUCopyCommandNode({
+  const node = {
+    type: 'copy',
     id: 'copy-control',
     resources: [],
     compile: () => ({encode: () => {}})
-  });
+  } satisfies GPUCommandGraphCopyNode;
   expect(injectSpuriousFailure(node)).toBe(node);
 });

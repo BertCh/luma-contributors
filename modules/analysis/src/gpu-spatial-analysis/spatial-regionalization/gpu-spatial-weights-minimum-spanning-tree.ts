@@ -14,13 +14,12 @@ import {
 } from '../spatial-weights/spatial-weights-loss';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUUint32Gather,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import {
   createPublishNode,
   createWGSLKernelNode

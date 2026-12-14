@@ -4,7 +4,7 @@
 
 import {WGSL_RESERVED_WORDS} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {addCellChunkNodes} from '../cell-topology/gpu-cell-chunks.test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {GPUCellGeometry} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
 import {

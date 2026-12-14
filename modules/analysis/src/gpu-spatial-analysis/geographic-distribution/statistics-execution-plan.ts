@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getViewBindingRange, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {getViewBindingRange, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUAnalysisRoute} from '../ontology/spatial-analysis-ontology';
 import {
   GPU_MAXIMUM_COMMAND_NODE_COUNT,

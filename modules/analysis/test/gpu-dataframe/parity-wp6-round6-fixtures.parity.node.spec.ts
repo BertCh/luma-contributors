@@ -8,7 +8,7 @@ import {resolve} from 'node:path';
 import typescript from 'typescript';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUDataFrameQueryParameters} from '@luma.gl/graph/gpu-dataframe';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {
@@ -236,19 +236,26 @@ it('WP6 query, grouped/global aggregate and histogram graphs compile and reflect
           mean: {mean: 'score'}
         } as const;
         const plan =
+          mode === 'group'
+            ? query.groupBy('category').aggregate(definitions)
+            : mode === 'global'
+              ? query.aggregate(definitions)
+              : query.histogram(
+                  'score',
+                  mode === 'histogram'
+                    ? {edges: scene.edges}
+                    : {bins: scene.binCount, domain: scene.domain}
+                );
+        const compiled =
           mode === 'query'
-            ? query.select(['category', 'score'])
-            : mode === 'group'
-              ? query.groupBy('category').aggregate(definitions)
-              : mode === 'global'
-                ? query.aggregate(definitions)
-                : query.histogram(
-                    'score',
-                    mode === 'histogram'
-                      ? {edges: scene.edges}
-                      : {bins: scene.binCount, domain: scene.domain}
-                  );
-        const compiled = plan.compile(graph);
+            ? (() => {
+                const projection = query.select(['category', 'score']);
+                graph.add(projection, {id: 'projection'});
+                const {selectionMask} = graph.getContribution('projection', projection);
+                const execution = graph.compile();
+                return {selectionMask, destroy: () => execution.destroy()};
+              })()
+            : plan.compile(graph);
         try {
           expect(compiled.selectionMask.data.map(chunk => chunk.length)).toEqual(
             getDataFrameBatches(scene).map(batch => batch.length)

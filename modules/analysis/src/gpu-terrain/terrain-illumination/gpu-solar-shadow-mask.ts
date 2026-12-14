@@ -2,28 +2,30 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainOutputSelection} from './terrain-output-selection';
 
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {GPURasterBufferToTexture, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {TERRAIN_INCIDENCE_WGSL} from '../../analysis-core/kernels/terrain-incidence-wgsl';
 import {
   captureGraphCommandNodes,
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  snapshotRasterGrid,
   validateParameterTarget,
   validateRasterBuffersDistinct,
   validateRasterGrid,
@@ -169,10 +171,25 @@ export class GPUSolarShadowMask implements GPUCommandNodeProducer {
   /** Storage format of the horizon input. */
   readonly horizonFormat: GPUTerrainHorizonFormat;
 
-  constructor(props: GPUSolarShadowMaskProps) {
-    this.id = props.id ?? 'solar-shadow-mask';
+  constructor(inputProps: GPUSolarShadowMaskProps) {
+    const {id, props} = captureContributorProps(inputProps, 'solar-shadow-mask', {
+      grid: snapshotRasterGrid,
+      directionCount: true,
+      horizonFormat: true,
+      horizon: true,
+      parameters: true,
+      slope: true,
+      aspect: true,
+      skyViewFactor: true,
+      output: {
+        sunVisibility: true,
+        illumination: true,
+        sunVisibilityTexture: true,
+        illuminationTexture: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const {directionCount} = props;

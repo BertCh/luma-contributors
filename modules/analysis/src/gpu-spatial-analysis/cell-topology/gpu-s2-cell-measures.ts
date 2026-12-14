@@ -5,11 +5,11 @@ import {resolveCellPrecision, type CellPrecision} from '../cell-indexing/cell-pr
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {dggs, fp64arithmetic} from '@luma.gl/shaders';
 import {
   createGraphChunkDispatchParameters,

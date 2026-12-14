@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -295,7 +296,7 @@ function validateOptions(id: string, options: CPUIsolinesOptions): void {
 }
 
 /** CPU isolines and exact chain walks, with the same bounded output layouts. */
-export class CPUIsolinesOperation extends GPUCPUOperation {
+export class CPUIsolinesOperation extends CPUAnalysisOperation {
   constructor(props: IsolinesOperationProps) {
     const operation = new GPUIsolinesOperation(props);
     const {id} = operation;
@@ -309,12 +310,7 @@ export class CPUIsolinesOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const levels = getCPUOperationFloat32Rows(id, inputs, 'levels');
         const result = computeIsolinesOnCPU(

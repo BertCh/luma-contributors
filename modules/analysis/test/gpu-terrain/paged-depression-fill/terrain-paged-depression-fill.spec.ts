@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {TerrainPagedDepressionFill} from '../../../src/gpu-terrain/paged-depression-fill/index';
 import {requireTestDevice} from '../../utils/require-test-device';

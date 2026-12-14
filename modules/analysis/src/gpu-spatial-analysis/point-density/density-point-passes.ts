@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
   createTransientView,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   getGraphViewChunks,
   validateCapacity,
@@ -264,7 +264,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   ${props.guardIndex === false ? '' : 'if (index >= densityDispatch.words[0].x) { return; }'}
   ${substitute(props.body)}
 }`;
-  const dispatch = getBoundedDispatchLayout(
+  const dispatch = planAnalysisDispatch(
     props.id,
     Math.max(1, props.invocationCount),
     workgroupSize,
@@ -291,7 +291,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     ]),
     source
   });
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     condition: props.condition,
     kernel: kernelDescription,
@@ -347,5 +348,5 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

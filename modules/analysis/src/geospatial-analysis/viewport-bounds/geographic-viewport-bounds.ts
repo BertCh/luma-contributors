@@ -13,8 +13,8 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
  * least one Float32 relative epsilon: the source coordinate can lie outside its rounded upload.
  * Padding is clipped to longitude [-180,180] and latitude [-90,90] so native geographic fit
  * validation still accepts boundary/global extents. These are viewport bounds, not an exact
- * geometry envelope. Inputs must have canonical longitudes in [-180, 180]. Does not unwrap the
- * antimeridian; use getGeographicViewportFit for a compact center/span fit.
+ * geometry envelope. Inputs require latitude in [-90, 90] and longitude in [-180, 180].
+ * Use getGeographicViewportFit for a compact center/span fit across the antimeridian.
  */
 export function getGeographicViewportBounds(
   positionBatches: Iterable<Float32Array>,
@@ -52,6 +52,11 @@ export function getGeographicViewportBounds(
     identifier,
     bounds[0] >= -180 && bounds[2] <= 180,
     `longitude received ${bounds[0] < -180 ? bounds[0] : bounds[2]}; must be canonical in [-180, 180]; use getGeographicViewportFit for continuous branches`
+  );
+  validateRequirement(
+    identifier,
+    bounds[1] >= -90 && bounds[3] <= 90,
+    `latitude received ${bounds[1] < -90 ? bounds[1] : bounds[3]}; must be in [-90, 90]`
   );
   for (let axis = 0; axis < 2; axis++) {
     const margin = Math.max(

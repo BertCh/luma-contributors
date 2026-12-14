@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {GPUCalendarBuckets} from '../../src/dataframe-analysis/calendar-buckets/index';
 import {GPUTemporalReduction} from '../../src/dataframe-analysis/temporal-reduction/index';

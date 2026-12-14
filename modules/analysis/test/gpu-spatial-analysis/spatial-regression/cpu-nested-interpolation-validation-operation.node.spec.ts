@@ -118,6 +118,30 @@ it('matches all thirteen SciPy/LAPACK candidate scores and each candidate as the
   expect(fixture.folds.some(fold => fold.bufferedCounts.some(count => count > 0))).toBe(true);
 });
 
+it('breaks equal-distance ties by source row after a differently ordered query', () => {
+  // Beyond the spherical range the two neighbors have equal weight. The first query
+  // ranks row 3 first, while the center must take rows 0 and 1 from the four-way tie.
+  const input = {
+    positions: Float32Array.of(1, 0, -1, 0, 0, 1, 0, -1, 0, -2, 0, 0),
+    response: Float32Array.of(2, 4, 8, 16, 9, 3),
+    training: Uint32Array.of(1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0),
+    testing: Uint32Array.of(0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1),
+    innerBlocks: Uint32Array.of(0, 1, 2, 3, 4, 5)
+  };
+  const result = computeNestedInterpolationValidationOnCPU(input, {
+    foldCount: 2,
+    innerFoldCount: 2,
+    neighborCount: 2,
+    candidates: [
+      {mode: 'ordinary-kriging', covariance: {model: 'spherical', sill: 1, range: 0.5}},
+      {mode: 'ordinary-kriging', covariance: {model: 'spherical', sill: 1, range: 0.25}}
+    ]
+  });
+  expect(Array.from(result.selected)).toEqual([0, 0]);
+  expect(Array.from(result.predictions.slice(4, 6))).toEqual([9, 3]);
+  expect(Array.from(result.status)).toEqual([0, 0]);
+});
+
 it('unpacks every CPU graph port and preserves renamed graph values and fixed row counts', async () => {
   const props = createNestedProps();
   props.output = {

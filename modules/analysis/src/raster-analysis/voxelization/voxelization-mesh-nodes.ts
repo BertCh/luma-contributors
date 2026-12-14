@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {createLoadBalancedForEachNode} from '../../analysis-core/kernels/load-balanced-for-each';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {VOXEL_PLANE_ARITHMETIC_WGSL} from '../../analysis-core/kernels/voxel-plane-arithmetic-wgsl';

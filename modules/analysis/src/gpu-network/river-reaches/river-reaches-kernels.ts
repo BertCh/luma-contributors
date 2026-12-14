@@ -4,14 +4,12 @@
 
 import {
   createTransientView,
-  GPUCOOToCSR,
-  GPUReduction,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '../../analysis-core/kernels/sorted-edge-offsets';
+import {GPUReduction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -373,7 +371,7 @@ function getCSRNodes<Parameters>(
     }),
     // Padding belongs to the extra private row and column. The start of that row is the
     // caller's terminal offset, even if the converter writes nnz at its own terminal offset.
-    ...new GPUCOOToCSR({
+    ...createSortedEdgeOffsets({
       id: `${id}-csr`,
       rows: nodeCapacity + 1,
       rowIndices: getSubView(graph, sortedKeys, 0, slotCount),

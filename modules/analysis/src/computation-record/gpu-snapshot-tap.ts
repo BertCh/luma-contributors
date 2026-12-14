@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {
-  createGPUCopyCommandNode,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUSnapshotArena, GPUSnapshotLabel} from './gpu-snapshot-arena';
 import type {GPUComputationRecorder} from './computation-recorder';
 import {validateRequirement} from '../analysis-core/kernels/gpu-contributor-utils';
@@ -117,7 +117,8 @@ export class GPUSnapshotTap implements GPUCommandNodeProducer<any> {
     _graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, arena, afterNode, label, iteration, recorder} = this.props;
-    const node = createGPUCopyCommandNode<Parameters>({
+    const node = {
+      type: 'copy',
       id,
       ...(afterNode !== undefined && {dependsOn: [afterNode]}),
       resources: this.sources.map(source => ({
@@ -140,7 +141,7 @@ export class GPUSnapshotTap implements GPUCommandNodeProducer<any> {
           arena.encodeSnapshot(commandEncoder, sources, frameLabel);
         }
       })
-    });
+    } satisfies GPUCommandGraphCopyNode<Parameters>;
     return [
       recorder
         ? recorder.recordNode(node, {op: 'GPUSnapshotTap', attrs: {observationTap: true}})

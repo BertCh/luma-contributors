@@ -4,14 +4,12 @@
 
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
-  GPUUint32Gather,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
   type WGSLKernelProps,
@@ -199,7 +197,7 @@ export function validateCellTable(id: string, name: string, table: GPUCellTable)
   if (capacity < 1) {
     throw new Error(`${id} ${name}.cells must hold at least one row`);
   }
-  validatePackedUint32View(table.rowCount, `${id} ${name}.rowCount`);
+  validateAnalysisIndexView(table.rowCount, `${id} ${name}.rowCount`);
   if (table.fixedPointSum) {
     validateSinglePackedView(table.fixedPointSum, ['uint32x2'], `${id} ${name}.fixedPointSum`);
   }
@@ -226,7 +224,7 @@ export function validateCellTable(id: string, name: string, table: GPUCellTable)
       view !== undefined && view !== null,
       `${path} must supply one uint32 row`
     );
-    validatePackedUint32View(view, `${id} ${path}`);
+    validateAnalysisIndexView(view, `${id} ${path}`);
     validateRequirement(id, view.length === 1, `${path} must contain exactly one uint32 row`);
   }
 }

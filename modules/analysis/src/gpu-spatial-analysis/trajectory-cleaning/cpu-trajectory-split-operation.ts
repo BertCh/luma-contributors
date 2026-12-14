@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -205,7 +206,7 @@ export function computeTrajectorySplitOnCPU(
 }
 
 /** CPU split operation with the contributor's whole-segment prefix capacity rules. */
-export class CPUTrajectorySplitOperation extends GPUCPUOperation {
+export class CPUTrajectorySplitOperation extends CPUAnalysisOperation {
   constructor(props: TrajectorySplitOperationProps) {
     const {staypointStatus} = props;
     props = {
@@ -247,12 +248,7 @@ export class CPUTrajectorySplitOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

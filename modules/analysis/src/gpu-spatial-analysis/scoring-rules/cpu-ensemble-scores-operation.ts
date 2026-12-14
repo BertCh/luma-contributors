@@ -7,7 +7,8 @@ import {
   type EnsembleScoresEstimatorOptions,
   type EnsembleScore
 } from './ensemble-scores-options';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -277,7 +278,7 @@ export function computeEnsembleScoresOnCPU(
 export type CPUEnsembleScoresOperationProps = EnsembleScoresOperationProps;
 
 /** CPU twin; removes GPU invocation limits and computes only the requested scores. */
-export class CPUEnsembleScoresOperation extends GPUCPUOperation {
+export class CPUEnsembleScoresOperation extends CPUAnalysisOperation {
   constructor(inputProps: EnsembleScoresOperationProps) {
     const {props, inputs, outputs} = getEnsembleScoresOperationPorts(inputProps);
     const id = props.id ?? 'ensemble-scores';
@@ -293,12 +294,7 @@ export class CPUEnsembleScoresOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const result = computeEnsembleScoresOnCPU(
           {

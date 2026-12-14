@@ -5,7 +5,7 @@ import {expect, it} from 'vitest';
 import {computeRestrictedRegimeRegressionOnCPU} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-restricted-regime-regression-operation';
 import {getRegimeMomentStride} from '../../../src/gpu-spatial-analysis/spatial-regression/regime-moments';
 import {ROBUST_RESTRICTION_FIXTURE as fixture} from './robust-restriction-fixture';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPURestrictedRegimeRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-restricted-regime-regression';
 import {
   GPURestrictedRegimeRegressionOperation,

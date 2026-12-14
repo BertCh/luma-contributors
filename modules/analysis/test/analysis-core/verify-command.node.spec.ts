@@ -62,7 +62,7 @@ function fixture(script: string) {
     copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.json'));
     write(
       directory,
-      'examples/deck/kepler-compute/tsconfig.json',
+      'examples/deck/react-spatial-analysis/tsconfig.json',
       '{"extends":"../../../tsconfig.json"}'
     );
     write(directory, 'website/tsconfig.json', '{}');
@@ -108,7 +108,7 @@ afterEach(() => {
 
 it('preserves caller heap and other NODE_OPTIONS in every test typecheck child', () => {
   const directory = fixture('typecheck-tests.mjs');
-  write(directory, 'test/kepler-compute-example-specs.json', '{"excludedFromRuns":{}}');
+  write(directory, 'test/spec-exclusions.json', '{"excludedFromRuns":{}}');
   mkdirSync(join(directory, 'modules'));
   write(directory, 'test/ordinary.node.spec.ts', 'export {};');
   write(
@@ -386,7 +386,7 @@ if (arguments_[0] === 'typecheck-tests' && process.env.SUMMARY_MODE !== 'missing
   if (mode === 'missing-inventory') fs.rmSync(inventoryFile, {force: true});
   else fs.writeFileSync(inventoryFile, JSON.stringify(inventory));
   fs.writeFileSync('.typecheck/tsconfig.example-specs.json', JSON.stringify({
-    include: ['shims/untyped-modules.d.ts', '../' + example]
+    include: ['../website/src/env.d.ts', '../' + example]
   }));
   fs.writeFileSync('.typecheck/tsconfig.website-specs.json', JSON.stringify({
     include: ['../website/src/env.d.ts', '../' + website]
@@ -401,7 +401,7 @@ if (arguments_[0] === 'typecheck-tests' && process.env.SUMMARY_MODE !== 'missing
   if (mode === 'duplicate') stages[1].name = stages[0].name;
   if (mode === 'wrong-configuration') stages[0].configuration = '.typecheck/test-families/other.json';
   if (mode === 'truncated') stages.pop();
-  const exclusionFile = 'test/kepler-compute-example-specs.json';
+  const exclusionFile = 'test/spec-exclusions.json';
   const exclusions = fs.existsSync(exclusionFile)
     ? JSON.parse(fs.readFileSync(exclusionFile, 'utf8')).excludedFromTypecheck ?? {} : {};
   const expectedDrops = Object.keys(exclusions).map(path => ({path, reason: 'excluded from typecheck'}));
@@ -790,7 +790,7 @@ it.each([
   if (mode.startsWith('omit-')) {
     write(
       directory,
-      'test/kepler-compute-example-specs.json',
+      'test/spec-exclusions.json',
       JSON.stringify({
         excludedFromTypecheck: {
           'modules/analysis/test/excluded-first.spec.ts': 'fixture',
@@ -1203,7 +1203,9 @@ it.each([
 
 it('clears worker overrides and gives only the lenses area two workers', () => {
   const directory = verificationFixture();
+  const acousticsFile = 'modules/acoustics/test/package-root.node.spec.ts';
   const lensesFile = 'modules/lenses/test/lens.node.spec.ts';
+  write(directory, acousticsFile, '');
   write(directory, lensesFile, '');
   const result = runVerification(directory, ['--only', 'test-node'], {
     VITEST_MAX_WORKERS: '3',
@@ -1217,8 +1219,9 @@ it('clears worker overrides and gives only the lenses area two workers', () => {
   const chunks = readCommands(directory).filter(command => command[0] === 'test-node');
   expect(
     chunks.map(command => command.find(argument => argument.startsWith('--maxWorkers=')))
-  ).toEqual(['--maxWorkers=1', '--maxWorkers=2']);
-  expect(chunks[1]).toContain(lensesFile);
+  ).toEqual(['--maxWorkers=1', '--maxWorkers=1', '--maxWorkers=2']);
+  expect(chunks[0]).toContain(acousticsFile);
+  expect(chunks[2]).toContain(lensesFile);
   expect(readVerificationReceipt(directory).options.clearedVitestWorkerOverrides).toEqual([
     'VITEST_MAX_WORKERS',
     'VITEST_MIN_WORKERS'
@@ -1348,6 +1351,7 @@ it('limits the number of simultaneous transforms even when all inputs are ready'
 
 it('preserves warm compiler caches, prunes removed-source outputs, and skips unchanged CommonJS transforms', () => {
   const directory = fixture('build.mjs');
+  const moduleNames = ['analysis', 'acoustics', 'lenses'];
   write(
     directory,
     'scripts/build-commonjs.mjs',
@@ -1365,10 +1369,10 @@ it('preserves warm compiler caches, prunes removed-source outputs, and skips unc
   write(
     directory,
     'node_modules/.bin/tspc',
-    `#!${process.execPath}\nconst fs = require('node:fs'); fs.appendFileSync('compiler-args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n'); for (const moduleName of ['analysis', 'lenses', 'kepler']) { const cache = 'modules/' + moduleName + '/tsconfig.tsbuildinfo'; const cached = fs.existsSync(cache); fs.appendFileSync('cache-state.jsonl', JSON.stringify({moduleName, cached}) + '\\n'); if (cached && fs.readFileSync(cache, 'utf8') !== 'warm') process.exit(9); fs.writeFileSync(cache, 'warm'); const target = 'modules/' + moduleName + '/dist/index.js'; if (!fs.existsSync(target) && process.argv.includes('--force')) fs.writeFileSync(target, 'export const value = 1;'); }`
+    `#!${process.execPath}\nconst fs = require('node:fs'); fs.appendFileSync('compiler-args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n'); for (const moduleName of ${JSON.stringify(moduleNames)}) { const cache = 'modules/' + moduleName + '/tsconfig.tsbuildinfo'; const cached = fs.existsSync(cache); fs.appendFileSync('cache-state.jsonl', JSON.stringify({moduleName, cached}) + '\\n'); if (cached && fs.readFileSync(cache, 'utf8') !== 'warm') process.exit(9); fs.writeFileSync(cache, 'warm'); const target = 'modules/' + moduleName + '/dist/index.js'; if (!fs.existsSync(target) && process.argv.includes('--force')) fs.writeFileSync(target, 'export const value = 1;'); }`
   );
   chmodSync(join(directory, 'node_modules/.bin/tspc'), 0o755);
-  for (const moduleName of ['analysis', 'lenses', 'kepler']) {
+  for (const moduleName of moduleNames) {
     write(
       directory,
       `modules/${moduleName}/tsconfig.json`,
@@ -1388,8 +1392,8 @@ it('preserves warm compiler caches, prunes removed-source outputs, and skips unc
   }
   const cold = run(directory, 'build.mjs');
   expect(cold.status, cold.output).toBe(0);
-  expect(cold.output.match(/wrote 1 CommonJS/g)).toHaveLength(3);
-  for (const moduleName of ['analysis', 'lenses', 'kepler']) {
+  expect(cold.output.match(/wrote 1 CommonJS/g)).toHaveLength(moduleNames.length);
+  for (const moduleName of moduleNames) {
     for (const extension of ['js', 'd.ts', 'cjs']) {
       expect(existsSync(join(directory, `modules/${moduleName}/dist/index.${extension}`))).toBe(
         true
@@ -1401,13 +1405,17 @@ it('preserves warm compiler caches, prunes removed-source outputs, and skips unc
   }
   const warm = run(directory, 'build.mjs');
   expect(warm.status, warm.output).toBe(0);
-  expect(warm.output.match(/wrote 0 CommonJS/g)).toHaveLength(3);
+  expect(warm.output.match(/wrote 0 CommonJS/g)).toHaveLength(moduleNames.length);
   const cacheStates = readFileSync(join(directory, 'cache-state.jsonl'), 'utf8')
     .trim()
     .split('\n')
     .map(line => JSON.parse(line));
-  expect(cacheStates.slice(0, 3).map(state => state.cached)).toEqual([false, false, false]);
-  expect(cacheStates.slice(3, 6).map(state => state.cached)).toEqual([true, true, true]);
+  expect(cacheStates.slice(0, moduleNames.length).map(state => state.cached)).toEqual(
+    moduleNames.map(() => false)
+  );
+  expect(cacheStates.slice(moduleNames.length).map(state => state.cached)).toEqual(
+    moduleNames.map(() => true)
+  );
   expect(readFileSync(join(directory, 'compiler-args.jsonl'), 'utf8')).not.toContain('--force');
   rmSync(join(directory, 'modules/analysis/dist/index.js'));
   const repaired = run(directory, 'build.mjs');

@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPU_BACKGROUND_LABEL} from '../../analysis-core/contracts/camera-geometry';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';

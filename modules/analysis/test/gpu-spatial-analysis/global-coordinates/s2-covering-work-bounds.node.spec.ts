@@ -3,7 +3,7 @@
 
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUS2PolygonCovering} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-polygon-covering';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 

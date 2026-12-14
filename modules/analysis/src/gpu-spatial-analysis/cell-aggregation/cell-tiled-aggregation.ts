@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createCellAggregation, type GPUCellAggregationProps} from './gpu-cell-aggregation';
 import {createCellLevelKernelNode} from './cell-level-kernel';
 import {getTiledKeyUnionNodes} from '../../analysis-core/kernels/tiled-key-union';

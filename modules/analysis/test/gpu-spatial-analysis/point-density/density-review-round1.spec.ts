@@ -16,7 +16,7 @@ import {
 import {createGeometryFixture} from '../outline-geometry/geometry-fixture';
 import {makeExtentGrid} from '../spatial-interpolation/extent-grid';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GPUGraphVectorView as GraphVectorView} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createDensityExtremumNodes} from '../../../src/gpu-spatial-analysis/point-density/density-scratch';
 import {

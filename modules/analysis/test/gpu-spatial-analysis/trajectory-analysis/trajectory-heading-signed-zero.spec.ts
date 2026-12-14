@@ -7,7 +7,7 @@
 // exactly -0.0 (IEEE: -0 - +0 = -0), and the test GPU's `atan2(y, -0.0)` returns the opposite
 // half-turn. Headings are compared with `Math.atan2`, with the zero `deltaX` treated as +0.
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {

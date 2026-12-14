@@ -8,9 +8,9 @@ import {getGPUPeriodIndexCalendarPeriod} from '../../../src/dataframe-analysis/p
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {
   GPUCalendarBuckets,
@@ -25,8 +25,8 @@ import {GPUTimeWindowFilter} from '../../../src/dataframe-analysis/time-window-f
 import {createNullWebGPUDevice, createVectorView} from '../../utils/gpu-contributor-test-utils';
 
 const foreign = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 const context = {
   unit: 'millisecond',
   epoch: 'unix',
@@ -320,7 +320,7 @@ it('foreign-format packed outputs retain capacity and foreign vectors cannot ent
     ) => createTransientView(graph, `foreign-${serial++}`, format, length);
     const words = view('uint32x2');
     const output = view('sint32', 2);
-    const foreignOutput = new foreign.GraphDataView(output.buffer, {...output});
+    const foreignOutput = new foreign.GPUGraphDataView(output.buffer, {...output});
     expect(foreignOutput instanceof GraphDataView).toBe(false);
     expect(
       () =>
@@ -337,10 +337,10 @@ it('foreign-format packed outputs retain capacity and foreign vectors cannot ent
           timestamps: words,
           temporalContext: context,
           periods: {kind: 'fixed', width: 1n, origin: 0n, count: 1},
-          output: {periods: new foreign.GraphDataView(periodOutput.buffer, {...periodOutput})}
+          output: {periods: new foreign.GPUGraphDataView(periodOutput.buffer, {...periodOutput})}
         })
     ).not.toThrow();
-    const timestamps = new foreign.GraphVectorView({
+    const timestamps = new foreign.GPUGraphVectorView({
       ...createVectorView('foreign-times', 'float32', [view('float32'), view('float32')])
     });
     expect(timestamps instanceof GraphVectorView).toBe(false);
@@ -367,7 +367,7 @@ it('foreign chunked forests retain per-chunk work admission (ENT-02)', () => {
     const view = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
       createTransientView(graph, `forest-foreign-${serial++}`, format, length);
     const vector = <Format extends 'float32' | 'uint32'>(format: Format) =>
-      new foreign.GraphVectorView({
+      new foreign.GPUGraphVectorView({
         ...createVectorView(`forest-vector-${serial++}`, format, [
           view(format, 50_000),
           view(format, 50_000)

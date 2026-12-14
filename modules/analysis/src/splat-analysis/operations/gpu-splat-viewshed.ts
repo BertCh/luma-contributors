@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUReduction,
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -414,9 +414,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     const outputBuffers = new Map<unknown, string>();
     for (const [name, view] of Object.entries(outputs)) {
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = outputBuffers.get(buffer);
       validateRequirement(
         id,

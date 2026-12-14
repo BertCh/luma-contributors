@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getTypedArrayFromDataType} from '@luma.gl/core';
+import {getTypedArrayFromDataType} from '@luma.gl/core/api';
 
 /** Scalar formats supported by packed spatial-analysis parameter schemas. */
 export type GPUSpatialParameterFormat = 'float32' | 'uint32' | 'sint32';

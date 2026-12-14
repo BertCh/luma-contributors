@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph, GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUCompletenessStatusPort, GPUOverflowStatusPort} from '../../contracts/status';
 import {
   captureConstructionFields,

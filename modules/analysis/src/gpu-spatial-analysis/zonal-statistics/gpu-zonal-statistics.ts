@@ -8,21 +8,21 @@ import {
 } from './zonal-statistics-validation';
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GraphVectorView,
-  validatePackedUint32View,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
   createTransientUint32Rows
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUUint32Rows} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getGraphViewChunks,
@@ -555,7 +555,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         ['polygonOffsets', features.polygonOffsets],
         ['ringOffsets', features.ringOffsets]
       ] as const) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
         if (view.length < 1) {
           throw new Error(`${id} ${name} requires a terminal entry`);
         }
@@ -564,7 +564,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
       this.pointCount = props.positions.length;
     } else {
       for (const chunk of getGraphViewChunks(features.pointFeatureRows)) {
-        validatePackedUint32View(chunk, `${id} pointFeatureRows`);
+        validateAnalysisIndexView(chunk, `${id} pointFeatureRows`);
       }
       validateCapacity(id, 'featureCount', features.featureCount, 0);
       if (output.pointFeatureRows) {
@@ -586,7 +586,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         ] as const) {
           const view = features.status[name];
           if (view) {
-            validatePackedUint32View(view, `${id} features.status.${name}`);
+            validateAnalysisIndexView(view, `${id} features.status.${name}`);
             validateRequirement(id, view.length === 1, `features.status.${name} requires one row`);
             validateRequirement(
               id,
@@ -650,7 +650,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
     for (const name of PER_FEATURE_UINT32_OUTPUTS) {
       const view = output[name];
       if (view) {
-        validatePackedUint32View(view, `${id} output.${name}`);
+        validateAnalysisIndexView(view, `${id} output.${name}`);
         if (view.length !== this.featureCount) {
           throw new Error(`${id} output.${name} length must equal the feature count`);
         }
@@ -680,7 +680,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         features.kind === 'polygons',
         "output.candidateTruncated needs features.kind 'polygons'"
       );
-      validatePackedUint32View(output.candidateTruncated, `${id} output.candidateTruncated`);
+      validateAnalysisIndexView(output.candidateTruncated, `${id} output.candidateTruncated`);
       validateRequirement(
         id,
         output.candidateTruncated.length === this.pointCount,
@@ -689,7 +689,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
     }
     if (output.pointFeatureRows) {
       for (const chunk of getGraphViewChunks(output.pointFeatureRows)) {
-        validatePackedUint32View(chunk, `${id} output.pointFeatureRows`);
+        validateAnalysisIndexView(chunk, `${id} output.pointFeatureRows`);
       }
       validateGraphViewTopology(
         id,

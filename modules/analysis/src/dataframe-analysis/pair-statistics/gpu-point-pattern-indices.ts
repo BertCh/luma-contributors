@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUReduction,
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -480,7 +480,7 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
       );
     }
     if (output.nearestNeighborIds) {
-      validatePackedUint32View(output.nearestNeighborIds, `${id} output.nearestNeighborIds`);
+      validateAnalysisIndexView(output.nearestNeighborIds, `${id} output.nearestNeighborIds`);
       validateRequirement(
         id,
         output.nearestNeighborIds.length === rows,
@@ -523,7 +523,7 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
         );
       }
       if (output.quadratCounts) {
-        validatePackedUint32View(output.quadratCounts, `${id} output.quadratCounts`);
+        validateAnalysisIndexView(output.quadratCounts, `${id} output.quadratCounts`);
         validateRequirement(
           id,
           output.quadratCounts.length === quadratGrid[0] * quadratGrid[1],

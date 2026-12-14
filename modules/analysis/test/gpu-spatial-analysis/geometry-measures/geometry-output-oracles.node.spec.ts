@@ -7,7 +7,7 @@ import {CPUGeodesicPairsOperation} from '../../../src/gpu-spatial-analysis/geome
 import {computeLocalFrameProjectionOnCPU} from '../../../src/gpu-spatial-analysis/geometry-measures/cpu-local-frame-projection-operation';
 import {createGPULocalFrame} from '../../../src/analysis-core/contracts/local-frame';
 import {GPUGeodesicPairsOperation} from '../../../src/gpu-spatial-analysis/geometry-measures/gpu-geodesic-pairs-operation';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,

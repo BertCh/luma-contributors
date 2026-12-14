@@ -6,10 +6,10 @@ import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-c
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateCommandNodeBudget,

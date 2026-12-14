@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {Texture} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPURasterSpectralFilter,
   getGPURasterSpectralFilterParameterValues,

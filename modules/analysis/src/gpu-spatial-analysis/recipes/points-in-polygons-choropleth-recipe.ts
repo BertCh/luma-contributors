@@ -14,7 +14,7 @@ import {
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
 import type {GPUGroupStatisticsColumnOutput} from '../../dataframe-analysis/group-statistics/index';
 import {GPUClassBreaks, GPUColorScale} from '../../dataframe-analysis/column-classification/index';
@@ -381,7 +381,7 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
       props.polygonsSpatialContext === undefined
         ? preparation.spatialContext
         : {...spatialContext, edgeModel: 'linear'};
-    preparationStages.push({stage: 'polygon-preparation', status: prepared.status});
+    preparationStages.push({stage: 'polygon-preparation', status: preparation.props.output.status});
   }
   const counts = getOrCreateView(
     graph,

@@ -12,6 +12,47 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
  * REQUIREMENT's legacy boolean/English details are pinned until producers supply richer fields.
  */
 export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
+  'GPURasterMapDisagreement radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'radius',
+      received: 9,
+      expected: {minimum: 1, maximum: 8},
+      id: 'raster-map-disagreement',
+      contributor: 'raster-map-disagreement'
+    }
+  },
+  'GPURasterMapDisagreement one cell above the storage binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell plane',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'tile the input grid'
+      },
+      id: 'raster-map-disagreement',
+      contributor: 'raster-map-disagreement'
+    }
+  },
+  'GPURasterPenmanMonteith one cell above the storage binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell plane',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'tile the input grid'
+      },
+      id: 'raster-penman-monteith',
+      contributor: 'raster-penman-monteith'
+    }
+  },
   'GPUEmbeddingMixture row count above the maximum': {
     phase: 'construction',
     validation: {

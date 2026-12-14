@@ -3,19 +3,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
+import {AnalysisCommandOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
 import {
-  GPUCommandOperation,
-  GPUConditionalOperation,
   GPUGraph,
   GPUGraphCompiler,
-  GPUUploadOperation,
+  gpuUpload,
   gpuGraph,
-  setGPUComputeDispatchWorkgroups,
   type GPUCPUVector,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {GPUData, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUData, getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -32,6 +30,9 @@ import {
   transpileModule
 } from 'typescript';
 import {expect, expectTypeOf, it} from 'vitest';
+import * as outputDeclarations from '../../../src/analysis-core/operations/contributor-output-declarations';
+import * as constructionSnapshot from '../../../src/analysis-core/kernels/construction-snapshot';
+import * as wordLayout from '../../../src/analysis-core/kernels/analysis-word-layout';
 import * as contributorUtils from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -336,7 +337,7 @@ it('a contributor operation inherits command operation lowering and exposes fres
     },
     createContributor: NO_CONTRIBUTOR
   });
-  expect(operation).toBeInstanceOf(GPUCommandOperation);
+  expect(operation).toBeInstanceOf(AnalysisCommandOperation);
   expect(Object.hasOwn(GPUContributorOperation.prototype, 'lower')).toBe(false);
   expect(operation.type).toBe('command-operation');
   const {contract} = operation;
@@ -391,13 +392,11 @@ it('runs a contributor through the graph and replaces the previous contributor o
     }
   });
   const graph = new GPUGraph()
-    .add(
-      new GPUUploadOperation({
-        output: 'graph-input',
-        format: 'uint32',
-        data: Uint32Array.of(7, 19, 31)
-      })
-    )
+    .add(gpuUpload, {
+      output: 'graph-input',
+      format: 'uint32',
+      data: Uint32Array.of(7, 19, 31)
+    })
     .add(operation);
   try {
     const {lowering} = new GPUGraphCompiler(device).compile(graph);
@@ -436,23 +435,19 @@ it.each([
     outputs: {},
     createContributor: () => ({
       getCommandNodes: () => [
-        setGPUComputeDispatchWorkgroups(
-          {type: 'compute', id: 'work', compile: () => ({encode: () => {}})},
-          [1, 1, 1]
+        Object.assign(
+          {type: 'compute' as const, id: 'work', compile: () => ({encode: () => {}})},
+          {dispatchWorkgroups: [1, 1, 1] as const}
         )
       ]
     })
   });
   const program = new GPUGraph();
   if (usePredicate) {
-    const flag = program.scalar('flag', 'uint32');
-    program.add(
-      new GPUConditionalOperation({
-        id: 'conditional',
-        predicate: {id: 'predicate', source: 'gpu', value: flag},
-        body: operation
-      })
-    );
+    const flag = program.compiler.scalar('flag', 'uint32');
+    program.if({id: 'predicate', source: 'gpu', value: flag}, scope => scope.add(operation), {
+      id: 'conditional'
+    });
   } else {
     program.add(operation);
   }
@@ -780,7 +775,7 @@ it('an operation destroys the resource-owning contributor of the previous run', 
 
 it('compiles and runs contributor operations in graphs from the opposite module condition', async () => {
   // Targeted source fixture, not a package build. The tooling gate must also exercise packed
-  // conditional exports. Only the relative validation dependency is supplied by the host here.
+  // conditional exports. The host supplies the shared validation and output helpers.
   const source = readFileSync(
     new URL('../../../src/analysis-core/operations/gpu-contributor-operation.ts', import.meta.url),
     'utf8'
@@ -792,18 +787,35 @@ it('compiles and runs contributor operations in graphs from the opposite module 
     exports: {} as typeof import('../../../src/analysis-core/operations/gpu-contributor-operation')
   };
   const require = createRequire(import.meta.url);
+  const operationBase = {exports: {}};
+  const baseSource = readFileSync(
+    new URL('../../../src/analysis-core/operations/cpu-analysis-operation.ts', import.meta.url),
+    'utf8'
+  );
+  runInNewContext(
+    transpileModule(baseSource, {
+      compilerOptions: {module: ModuleKind.CommonJS, target: ScriptTarget.ES2022}
+    }).outputText,
+    {module: operationBase, exports: operationBase.exports, require}
+  );
+  const dependencies = new Map<string, unknown>([
+    ['../kernels/analysis-word-layout', wordLayout],
+    ['../kernels/construction-snapshot', constructionSnapshot],
+    ['../kernels/gpu-contributor-utils', contributorUtils],
+    ['./cpu-analysis-operation', operationBase.exports],
+    ['./contributor-output-declarations', outputDeclarations]
+  ]);
   runInNewContext(outputText, {
     module: commonjs,
     exports: commonjs.exports,
-    require: (name: string) =>
-      name === '../kernels/gpu-contributor-utils' ? contributorUtils : require(name)
+    require: (name: string) => dependencies.get(name) ?? require(name)
   });
   expect(commonjs.exports.GPUContributorOperation).not.toBe(GPUContributorOperation);
-  const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = require('@luma.gl/graph/gpu-core');
+  const requiredGraph: typeof import('@luma.gl/graph/api') = require('@luma.gl/graph/api');
   expect(requiredGraph.GPUGraph).not.toBe(GPUGraph);
   for (const [Operation, Graph, Upload] of [
-    [GPUContributorOperation, requiredGraph.GPUGraph, requiredGraph.GPUUploadOperation],
-    [commonjs.exports.GPUContributorOperation, GPUGraph, GPUUploadOperation]
+    [GPUContributorOperation, requiredGraph.GPUGraph, requiredGraph.gpuUpload],
+    [commonjs.exports.GPUContributorOperation, GPUGraph, gpuUpload]
   ] as const) {
     const device = createNullWebGPUDevice();
     let encoded = 0;
@@ -836,7 +848,7 @@ it('compiles and runs contributor operations in graphs from the opposite module 
       }
     });
     const graph = new Graph()
-      .add(new Upload({output: 'values', format: 'float32', data: Float32Array.of(3)}))
+      .add(Upload, {output: 'values', format: 'float32', data: Float32Array.of(3)})
       .add(operation);
     let compiled: ReturnType<GPUGraph['compile']> | undefined;
     try {
@@ -1148,4 +1160,40 @@ it('CPU row readers inspect the intrinsic element brand rather than spoofable ta
       'values'
     )
   ).toThrow('spoof input "values" must contain Float32Array, not Uint32Array');
+});
+
+it('captures inherited output fields once without evaluating unrelated metadata', () => {
+  let lengthReads = 0;
+  class Descriptor {
+    get value() {
+      return 'observations';
+    }
+    get format() {
+      return 'float32' as const;
+    }
+    get length() {
+      return ++lengthReads;
+    }
+  }
+  const descriptor = Object.defineProperty(new Descriptor(), 'metadata', {
+    enumerable: true,
+    get() {
+      throw new Error('unused metadata');
+    }
+  });
+  const operation = new GPUContributorOperation({
+    id: 'inherited-descriptor',
+    inputs: {},
+    outputs: {samples: descriptor},
+    createContributor: NO_CONTRIBUTOR
+  });
+  expect(operation.getOutput('samples')).toEqual({
+    value: 'observations',
+    format: 'float32',
+    length: 1
+  });
+  expect(operation.contract.outputs).toEqual({
+    observations: {type: 'vector', format: 'float32', length: 1}
+  });
+  expect(lengthReads).toBe(1);
 });

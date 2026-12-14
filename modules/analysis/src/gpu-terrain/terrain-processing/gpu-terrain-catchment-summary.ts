@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {createRasterCountNodes} from '../../raster-analysis/remote-sensing/raster-kernel-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {

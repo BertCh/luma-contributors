@@ -7,7 +7,7 @@ import {getGPUAnalysisCapabilityCatalog} from '../../../src/gpu-spatial-analysis
 it('uses subject names for every capability ID', () => {
   const capabilities = getGPUAnalysisCapabilityCatalog();
   const capabilityIds = capabilities.map(({id}) => id);
-  const passName = /^(coverage|expansion|wave|tranche|platform|kepler|spatiotemporal-review)(-|$)/;
+  const passName = /^(coverage|expansion|wave|tranche|platform|spatiotemporal-review)(-|$)/;
   // Wave refraction is the physical process named by the documented raster capability.
   expect(capabilityIds.filter(id => passName.test(id) && id !== 'wave-refraction')).toEqual([]);
 });

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUCardinalityPort} from '../../analysis-core/contracts/index';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -83,12 +83,12 @@ export class GPUCellLevelSelection implements GPUCommandNodeProducer {
     this.id = props.id ?? 'cell-level-selection';
     this.props = props;
     const id = this.id;
-    validatePackedUint32View(props.levelCounts, `${id} levelCounts`);
-    validatePackedUint32View(props.activeLevel, `${id} activeLevel`);
-    validatePackedUint32View(props.output.status.count, `${id} output.status.count`);
+    validateAnalysisIndexView(props.levelCounts, `${id} levelCounts`);
+    validateAnalysisIndexView(props.activeLevel, `${id} activeLevel`);
+    validateAnalysisIndexView(props.output.status.count, `${id} output.status.count`);
     validateCapacity(id, 'output.status.count rows', props.output.status.count.length);
     if (props.output.status.requiredCount) {
-      validatePackedUint32View(
+      validateAnalysisIndexView(
         props.output.status.requiredCount,
         `${id} output.status.requiredCount`
       );
@@ -110,11 +110,11 @@ export class GPUCellLevelSelection implements GPUCommandNodeProducer {
       throw new Error(`${id} levelFirstRows must hold one uint32 per level`);
     }
     if (props.output.firstRow) {
-      validatePackedUint32View(props.output.firstRow, `${id} output.firstRow`);
+      validateAnalysisIndexView(props.output.firstRow, `${id} output.firstRow`);
       validateCapacity(id, 'output.firstRow rows', props.output.firstRow.length);
     }
     if (props.output.drawArguments) {
-      validatePackedUint32View(props.output.drawArguments, `${id} output.drawArguments`);
+      validateAnalysisIndexView(props.output.drawArguments, `${id} output.drawArguments`);
       if (props.output.drawArguments.length < 4) {
         throw new Error(`${id} output.drawArguments must hold 4 uint32 values`);
       }

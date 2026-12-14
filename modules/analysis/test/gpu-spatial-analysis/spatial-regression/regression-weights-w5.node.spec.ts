@@ -4,7 +4,11 @@
 import {buildSync} from 'esbuild';
 import {createRequire} from 'node:module';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
@@ -212,7 +216,7 @@ it('W5-28 count-only foreign view rejects before mutation and permits a same-ID 
 
 it('W5-29 preserves ESM/CJS scalar identities, named strings and code maps', () => {
   const require = createRequire(import.meta.url);
-  const commonjs = require('@luma.gl/graph/gpu-core') as typeof import('@luma.gl/graph/gpu-core');
+  const commonjs = require('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api');
   // Compile this one helper and its local dependencies in memory, with published packages
   // external, so its graph import genuinely selects the CommonJS package condition.
   const compiled = buildSync({

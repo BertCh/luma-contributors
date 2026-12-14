@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUAnalysisPackage, GPUSpatialAnalysisOperator} from '../spatial-analysis-ontology';
+import {
+  ENVIRONMENTAL_RASTER_OPERATORS,
+  HYDROCLIMATE_OPERATORS
+} from './environmental-raster-metadata';
 
 /** What cannot be inherited from the capability family for an operator of another entry point. */
 export type EntryPointOperatorDetail = {
@@ -48,6 +52,25 @@ const NEURAL_KERNEL_DETAIL = {
 
 /** Operators in additive capability families, by export name. */
 export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOperatorDetail>> = {
+  ...Object.fromEntries(
+    Object.entries(ENVIRONMENTAL_RASTER_OPERATORS).map(([exportName, {group, summary}]) => [
+      exportName,
+      {
+        package: `${PACKAGE}/raster-analysis`,
+        summary,
+        tests: `modules/analysis/test/gpu-raster/${Object.hasOwn(HYDROCLIMATE_OPERATORS, exportName) ? 'hydroclimate' : group}/${group}.spec.ts`,
+        documentation: `docs/api/gpu-raster/${Object.hasOwn(HYDROCLIMATE_OPERATORS, exportName) ? 'hydroclimate-' : ''}${group}.md`,
+        contract: `${exportName}Props`,
+        dimensionality: '2d',
+        cardinality: 'source-sized',
+        topology: 'fixed',
+        semantics: group === 'landscape-windows' ? 'exact' : 'model-based',
+        deterministic: true,
+        status: [],
+        readback: 'none'
+      } satisfies EntryPointOperatorDetail
+    ])
+  ),
   GPUAdaptiveTimeStep: {
     package: `${PACKAGE}/analysis-core`,
     summary:
@@ -6983,7 +7006,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUGroupStatistics: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
-      'Groups rows by a 32- or 64-bit key and computes kepler-style statistics per group and column entirely on the GPU, into a capacity-bounded table with ascending keys.',
+      'Groups rows by a 32- or 64-bit key and computes statistics per group and column entirely on the GPU, into a capacity-bounded table with ascending keys.',
     tests: 'modules/analysis/test/gpu-dataframe/group-statistics/gpu-group-statistics.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md'
   },
@@ -7268,7 +7291,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUColumnProfile: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
-      'Fused per-column statistics panel (the kepler and Studio dataset stats panel), recomputed on the GPU every frame: count, null count, minimum, maximum, sum, mean.',
+      'Fused per-column statistics panel, recomputed on the GPU every frame: count, null count, minimum, maximum, sum, mean.',
     tests: 'modules/analysis/test/gpu-dataframe/column-profile/gpu-column-profile.node.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md'
   },

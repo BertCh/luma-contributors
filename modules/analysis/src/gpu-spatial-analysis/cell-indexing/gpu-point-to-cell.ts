@@ -9,16 +9,16 @@ import {
   type CellLongitudePolicy
 } from './cell-longitude-policy';
 import {snapshotCellConstruction} from './cell-construction-snapshot';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUReduction,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {dggs, fp64} from '@luma.gl/shaders';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createCellRowKernelNode,
   type CellRowKernelBinding,

@@ -5,14 +5,8 @@ import {expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {ModuleKind, ScriptTarget, transpileModule} from 'typescript';
-import {
-  createTransientView,
-  GPUCommandGraph,
-  GPUGather,
-  GPUGraph,
-  GPUGraphCompiler,
-  GPUMask
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/api';
+import {GPUGather, GPUMask} from '@luma.gl/graph/gpu-primitives';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -974,7 +968,7 @@ function getDataframeGuideFunction(
   const dependencies: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     '@luma-contributors/analysis/dataframe-analysis': dataframe,
     '@luma-contributors/analysis/gpu-spatial-analysis': {GPUOrdinaryLeastSquares},
-    '@luma.gl/graph/gpu-core': {GPUGather, GPUMask},
+    '@luma.gl/graph/api': {GPUGather, GPUMask},
     '@luma-contributors/analysis/analysis-core': {}
   };
   runInNewContext(

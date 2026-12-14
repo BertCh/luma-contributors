@@ -4,7 +4,7 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPU_BACKGROUND_LABEL,
@@ -25,7 +25,7 @@ import {
   type MolmoBox3D
 } from '../../../src/gpu-spatial-analysis/spatial-perception-query/molmo-grounding';
 import type {SpatialQueryEndpoint} from '../../../src/gpu-spatial-analysis/spatial-perception-query/spatial-perception-tools';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {GPUPointAttributeSample} from '../../../src/raster-analysis/point-attribute-sample/index';
 import {createInputBuffer} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';

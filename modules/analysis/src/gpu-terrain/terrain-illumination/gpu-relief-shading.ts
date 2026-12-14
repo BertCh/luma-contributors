@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainOutputSelection} from './terrain-output-selection';
 
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {
   GPURasterBufferToTexture,
   GPURasterGradient,
@@ -25,7 +26,7 @@ import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateRequirement,
@@ -34,6 +35,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GUARDED_ATAN2_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -418,11 +421,29 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUReliefShadingProps) {
-    this.id = props.id ?? 'relief-shading';
+  constructor(inputProps: GPUReliefShadingProps) {
+    const {id, props} = captureContributorProps(inputProps, 'relief-shading', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      parameters: true,
+      output: {
+        hillshade: true,
+        relief: true,
+        color: true,
+        validity: true,
+        hillshadeTexture: true,
+        reliefTexture: true
+      },
+      skyViewFactor: true,
+      textureShade: true,
+      curvature: true,
+      cellSizeMode: true,
+      rowDirection: true,
+      borderMode: true
+    });
+    this.id = id;
     this.props = props;
     this.requiredHalo = props.borderMode === 'one-sided' ? 2 : 1;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     if (

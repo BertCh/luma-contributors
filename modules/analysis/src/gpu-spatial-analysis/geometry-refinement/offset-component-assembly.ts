@@ -3,13 +3,14 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
+  createEmbeddedWGSLKernelNode,
   createWGSLKernelNode,
   createWGSLActiveCountDispatch,
   createWGSLDispatchGate,
@@ -120,7 +121,7 @@ fn shouldCancel(candidate:u32,row:u32,opposite:u32)->bool {
       ? active.condition
       : undefined
   ) =>
-    createWGSLKernelNode<Parameters>(graph, {
+    createEmbeddedWGSLKernelNode<Parameters>(graph, {
       id: `${id}-${name}`,
       operation: 'GPUOffsetCurveComponents',
       variant: name,
@@ -283,7 +284,7 @@ if(follows(used,index)) {incoming[incomingOffset+index]=incoming[incomingOffset+
     declarations: string,
     condition?: GPUCommandGraphNodeCondition<Parameters>
   ) =>
-    createWGSLKernelNode<Parameters>(graph, {
+    createEmbeddedWGSLKernelNode<Parameters>(graph, {
       id: `${id}-${name}`,
       operation: 'GPUOffsetCurveComponents',
       variant: name,

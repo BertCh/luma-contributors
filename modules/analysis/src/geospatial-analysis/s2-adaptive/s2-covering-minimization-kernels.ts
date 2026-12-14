@@ -34,6 +34,7 @@ struct S2CoveringQuartetMerge {
 struct S2CoveringNormalization {
   cellCount: u32,
   invalidCount: u32,
+  deepestLevel: u32,
 }
 
 fn readS2CoveringCell(row: u32) -> vec2u {
@@ -95,11 +96,13 @@ fn mergeS2CoveringQuartets(
 fn normalizeS2Covering(written: u32) -> S2CoveringNormalization {
   var cellCount = 0u;
   var invalidCount = 0u;
+  var deepestLevel = MINIMUM_LEVEL;
   for (var row = 0u; row < written; row++) {
     let inputRow = sortedRows[sortedRowsOffset + row];
     let word = inputCellsOffset + inputRow * 2u;
     let cell = vec2u(inputCells[word + 1u], inputCells[word]);
-    if (!dggs_s2_is_valid_cell_id(cell) || dggs_s2_get_level(cell) < MINIMUM_LEVEL) {
+    let level = dggs_s2_get_level(cell);
+    if (!dggs_s2_is_valid_cell_id(cell) || level < MINIMUM_LEVEL) {
       invalidCount++;
       continue;
     }
@@ -122,16 +125,18 @@ fn normalizeS2Covering(written: u32) -> S2CoveringNormalization {
     }
     if (covered) { continue; }
 
+    // Exact merges can only decrease depth. No deeper level can contain a group.
+    deepestLevel = max(deepestLevel, level);
     let merged = mergeS2CoveringQuartets(cell, cellCount, 0u, 0u);
     writeS2CoveringCell(merged.prefixCount, merged.cell);
     cellCount = merged.prefixCount + 1u;
   }
-  return S2CoveringNormalization(cellCount, invalidCount);
+  return S2CoveringNormalization(cellCount, invalidCount, deepestLevel);
 }
 
-fn coarsenS2Covering(normalizedCount: u32) -> u32 {
-  var cellCount = normalizedCount;
-  for (var level = DGGS_S2_MAX_LEVEL; level > MINIMUM_LEVEL && cellCount > MAXIMUM_CELL_COUNT; level--) {
+fn coarsenS2Covering(normalized: S2CoveringNormalization) -> u32 {
+  var cellCount = normalized.cellCount;
+  for (var level = normalized.deepestLevel; level > MINIMUM_LEVEL && cellCount > MAXIMUM_CELL_COUNT; level--) {
     let parentLevel = level - 1u;
     var readRow = 0u;
     var writeRow = 0u;
@@ -155,8 +160,8 @@ fn coarsenS2Covering(normalizedCount: u32) -> u32 {
           continue;
         }
       }
+      if (writeRow != readRow) { writeS2CoveringCell(writeRow, first); }
       readRow++;
-      writeS2CoveringCell(writeRow, first);
       writeRow++;
     }
     cellCount = writeRow;
@@ -185,6 +190,6 @@ export const MINIMIZE_S2_COVERING_WGSL = /* wgsl */ `
     return;
   }
   var selectedCount = normalized.cellCount;
-  if (EXTERIOR_MODE != 0u) { selectedCount = coarsenS2Covering(selectedCount); }
+  if (EXTERIOR_MODE != 0u) { selectedCount = coarsenS2Covering(normalized); }
   writeS2CoveringResult(selectedCount, u32(selectedCount < normalized.cellCount), 0u, 0u);
 `;

@@ -9,7 +9,7 @@ import {snapshotRasterBand} from '../../raster-analysis/raster-band-utils';
 import type {GPUVerticalDatumMetadata} from '../../analysis-core/contracts/vertical-datum';
 
 import {getRecipeView as getOrCreateView} from './recipe-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUTerrainFlow,
   type GPUTerrainFlowProps

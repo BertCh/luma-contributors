@@ -3,13 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {describeGPUCommandGraph} from '../../../src/computation-record/describe-command-graph';
 import {createDensityPointPass} from '../../../src/gpu-spatial-analysis/point-density/density-point-passes';

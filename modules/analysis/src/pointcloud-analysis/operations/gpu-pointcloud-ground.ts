@@ -7,11 +7,11 @@ import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   validateCommandNodeBudget,
   validateGraphPorts,
@@ -24,7 +24,7 @@ import {
   GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_CELLS,
   GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_COUNT
 } from './pointcloud-limits';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {validatePointCloudScratchBindings} from './pointcloud-kernel-nodes';
 import {getPointCloudCellSource, validatePointCloudGrid} from './gpu-pointcloud-surfaces';
 import type {PointCloudRasterGrid} from './gpu-pointcloud-surfaces';

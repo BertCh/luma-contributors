@@ -4,7 +4,7 @@
 import type {CPUCoregionalizationFitInput} from '../../../src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation';
 import {fitLinearModelOfCoregionalization} from '../../../src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation';
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {GPURipleyEnvelope} from '../../../src/dataframe-analysis/pair-statistics/gpu-ripley-envelope';
 import {snapshotSpaceTimePairProps} from '../../../src/dataframe-analysis/pair-statistics/space-time-pair-construction';

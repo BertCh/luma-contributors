@@ -7,7 +7,7 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 export const TINYCLIP_ENCODER_ID = 'tinyclip-encoder';
 export const TINYCLIP_SELECTION_ID = 'tinyclip-detection-selection';

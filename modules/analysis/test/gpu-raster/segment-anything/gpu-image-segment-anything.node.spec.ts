@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {readFileSync} from 'node:fs';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {afterEach, expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {
@@ -74,7 +75,7 @@ it('encodes once per preview build and decodes point edits using source pixel in
   } as unknown as CompiledGPUCommandGraph);
   const imports = vi.spyOn(GPUCommandGraph.prototype, 'importBuffer');
   const submit = vi.spyOn(device, 'submit');
-  const decoderAdd = vi.spyOn(graph, 'add');
+  const decoderAdd = spyOnGraphEntries(graph);
   const resources: {destroy(): void}[] = [];
   const buffers = new Map<string, Buffer>();
   const wrap = <Format extends RunFormat>(

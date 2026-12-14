@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
 import {validateOption} from '../../analysis-core/kernels/analysis-validation-error';

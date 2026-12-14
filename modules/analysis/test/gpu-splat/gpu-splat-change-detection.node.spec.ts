@@ -11,7 +11,11 @@ import {
   type GPUSplatChangeDetectionProps,
   type GPUSplatDepthVariancePort
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {createSplatChangeAuditProps} from '../analysis-core/kernel-audit/cases-splat-change';
 import {createSplatFrameAuditProps} from '../analysis-core/kernel-audit/cases-splat-frame';

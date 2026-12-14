@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUCOOToCSR,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '../../analysis-core/kernels/sorted-edge-offsets';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -160,7 +159,7 @@ export function getRoadCSRNodes<Parameters>(
   });
   // The published conversion uses lower bounds even for its terminal offset. The sorted sentinel
   // key equal to rows therefore excludes the padding from the live CSR without a count readback.
-  const csr = new GPUCOOToCSR({
+  const csr = createSortedEdgeOffsets({
     id: `${id}-csr-convert`,
     rows: nodeCapacity,
     rowIndices: sortedKeys,

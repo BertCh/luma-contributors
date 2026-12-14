@@ -15,12 +15,11 @@ import {
 
 import {
   createTransientView,
-  getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createNetworkOptimizationStatusNodes,
@@ -336,21 +335,6 @@ export class GPUNetworkFacilityOptimization implements GPUCommandNodeProducer {
       STATE_WORD_COUNT * 4,
       'request a larger device binding limit'
     );
-    for (const view of [
-      props.costs,
-      props.demand,
-      props.capacities,
-      props.threshold,
-      ...getFacilityOutputViews(props.output)
-    ]) {
-      validateGPUStorageBindingByteLength(
-        graph.device,
-        id,
-        'input/output aligned binding range',
-        getViewBindingRange(view).size,
-        'reduce facilityCount, demand rows or the alignment prefix'
-      );
-    }
     validateNetworkOptimizationBindings(graph, id, {
       costs: props.costs.length ? props.costs : undefined,
       demand: props.demand.length ? props.demand : undefined,

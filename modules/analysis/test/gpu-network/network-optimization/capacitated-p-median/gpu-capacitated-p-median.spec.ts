@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUCapacitatedPMedian} from '../../../../src/gpu-network/network-optimization/capacitated-p-median/gpu-capacitated-p-median';
 import {GPU_CAPACITATED_P_MEDIAN_MISSING as MISSING} from '../../../../src/gpu-network/network-optimization/capacitated-p-median/capacitated-p-median-parameters';

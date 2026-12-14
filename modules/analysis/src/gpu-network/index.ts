@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export * from './command-definitions/index';
 export * from './network-optimization/index';
 
 // Every subdirectory index is re-exported whole, so the entry cannot drift from its parts and a

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getGPUKernelDensityWindowOverlap} from '../../../src/gpu-spatial-analysis/point-density/kernel-density-math';
 import {getGPUKernelDensityParameterValues} from '../../../src/gpu-spatial-analysis/point-density/gpu-kernel-density';

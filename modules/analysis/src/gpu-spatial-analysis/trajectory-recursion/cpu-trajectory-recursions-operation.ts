@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -195,7 +196,7 @@ export function computeTrajectoryRecursionsOnCPU(
 }
 
 /** CPU recursion operation; honours explicit windows and removes the GPU window/radius maxima. */
-export class CPUTrajectoryRecursionsOperation extends GPUCPUOperation {
+export class CPUTrajectoryRecursionsOperation extends CPUAnalysisOperation {
   constructor(props: TrajectoryRecursionsOperationProps) {
     props = snapshotTrajectoryRecursionsOperationProps(props);
     const operation = new GPUTrajectoryRecursionsOperation(props);
@@ -240,12 +241,7 @@ export class CPUTrajectoryRecursionsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const radii = getCPUOperationFloat32Rows(id, inputs, 'radii');

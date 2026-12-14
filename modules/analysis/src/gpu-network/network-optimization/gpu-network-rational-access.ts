@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   withoutComplete,
   validateRationalAccessOptions,
   validateOptimizationCosts,
@@ -10,10 +14,10 @@ import {
 } from './optimization-cost-completeness';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUInvalidStatusPort,
   GPUIterationStatusPort
@@ -115,10 +119,45 @@ export type GPUNetworkRationalAccessProps = {
 export class GPUNetworkRationalAccess implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUNetworkRationalAccessProps;
-  constructor(props: GPUNetworkRationalAccessProps) {
-    this.id = props.id ?? 'network-rational-access';
+  constructor(inputProps: GPUNetworkRationalAccessProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-rational-access', {
+      costs: true,
+      costsComplete: true,
+      costLimit: true,
+      demand: true,
+      supply: true,
+      parameters: true,
+      maximumCycles: true,
+      demandMode: true,
+      stepMode: true,
+      initialLimitCycles: true,
+      output: {
+        assignments: true,
+        scores: true,
+        unservedDemand: true,
+        summary: true,
+        status: (status, contributorId) => {
+          // Optimizers reject all unsupported enumerable keys, even non-view metadata.
+          const supportedFields = [
+            'invalidCount',
+            'iterationCount',
+            'converged',
+            'iterationLimitReached',
+            'complete'
+          ] as const;
+          for (const name of Object.keys(status)) {
+            validateRequirement(
+              contributorId,
+              supportedFields.some(field => field === name),
+              `output.status.${name} must be a supported field (${supportedFields.join(', ')})`
+            );
+          }
+          return captureWritableStatusFields(contributorId, status, supportedFields);
+        }
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     validateOptimizationCosts(id, props);
     validateRationalAccessOptions(id, props);
     validateCapacity(id, 'demand rows', props.demand.length, 1, MAXIMUM_ORIGIN_COUNT);

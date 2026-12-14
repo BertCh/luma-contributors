@@ -8,11 +8,12 @@ import {expect, it} from 'vitest';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {getWGSLModuleUsage} from '../../../src/testing/wgsl-memory-usage';
 import {getRasterLeastSquaresWGSL} from '../../../src/raster-analysis/remote-sensing/raster-kernel-utils';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPURasterConservativeRemapping,
   GPURasterTexture,
   GPURasterTemporal,
+  MAXIMUM_TEMPORAL_SLICE_COUNT,
   GPURasterRegistration,
   GPURasterRegionGraph,
   GPURasterSpectralUnmixing,
@@ -31,6 +32,45 @@ it('RS11 period-12 QR at 129 training slots fits the 8192-byte function budget',
   expect(usage.unresolvedLengths).toEqual([]);
   expect(usage.functionName).toBe('leastSquares');
   expect(usage.functionBytes).toBeLessThanOrEqual(8192);
+});
+
+it('RS06 streams means and extrema with bounded scalar storage and captured output ports', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const values = createTransientView(graph, 'samples', 'float32', MAXIMUM_TEMPORAL_SLICE_COUNT);
+  try {
+    for (const operation of ['mean', 'minimum', 'maximum'] as const) {
+      const output = {
+        values: createTransientView(graph, `${operation}-values`, 'float32', 1),
+        validCount: createTransientView(graph, `${operation}-count`, 'uint32', 1),
+        chosenSlice: createTransientView(graph, `${operation}-slice`, 'uint32', 1),
+        status: createTransientView(graph, `${operation}-status`, 'uint32', 1)
+      };
+      const originalValues = output.values;
+      const props = {
+        id: operation,
+        operation,
+        cellCount: 1,
+        sliceCount: MAXIMUM_TEMPORAL_SLICE_COUNT,
+        values,
+        output
+      };
+      const contributor = new GPURasterTemporal(props);
+      props.sliceCount = 1;
+      output.values = values;
+      expect(contributor.props.sliceCount).toBe(MAXIMUM_TEMPORAL_SLICE_COUNT);
+      expect(contributor.props.output.values).toBe(originalValues);
+      const sources = getParsedKernelSources(contributor.getCommandNodes(graph));
+      expect(sources.size).toBe(1);
+      for (const {source} of sources.configurations) {
+        const usage = getWGSLModuleUsage(source);
+        expect(usage.unresolvedLengths).toEqual([]);
+        expect(usage.functionBytes, operation).toBeLessThan(256);
+      }
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it('RS03/04/06/07/08/10/11 construct native graph kernels within eight storage bindings', () => {
@@ -473,7 +513,8 @@ it('RS11 extended contracts reject missing diagnostics and excessive solver work
     }
   };
   try {
-    expect(() => new GPURasterSeasonalBreak(props).getCommandNodes(graph)).not.toThrow();
+    const seasonal = new GPURasterSeasonalBreak(props);
+    expect(() => seasonal.getCommandNodes(graph)).not.toThrow();
     const {diagnostics, ...withoutDiagnostics} = props.output;
     expect(diagnostics.length).toBe(6);
     expect(() => new GPURasterSeasonalBreak({...props, output: withoutDiagnostics})).toThrow();
@@ -489,6 +530,13 @@ it('RS11 extended contracts reject missing diagnostics and excessive solver work
           monitoring: {...props.monitoring, historyLength: 256}
         })
     ).toThrow();
+    props.monitoring.historyLength = 256;
+    props.sliceCount = 1;
+    props.output.diagnostics = view('float32', 1);
+    expect(seasonal.props.monitoring?.historyLength).toBe(128);
+    expect(seasonal.props.sliceCount).toBe(256);
+    expect(seasonal.props.output.diagnostics).toBe(diagnostics);
+    expect(() => seasonal.getCommandNodes(graph)).not.toThrow();
   } finally {
     device.destroy();
   }

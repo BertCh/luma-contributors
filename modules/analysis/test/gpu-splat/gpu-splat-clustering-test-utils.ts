@@ -6,7 +6,7 @@ import type {
   GPUSplatClusteringProps,
   GPUSplatClusteringStatus
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 type Format = 'float32' | 'float32x3' | 'float32x4' | 'uint32' | 'unorm8x4';
 type MakeView = <ViewFormat extends Format>(

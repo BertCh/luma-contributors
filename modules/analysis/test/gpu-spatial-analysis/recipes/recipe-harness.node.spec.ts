@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {RecipeTestFixture} from './recipe-harness';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

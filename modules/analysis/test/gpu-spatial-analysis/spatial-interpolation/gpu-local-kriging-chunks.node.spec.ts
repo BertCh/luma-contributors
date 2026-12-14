@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createLocalKrigingForTesting} from './local-kriging-test-assembly';
-import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {afterAll, expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {

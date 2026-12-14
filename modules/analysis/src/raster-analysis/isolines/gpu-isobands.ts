@@ -2,21 +2,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {getGraphOutputViews as getRasterPreflightOutputViews} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {
   createWGSLKernelNode,
   createPublishNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getBreakSearchWGSL,
   getRasterAlgebraValueWGSL,
@@ -27,10 +31,11 @@ import {
   validateRasterAlgebraNoData,
   validateRasterAlgebraView
 } from '../raster-algebra/raster-algebra-utils';
-import {validateRasterGrid} from '../raster-band-utils';
+import {snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
 import {getContourDeterminants} from './contour-placement';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   getNamedRasterAlgebraInputViews,
@@ -171,10 +176,34 @@ export class GPUIsobands implements GPUCommandNodeProducer, GPURasterHaloStage {
   /** Boundary edge capacity, or 0 without edge output. */
   readonly edgeCapacity: number;
 
-  constructor(props: GPUIsobandsProps) {
-    this.id = props.id ?? 'isobands';
+  constructor(inputProps: GPUIsobandsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'isobands', {
+      grid: snapshotRasterGrid,
+      values: captureRasterAlgebraInput,
+      mask: true,
+      noDataValue: true,
+      breaks: true,
+      parameters: true,
+      output: {
+        bandClasses: true,
+        triangles: true,
+        triangleBands: true,
+        edges: true,
+        edgeBands: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'count',
+            'requiredCount',
+            'vertexCount',
+            'edgeCount',
+            'edgeRequiredCount',
+            'overflow',
+            'edgeOverflow'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     this.requiredHalo = output.edges ? 2 : output.triangles ? 1 : 0;
     const sampleCount = validateRasterGrid(id, props.grid);

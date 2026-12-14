@@ -18,7 +18,7 @@ import {
   suppressUnresolvedLandscapeResults
 } from './landscape-patch-input';
 import {reconcileLandscapePatchLabels} from './reconcile-patches';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getRecipeView} from '../recipes/expansion-recipe-utils';
 import {
   validateCapacity,

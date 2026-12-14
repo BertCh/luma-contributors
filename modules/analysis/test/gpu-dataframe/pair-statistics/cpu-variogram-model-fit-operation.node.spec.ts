@@ -4,11 +4,7 @@
 
 import {expect, it} from 'vitest';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
-import {
-  GPUCommandGraph,
-  createTransientView,
-  type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

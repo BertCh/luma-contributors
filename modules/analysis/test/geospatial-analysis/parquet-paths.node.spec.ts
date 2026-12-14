@@ -1,0 +1,64 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import {ParquetLoader} from '@loaders.gl/tables/parquet/bundled';
+import {expect, it} from 'vitest';
+
+// Independently written with parquet-wasm 0.7.2 and Arrow JS 17, uncompressed PLAIN.
+// The collision fixture contains both a literal "a,b" and a nested a.b.
+// The point fixture carries its layout in IPC.
+const LEGACY_PATH_COLLISION_BASE64 = [
+  'UEFSMRUAFRwVHCwVBBUAFQYVBgAAAgAAAAQBKgAAAPv///8VABUcFRwsFQQVABUGFQYAAAIAAAAEAXsAAAAJAAAAGREC',
+  'GRgE+////xkYBCoAAAAVAhkWACkmAAQAGRECGRgECQAAABkYBHsAAAAVAhkWACkmAAQAGRwWCBU+FgAAABkcFkYVPhYA',
+  'AAAVAhlMSAxhcnJvd19zY2hlbWEVBAAVAiUCGANhLGIANQIYAWEVAgAVAiUAGAFiABYEGRwZLCYAHBUCGSUABhkYA2Es',
+  'YhUAFgQWPhY+Jgg8GAQqAAAAGAT7////FgAoBCoAAAAYBPv///8REQAZHBUAFQAVAgA8OSYABAAAFvABFRQWhAEVNgAm',
+  'ABwVAhklAAYZKAFhAWIVABYEFj4WPiZGPBgEewAAABgECQAAABYAKAR7AAAAGAQJAAAAEREAGRwVABUAFQIAPDkmAAQA',
+  'ABaEAhUUFroBFTYAFnwWBCYIFnwUAAAZHBgMQVJST1c6c2NoZW1hGLwCLy8vLy8rUUFBQUFRQUFBQUFBQUtBQXdBQ2dB',
+  'SkFBUUFDZ0FBQUJBQUFBQUFBUVFBQ0FBSUFBQUFCQUFJQUFBQUJBQUFBQUlBQUFDQUFBQUFCQUFBQUpqLy8vOGNBQUFB',
+  'REFBQUFBQUFBUTFRQUFBQUFRQUFBQndBQUFBRUFBUUFCQUFBQUJBQUZBQVFBQUFBRHdBRUFBQUFDQUFRQUFBQUVBQUFB',
+  'QmdBQUFBQUFBQUNGQUFBQUx6Ly8vOGdBQUFBQUFBQUFRQUFBQUFCQUFBQVlnQUFBQUVBQUFCaEFBQUFFQUFVQUJBQURn',
+  'QVBBQVFBQUFBSUFCQUFBQUFZQUFBQUlBQUFBQUFBQVFJY0FBQUFDQUFNQUFRQUN3QUlBQUFBSUFBQUFBQUFBQUVBQUFB',
+  'QUF3QUFBR0VzWWdBPQAYKmx1bWEtY29udHJpYnV0b3JzIHN5bnRoZXRpYyBsZWdhY3kgZml4dHVyZRksHAAAHAAAAGkC',
+  'AABQQVIx'
+].join('');
+
+const LEGACY_INTERLEAVED_POINT_BASE64 = [
+  'UEFSMRUAFVoVWiwVChUAFQYVBgAAAgAAAAMSAwAAAAPPAwAAAAAAgCxAAAAAAAAAHsAAAAAAAAASwAAAAAAAgCtAGREC',
+  'GRgIAAAAAAAAHsAZGAgAAAAAAIAsQBUCGRYCGSYGBBlGAgAACAAZHBYIFXwWAAAAFQIZTEgMYXJyb3dfc2NoZW1hFQIA',
+  'NQIYCHBvc2l0aW9uFQIVBkw8AAAANQQYBGxpc3QVAgAVCiUCGAJ4eQAWBhkcGRwmABwVChklAAYZOAhwb3NpdGlvbgRs',
+  'aXN0Anh5FQAWChZ8FnwmCDwYCAAAAAAAgCxAGAgAAAAAAAAewBYCKAgAAAAAAIAsQBgIAAAAAAAAHsAREQAZHBUAFQAV',
+  'AgA8KSYGBBlGAgAACAAAFtYBFRQWhAEVUgAWfBYGJggWfBQAABkcGAxBUlJPVzpzY2hlbWEY/AIvLy8vL3hRQkFBQVFB',
+  'QUFBQUFBS0FBd0FDZ0FKQUFRQUNnQUFBQkFBQUFBQUFRUUFDQUFJQUFBQUJBQUlBQUFBQkFBQUFBRUFBQUFZQUFBQUFB',
+  'QVNBQmdBRkFBU0FCTUFDQUFBQUF3QUJBQVNBQUFBZkFBQUFDQUFBQUFNQUFBQUFBQUJFRndBQUFBQkFBQUFKQUFBQUFB',
+  'QUJnQUlBQVFBQmdBQUFBSUFBQUFRQUJZQUVBQU9BQThBQkFBQUFBZ0FFQUFBQUJnQUFBQWNBQUFBQUFBQkF4Z0FBQUFB',
+  'QUFZQUNBQUdBQVlBQUFBQUFBSUFBQUFBQUFJQUFBQjRlUUFBQ0FBQUFIQnZjMmwwYVc5dUFBQUFBQUVBQUFBTUFBQUFD',
+  'QUFNQUFnQUJBQUlBQUFBQ0FBQUFCZ0FBQUFPQUFBQVoyVnZZWEp5YjNjdWNHOXBiblFBQUJRQUFBQkJVbEpQVnpwbGVI',
+  'Umxibk5wYjI0NmJtRnRaUUFBQUFBPQAYKmx1bWEtY29udHJpYnV0b3JzIHN5bnRoZXRpYyBsZWdhY3kgZml4dHVyZRkc',
+  'HAAAAIYCAABQQVIx'
+].join('');
+
+async function readTable(encoded: string) {
+  const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+  const table = await ParquetLoader.parse(bytes.buffer, {
+    parquet: {shape: 'arrow', preserveBinary: true}
+  });
+  if (!('getChild' in table)) throw new Error('Expected an Arrow table');
+  return table;
+}
+
+it('keeps a literal comma field separate from a nested field with the same joined path', async () => {
+  const table = await readTable(LEGACY_PATH_COLLISION_BASE64);
+  expect(Array.from(table.getChild('a,b')!)).toEqual([42, -5]);
+  expect(Array.from(table.getChild('a')!.getChild('b')!)).toEqual([123, 9]);
+});
+
+it('reads nullable interleaved coordinates with a named Parquet list element', async () => {
+  const table = await readTable(LEGACY_INTERLEAVED_POINT_BASE64);
+  const positions = table.getChild('position')!;
+  expect(Array.from(positions, point => (point === null ? null : Array.from(point)))).toEqual([
+    [14.25, -7.5],
+    null,
+    [-4.5, 13.75]
+  ]);
+});

@@ -9,15 +9,15 @@ import {
   GPUGraph,
   gpuGraph,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   CPUVector,
   GPUVector,
   getGPUVectorFormatInfo,
   makeCPUVectorFromGPUVector,
   makeGPUVectorFromCPUVector
-} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/index';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
@@ -246,7 +246,8 @@ async function getResidentFrames(
           results.push({rows, legacyWords});
         } finally {
           execution.destroy();
-          for (const vector of Object.values(execution.outputs)) vector.destroy();
+          for (const vector of Object.values(execution.outputs))
+            if ('destroy' in vector) vector.destroy();
         }
       } finally {
         for (const vector of Object.values(inputs)) vector.destroy();

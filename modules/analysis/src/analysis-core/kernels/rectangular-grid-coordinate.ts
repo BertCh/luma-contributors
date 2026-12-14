@@ -3,7 +3,7 @@
 
 import {UINT64_WGSL} from './uint64-wgsl';
 
-/** Adapts the public `getCoordinate` to finite, very large rectangular-grid bounds. @internal */
+/** Adapts the analysis coordinate helper to finite, very large rectangular-grid bounds. @internal */
 export const RECTANGULAR_GRID_COORDINATE_WGSL = /* wgsl */ `
 ${UINT64_WGSL}
 
@@ -68,5 +68,5 @@ fn getRectangularGridCoordinate(value: f32, minimum: f32, maximum: f32, size: u3
   if (boundMagnitude >= 0x7e000000u && boundMagnitude < 0x7f800000u) {
     return getWideGridCoordinate(value, minimum, maximum, size);
   }
-  return getCoordinate(value, minimum, maximum, size);
+  return getAnalysisGridCoordinate(value, minimum, maximum, size);
 }`;

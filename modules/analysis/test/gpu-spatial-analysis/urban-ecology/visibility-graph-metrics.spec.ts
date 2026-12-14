@@ -3,11 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSnapshotArena, GPUSnapshotTap} from '../../../src/computation-record';
 import {createVisibilityGraphPivotsNode} from '../../../src/gpu-network/visibility-graph/visibility-graph-pivots';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {addVisibilityGraphRecipe} from '../../../src/gpu-network/visibility-graph/visibility-graph';
 import {submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {

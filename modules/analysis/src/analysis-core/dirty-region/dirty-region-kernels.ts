@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Robert Christie
 // SPDX-FileCopyrightText: Copyright (c) Rigi contributors
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   createWGSLActiveCountDispatch,
   createWGSLKernelNode,

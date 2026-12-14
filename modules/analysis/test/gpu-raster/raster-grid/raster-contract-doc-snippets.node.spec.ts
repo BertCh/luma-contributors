@@ -7,7 +7,11 @@ import typescript from 'typescript';
 import {readFileSync, existsSync, statSync} from 'node:fs';
 import {resolve, dirname, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPURaster,
   GPURasterNDVI,

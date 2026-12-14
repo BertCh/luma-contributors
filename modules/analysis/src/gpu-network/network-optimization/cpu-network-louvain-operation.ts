@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getPackedUint32Values,
   getTypedArrayName,
@@ -257,7 +258,7 @@ function validateLouvainOptions(
 }
 
 /** CPU Louvain twin; requested trace budgets remain, private GPU array caps do not. */
-export class CPUNetworkLouvainOperation extends GPUCPUOperation {
+export class CPUNetworkLouvainOperation extends CPUAnalysisOperation {
   constructor(props: NetworkLouvainOperationProps) {
     const {definition, options, budgets, usesTopology} = getNetworkLouvainOperationPlan(props);
     const {id} = definition;
@@ -266,12 +267,7 @@ export class CPUNetworkLouvainOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeNetworkLouvainRows(
           id,

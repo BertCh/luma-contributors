@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
+import {addGPUCommandNodes} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUHilbertKeys} from '../../../src/gpu-spatial-analysis/hilbert-keys/gpu-hilbert-keys';
 import {requireTestDevice} from '../../../src/testing/require-test-device';

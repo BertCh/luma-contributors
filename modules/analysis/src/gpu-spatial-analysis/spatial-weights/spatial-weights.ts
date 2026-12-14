@@ -5,7 +5,7 @@
 import {validateSpatialStatisticsWritableDispatches} from './spatial-statistics-writable-dispatches';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   validateGPUStatusPort,
   type GPUSpatialWeightsPort

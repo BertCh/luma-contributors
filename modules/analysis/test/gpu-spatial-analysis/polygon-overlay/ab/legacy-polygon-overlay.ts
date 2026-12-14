@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -186,13 +186,13 @@ function validatePolygons(id: string, name: string, polygons: PackedPolygons): v
     ['polygonOffsets', polygons.polygonOffsets],
     ['ringOffsets', polygons.ringOffsets]
   ] as const) {
-    validatePackedUint32View(view, `${id} ${name}.${field}`);
+    validateAnalysisIndexView(view, `${id} ${name}.${field}`);
     if (view.length < 2) {
       throw new Error(`${id} ${name}.${field} must contain at least two entries`);
     }
   }
   if (polygons.sourceIds) {
-    validatePackedUint32View(polygons.sourceIds, `${id} ${name}.sourceIds`);
+    validateAnalysisIndexView(polygons.sourceIds, `${id} ${name}.sourceIds`);
   }
   if (polygons.featureOffsets.length - 1 >= 0x80000000) {
     throw new Error(`${id} ${name} has too many features for packed overlay provenance`);
@@ -202,7 +202,7 @@ function validatePolygons(id: string, name: string, polygons: PackedPolygons): v
 function validateStatus(id: string, name: string, status: GPUPolygonOverlayOutput['status']): void {
   for (const [field, view] of Object.entries(status)) {
     if (view) {
-      validatePackedUint32View(view, `${id} ${name}.${field}`);
+      validateAnalysisIndexView(view, `${id} ${name}.${field}`);
       if (view.length < 1) {
         throw new Error(`${id} ${name}.${field} must contain one row`);
       }
@@ -288,7 +288,7 @@ export class LegacyGPUPolygonOverlay implements GPUCommandNodeProducer {
       GPU_LINE_SPLIT_MAXIMUM_PIECE_BOUND
     );
     validatePolygons(id, 'output.geometry', output.geometry);
-    validatePackedUint32View(output.geometry.sourceIds, `${id} output.geometry.sourceIds`);
+    validateAnalysisIndexView(output.geometry.sourceIds, `${id} output.geometry.sourceIds`);
     const ringCapacity = output.geometry.ringOffsets.length - 1;
     if (
       output.geometry.polygonOffsets.length !== ringCapacity + 1 ||
@@ -303,7 +303,7 @@ export class LegacyGPUPolygonOverlay implements GPUCommandNodeProducer {
       ['operandIds', boundary.operandIds],
       ['sourceFeatureIds', boundary.sourceFeatureIds]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.boundary.${name}`);
+      validateAnalysisIndexView(view, `${id} output.boundary.${name}`);
       if (view.length !== boundary.endpoints.length) {
         throw new Error(`${id} output.boundary.${name} length must equal endpoints length`);
       }

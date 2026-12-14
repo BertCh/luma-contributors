@@ -4,14 +4,14 @@
 
 import {resolveHealpixIndexScheme} from './healpix-scheme';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -225,7 +225,7 @@ export class GPUHealpixPointToCell implements GPUCommandNodeProducer {
     const invocationsPerRow = 1;
     // Resolve every dispatch before declaring parameter scratch, as on the original route.
     for (const chunk of this.chunkPlan.chunks) {
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length, 1),
         CELL_ROW_WORKGROUP_SIZE,

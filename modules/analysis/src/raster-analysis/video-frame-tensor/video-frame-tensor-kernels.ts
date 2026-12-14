@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Shader} from '@luma.gl/core';
+import type {GPUCommandGraphRenderNode} from '@luma.gl/graph/api';
+import type {Shader} from '@luma.gl/core/api';
 import {
-  createGPURenderCommandNode,
-  type GraphExternalTextureHandle,
-  type GraphTextureView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphExternalTextureHandle,
+  type GPUGraphTextureView as GraphTextureView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {GPU_FRAME_STAMP_LAYOUT} from '../../analysis-core/contracts/camera-geometry';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -57,11 +57,12 @@ fn fragmentMain(@builtin(position) coordinate: vec4f) -> @location(0) vec4f {
 /** luma.gl command graphs expose opaque external-image bindings on render nodes only. */
 export function createExternalVideoFrameRenderNode<Parameters>(
   id: string,
-  source: GraphExternalTextureHandle,
+  source: GPUGraphExternalTextureHandle,
   destination: GraphTextureView,
   premultipliedAlpha = false
 ): GPUCommandNode<Parameters> {
-  return createGPURenderCommandNode<Parameters>({
+  return {
+    type: 'render',
     id: `${id}-sample-external`,
     resources: [{externalTexture: source, usage: 'sampled'}],
     attachments: {colorAttachments: [destination]},
@@ -118,7 +119,7 @@ export function createExternalVideoFrameRenderNode<Parameters>(
         throw error;
       }
     }
-  });
+  } satisfies GPUCommandGraphRenderNode<Parameters>;
 }
 
 /** Pillow uses a fourth, premultiplied byte lane whenever either axis is resized. */

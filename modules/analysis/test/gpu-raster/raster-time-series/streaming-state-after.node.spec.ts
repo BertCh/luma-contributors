@@ -173,9 +173,9 @@ it('validates positive finite float32 bounds and preserves the previous packet o
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {

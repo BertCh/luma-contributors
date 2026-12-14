@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
-  GPUGridIndex,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {GPUParameterBuffer} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -37,7 +37,7 @@ fn normalizePoint(value: vec2f) -> vec2f {
   let extent = maximum - minimum;
   return vec2f(normalizeCoordinate(value.x, minimum.x, extent.x), normalizeCoordinate(value.y, minimum.y, extent.y));
 }
-fn finitePoint(value: vec2f) -> bool { return all((bitcast<vec2u>(value) & vec2u(0x7f800000u)) != vec2u(0x7f800000u)); }`;
+fn finitePoint(value: vec2f) -> bool { return all((bitcast<vec2u>(value) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u)); }`;
 
 /** Builds once, then gathers a conservative candidate superset for every line. */
 export function createSegmentSnapCandidates<Parameters>(
@@ -107,7 +107,7 @@ export function createSegmentSnapCandidates<Parameters>(
       bindings: [{name: 'references', view: referencePositions, type: 'f32', access: 'read'}],
       declarations: `fn readItem(row: u32) -> vec4f {
       let value = vec2f(references[referencesOffset + row * 2u], references[referencesOffset + row * 2u + 1u]);
-      let finite = all((bitcast<vec2u>(value) & vec2u(0x7f800000u)) != vec2u(0x7f800000u));
+      let finite = all((bitcast<vec2u>(value) & vec2u(0x7fffffffu)) < vec2u(0x7f800000u));
       return vec4f(value, select(0.0, 1.0, finite), 0.0);
     }`,
       output: bounds
@@ -148,7 +148,8 @@ export function createSegmentSnapCandidates<Parameters>(
   const createBatchNodes = (firstLine: number, lineCount: number): GPUCommandNode<Parameters>[] => {
     const batchId = `${id}-batch-${firstLine}`;
     const batchNodes: GPUCommandNode<Parameters>[] = [
-      createGPUCopyCommandNode({
+      {
+        type: 'copy',
         id: `${batchId}-parameters`,
         resources: [{buffer: candidates, usage: 'copy-destination'}],
         compile: ({device}) => {
@@ -170,7 +171,7 @@ export function createSegmentSnapCandidates<Parameters>(
             destroy: () => parameters.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphCopyNode<Parameters>
     ];
     batchNodes.push(
       createWGSLKernelNode(graph, {

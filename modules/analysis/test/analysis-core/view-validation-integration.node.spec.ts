@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import typescript from 'typescript';
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {DynamicBuffer} from '@luma.gl/graph/api';
 import * as validationLeaf from '../../src/analysis-core/kernels/analysis-validation-error';
 import * as contributorUtils from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getCoreDefaultBuffer} from '../../src/analysis-core/contracts/network-topology';
@@ -14,7 +14,11 @@ import * as bufferIdentity from '../../src/analysis-core/graph-support/buffer-id
 import {planGraphChunkGroups} from '../../src/analysis-core/kernels/graph-chunk-groups';
 import {validateDisjointWritableViews} from '../../src/analysis-core/kernels/graph-chunk-dispatch';
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   AnalysisValidationError,
   validateSinglePackedView
@@ -24,11 +28,11 @@ import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-uti
 it('TSC-01 preserves packed data acceptance and structured vector/format refusals across module conditions', () => {
   const device = createNullWebGPUDevice();
   try {
-    const {GPUCommandGraph: ForeignGraph, GraphVectorView: ForeignVector} = createRequire(
+    const {GPUCommandGraph: ForeignGraph, GPUGraphVectorView: ForeignVector} = createRequire(
       import.meta.url
-    )('@luma.gl/graph/gpu-core') as {
+    )('@luma.gl/graph/api') as {
       GPUCommandGraph: typeof GPUCommandGraph;
-      GraphVectorView: typeof GraphVectorView;
+      GPUGraphVectorView: typeof GraphVectorView;
     };
     const identity = {id: 'caller with spaces', contributor: 'PackedConsumer'};
     for (const [Graph, Vector] of [
@@ -108,7 +112,7 @@ function loadCommonJSBufferIdentity(): typeof bufferIdentity {
 it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical write aliases', () => {
   const device = createNullWebGPUDevice();
   const {DynamicBuffer: ForeignDynamicBuffer} = createRequire(import.meta.url)(
-    '@luma.gl/core/dynamic'
+    '@luma.gl/graph/api'
   ) as {
     DynamicBuffer: typeof DynamicBuffer;
   };
@@ -142,11 +146,20 @@ it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical wri
         const backing = importView('backing', dynamic.buffer);
         const other = importView('distinct', distinct);
         const transient = createTransientView(graph, 'transient', 'uint32', 1);
-        for (const {getGraphViewBufferIdentity} of [bufferIdentity, commonJSBufferIdentity]) {
+        for (const {getGraphViewBufferIdentity, getGraphViewPhysicalBufferIdentity} of [
+          bufferIdentity,
+          commonJSBufferIdentity
+        ]) {
           expect(getGraphViewBufferIdentity(wrapped)).toBe(dynamic.buffer);
           expect(getGraphViewBufferIdentity(backing)).toBe(dynamic.buffer);
           expect(getGraphViewBufferIdentity(other)).toBe(distinct);
           expect(getGraphViewBufferIdentity(transient)).toBe(transient.buffer);
+          // Unrelated NullDevice buffers have the same primitive handle.
+          expect(dynamic.buffer.handle).toBe(distinct.handle);
+          expect(getGraphViewPhysicalBufferIdentity(wrapped)).toBe(dynamic.buffer);
+          expect(getGraphViewPhysicalBufferIdentity(backing)).toBe(dynamic.buffer);
+          expect(getGraphViewPhysicalBufferIdentity(other)).toBe(distinct);
+          expect(getGraphViewPhysicalBufferIdentity(transient)).toBe(transient.buffer);
         }
         try {
           validateDisjointWritableViews(condition, {wrapped, backing});

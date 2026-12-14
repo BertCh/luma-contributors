@@ -14,7 +14,7 @@
 // cold shader cache and about 10 ms with a warm one; a later run 1 to 4 ms including readback.
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {fp64, fp64arithmetic, fp64ify} from '@luma.gl/shaders';
 import {expect, it} from 'vitest';

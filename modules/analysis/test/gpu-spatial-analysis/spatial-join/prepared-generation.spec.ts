@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createGPUCopyCommandNode, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createPreparedGeometrySnapshot} from '../../../src/gpu-spatial-analysis/spatial-join/prepared-geometry-snapshot';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
@@ -40,44 +41,42 @@ it('ERG-02 reverse submission retains each encoded geometry generation', async (
   });
   const control = buffers.find(buffer => buffer.id === 'reverse-requested-generation')!;
   const writeSpy = vi.spyOn(control, 'write');
-  graph.add(
-    createGPUCopyCommandNode<{frame: 'A' | 'B'}>({
-      id: 'select-geometry',
-      resources: [
-        {buffer: sourceA.view, usage: 'copy-source'},
-        {buffer: sourceB.view, usage: 'copy-source'},
-        {buffer: source.view, usage: 'copy-destination'}
-      ],
-      compile: () => ({
-        encode: ({commandEncoder, parameters}) =>
-          commandEncoder.copyBufferToBuffer({
-            sourceBuffer: parameters.frame === 'A' ? sourceA.buffer : sourceB.buffer,
-            destinationBuffer: source.buffer,
-            size: 8
-          })
-      })
+  graph.add({
+    type: 'copy',
+    id: 'select-geometry',
+    resources: [
+      {buffer: sourceA.view, usage: 'copy-source'},
+      {buffer: sourceB.view, usage: 'copy-source'},
+      {buffer: source.view, usage: 'copy-destination'}
+    ],
+    compile: () => ({
+      encode: ({commandEncoder, parameters}) =>
+        commandEncoder.copyBufferToBuffer({
+          sourceBuffer: parameters.frame === 'A' ? sourceA.buffer : sourceB.buffer,
+          destinationBuffer: source.buffer,
+          size: 8
+        })
     })
-  );
+  } satisfies GPUCommandGraphCopyNode<{frame: 'A' | 'B'}>);
   for (const node of snapshot.nodes) graph.add(node);
   graph.add(snapshot.commit(snapshot.nodes));
-  graph.add(
-    createGPUCopyCommandNode<{frame: 'A' | 'B'}>({
-      id: 'capture-geometry',
-      resources: [
-        {buffer: snapshot.views.positions, usage: 'copy-source'},
-        {buffer: outputA.view, usage: 'copy-destination'},
-        {buffer: outputB.view, usage: 'copy-destination'}
-      ],
-      compile: () => ({
-        encode: ({commandEncoder, getBuffer, parameters}) =>
-          commandEncoder.copyBufferToBuffer({
-            sourceBuffer: getBuffer(snapshot.views.positions),
-            destinationBuffer: parameters.frame === 'A' ? outputA.buffer : outputB.buffer,
-            size: 8
-          })
-      })
+  graph.add({
+    type: 'copy',
+    id: 'capture-geometry',
+    resources: [
+      {buffer: snapshot.views.positions, usage: 'copy-source'},
+      {buffer: outputA.view, usage: 'copy-destination'},
+      {buffer: outputB.view, usage: 'copy-destination'}
+    ],
+    compile: () => ({
+      encode: ({commandEncoder, getBuffer, parameters}) =>
+        commandEncoder.copyBufferToBuffer({
+          sourceBuffer: getBuffer(snapshot.views.positions),
+          destinationBuffer: parameters.frame === 'A' ? outputA.buffer : outputB.buffer,
+          size: 8
+        })
     })
-  );
+  } satisfies GPUCommandGraphCopyNode<{frame: 'A' | 'B'}>);
   const compiled = graph.compile();
   const encode = (frame: 'A' | 'B') => {
     events.push(`encode:${frame}`);

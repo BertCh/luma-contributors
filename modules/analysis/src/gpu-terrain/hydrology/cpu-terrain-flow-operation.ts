@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -163,12 +164,28 @@ export function computeTerrainFlowOnCPU(
     southEdge
   };
   const cellSizeMode = options.cellSizeMode ?? 'uniform';
+  // All columns in a row share the same eight midpoint distances. Keep just one row,
+  // including on very tall grids. Uniform grids need only the first lookup per direction.
+  const distanceRows = new Float64Array(8).fill(-1);
+  const distances = new Float64Array(8);
   const geometry: FlowGeometry = {
     width,
     getNeighbor: (cell, direction) =>
       getTerrainDrainageReceiver(cell, GPU_RASTER_D8_DIRECTIONS[direction].code, width, height),
-    getDistance: (cell, direction) =>
-      getRasterD8Distance(cellSizeMode, direction, Math.floor(cell / width), height, georeference),
+    getDistance: (cell, direction) => {
+      const row = cellSizeMode === 'uniform' ? 0 : Math.floor(cell / width);
+      if (distanceRows[direction] !== row) {
+        distances[direction] = getRasterD8Distance(
+          cellSizeMode,
+          direction,
+          row,
+          height,
+          georeference
+        );
+        distanceRows[direction] = row;
+      }
+      return distances[direction];
+    },
     getGroundSize: rowCoordinate =>
       getRasterGroundCellSize(cellSizeMode, georeference, rowCoordinate, height)
   };
@@ -238,35 +255,33 @@ export function computeTerrainFlowOnCPU(
       )
     : {converged: 1, iterationCount: 0};
 
-  const fractions = new Float64Array(count * 8);
-  for (let cell = 0; cell < count; cell++) {
-    if (!Number.isFinite(elevation[cell])) continue;
-    computeFlowFractions(
-      cell,
-      surface,
-      receivers,
-      options.flowRouting ?? 'd8',
-      flowExponent,
-      geometry,
-      fractions
-    );
-  }
+  // D8 already has one receiver per cell. Only branching routes need eight float64
+  // fractions per cell. Keep the same donor pull order for both forms.
+  const routing = options.flowRouting ?? 'd8';
+  const fractions = routing === 'd8' ? undefined : new Float64Array(count * 8);
   const pendingDonors = new Uint8Array(count);
   const totals = new Float64Array(count).fill(NaN);
-  const queue: number[] = [];
+  const queue = new Uint32Array(count);
+  let queuedCount = 0;
   let validCount = 0;
   for (let cell = 0; cell < count; cell++) {
     if (!Number.isFinite(elevation[cell])) continue;
     validCount++;
+    if (!fractions) {
+      const receiver = receivers[cell];
+      if (receiver !== GPU_TERRAIN_FLOW_NONE) pendingDonors[receiver]++;
+      continue;
+    }
+    computeFlowFractions(cell, surface, receivers, routing, flowExponent, geometry, fractions);
     for (let direction = 0; direction < 8; direction++) {
       if (fractions[cell * 8 + direction] > 0)
         pendingDonors[geometry.getNeighbor(cell, direction)]++;
     }
   }
   for (let cell = 0; cell < count; cell++) {
-    if (Number.isFinite(elevation[cell]) && pendingDonors[cell] === 0) queue.push(cell);
+    if (Number.isFinite(elevation[cell]) && pendingDonors[cell] === 0) queue[queuedCount++] = cell;
   }
-  for (let head = 0; head < queue.length; head++) {
+  for (let head = 0; head < queuedCount; head++) {
     const cell = queue[head];
     const runoff = input.runoff?.[cell] ?? 1;
     let total = Number.isFinite(runoff) && runoff >= 0 ? runoff : 0;
@@ -278,14 +293,22 @@ export function computeTerrainFlowOnCPU(
     for (let direction = 0; direction < 8; direction++) {
       const neighbor = geometry.getNeighbor(cell, direction);
       if (neighbor === GPU_TERRAIN_FLOW_NONE) continue;
-      const fraction = fractions[neighbor * 8 + ((direction + 4) % 8)];
+      const fraction = fractions
+        ? fractions[neighbor * 8 + ((direction + 4) % 8)]
+        : Number(receivers[neighbor] === cell);
       if (fraction > 0) total += fraction * totals[neighbor];
     }
     totals[cell] = total;
+    if (!fractions) {
+      const receiver = receivers[cell];
+      if (receiver !== GPU_TERRAIN_FLOW_NONE && --pendingDonors[receiver] === 0)
+        queue[queuedCount++] = receiver;
+      continue;
+    }
     for (let direction = 0; direction < 8; direction++) {
       if (!(fractions[cell * 8 + direction] > 0)) continue;
       const receiver = geometry.getNeighbor(cell, direction);
-      if (--pendingDonors[receiver] === 0) queue.push(receiver);
+      if (--pendingDonors[receiver] === 0) queue[queuedCount++] = receiver;
     }
   }
   const accumulation = Float32Array.from(totals);
@@ -318,7 +341,7 @@ export function computeTerrainFlowOnCPU(
       fillConverged: Uint32Array.of(Number(fill.converged)),
       flatsConverged: Uint32Array.of(Number(fill.converged && flatStatus.converged)),
       accumulationConverged: Uint32Array.of(
-        Number(fill.converged && flatStatus.converged && queue.length === validCount)
+        Number(fill.converged && flatStatus.converged && queuedCount === validCount)
       ),
       fillIterationCount: Uint32Array.of(fill.iterationCount),
       flatsIterationCount: Uint32Array.of(flatStatus.iterationCount),
@@ -683,13 +706,16 @@ export function relaxTerrainFieldRound(
   const reverse = phase === 2 || phase === 4;
   const lineCount = vertical ? tilesX : tilesY;
   const stepCount = vertical ? tilesY : tilesX;
+  const cells = new Float64Array(haloSize * haloSize);
+  let tile = new Float64Array(cells.length);
+  let next = new Float64Array(cells.length);
   for (let line = 0; line < lineCount; line++) {
     for (let step = 0; step < stepCount; step++) {
       const position = reverse ? stepCount - 1 - step : step;
       const originRow = (vertical ? position : line) * tileSize;
       const originColumn = (vertical ? line : position) * tileSize;
-      const cells = new Float64Array(haloSize * haloSize).fill(-1);
-      let tile = new Float64Array(cells.length).fill(Infinity);
+      cells.fill(-1);
+      tile.fill(Infinity);
       for (let row = 0; row < haloSize; row++)
         for (let column = 0; column < haloSize; column++) {
           const globalRow = originRow + row - 1,
@@ -702,14 +728,16 @@ export function relaxTerrainFieldRound(
           // Visiting complete lines sequentially is one legal GPU workgroup schedule.
           tile[local] = phase !== 0 ? updated[cells[local]] : values[cells[local]];
         }
+      // Both buffers keep the same halo and ineligible cells throughout the local solve.
+      next.set(tile);
       for (let inner = 0; inner < 2 * tileSize; inner++) {
-        const next = tile.slice();
         let tileChanged = false;
         for (let row = 1; row <= tileSize; row++)
           for (let column = 1; column <= tileSize; column++) {
             const local = row * haloSize + column,
               cell = cells[local];
             if (cell < 0 || !eligible[cell]) continue;
+            next[local] = tile[local];
             for (const direction of GPU_RASTER_D8_DIRECTIONS) {
               const neighborLocal = local + direction.rowOffset * haloSize + direction.columnOffset;
               const neighbor = cells[neighborLocal];
@@ -728,7 +756,7 @@ export function relaxTerrainFieldRound(
               }
             }
           }
-        tile = next;
+        [tile, next] = [next, tile];
         if (!tileChanged) break;
       }
       for (let row = 1; row <= tileSize; row++)
@@ -767,10 +795,6 @@ function computeFlowFractions(
         fractions[offset + direction] = 1;
     }
   };
-  if (routing === 'd8') {
-    fallback();
-    return;
-  }
   const row = Math.floor(cell / geometry.width);
   if (routing === 'd-infinity') {
     let bestSlope = 0;
@@ -874,7 +898,7 @@ function computeFlowFractions(
 }
 
 /** Buffer-band CPU twin with bounded explicit fill/flat stages and exact DAG accumulation. */
-export class CPUTerrainFlowOperation extends GPUCPUOperation {
+export class CPUTerrainFlowOperation extends CPUAnalysisOperation {
   constructor(props: TerrainFlowOperationProps) {
     props = snapshotTerrainFlowOperationProps(props);
     const operation = new GPUTerrainFlowOperation(props);
@@ -911,12 +935,7 @@ export class CPUTerrainFlowOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(outputPort => [
-          outputPort.value,
-          gpuGraph.vector(outputPort.format, {length: outputPort.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeTerrainFlowOnCPU(
           {

@@ -4,8 +4,8 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   importGraphBuffer,

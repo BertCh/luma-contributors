@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPU_MAP_MATCHING_PARAMETER_LENGTH} from '../../../src/gpu-network/map-matching/index';
 import {GPUNetworkCostMatrix} from '../../../src/gpu-network/network-accessibility/index';

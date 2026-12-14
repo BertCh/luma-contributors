@@ -14,9 +14,9 @@ import {GTWR_SUMMARY_PUBLICATION_WGSL} from './gwr-summary-wgsl';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS} from './geographically-weighted-regression-parameters';
 import {

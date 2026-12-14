@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {CommandEncoder} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
   type GPUCommandGraph,
   type GPUCommandGraphNodeWorkloadEstimate,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLDispatchGate,
@@ -182,7 +182,8 @@ export function getRockfallCommandNodes<Parameters>(
         }),
         // A pass-independent node may record the already compiled physics graph. The motion
         // resources fence the upstream write against every preceding and following raster sample.
-        createGPUCopyCommandNode<Parameters>({
+        {
+          type: 'copy',
           id: `${id}-advance-${step}`,
           resources: Object.values(motion).map(view => ({
             buffer: view,
@@ -194,7 +195,7 @@ export function getRockfallCommandNodes<Parameters>(
             ...physicsStep.workload
           },
           compile: () => ({encode: ({commandEncoder}) => physicsStep.encode(commandEncoder, step)})
-        }),
+        } satisfies GPUCommandGraphCopyNode<Parameters>,
         sample(step, gate)
       );
     }

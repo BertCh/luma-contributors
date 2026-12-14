@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {afterAll, expectTypeOf, it} from 'vitest';
 import {createNullWebGPUDevice, createVectorView} from '../../utils/gpu-contributor-test-utils';
 import {

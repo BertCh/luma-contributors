@@ -12,7 +12,7 @@
 // The large row must give the same key as its residue row, and the residue row the reference
 // key (h3-js, and the binary64 S2 reference of the cell-indexing oracle).
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {latLngToCell} from 'h3-js';
 import {expect, it} from 'vitest';

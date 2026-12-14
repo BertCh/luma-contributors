@@ -3,11 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import type {
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUComputeDispatchWorkgroups
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
+import type {AnalysisWorkgroups} from '../../analysis-core/kernels/analysis-dispatch';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   validateCapacity,
@@ -168,7 +165,7 @@ export function createSmolVLMDecodeGate<Parameters>(
     if (!slots.has(groups)) slots.set(groups, slots.size);
     return {node, slot: slots.get(groups)!};
   });
-  const fixed = Array.from(slots.keys(), (groups): GPUComputeDispatchWorkgroups => [groups, 1, 1]);
+  const fixed = Array.from(slots.keys(), (groups): AnalysisWorkgroups => [groups, 1, 1]);
   const delegated = dispatches.flatMap(({node, slot}) => (slot === undefined ? [node] : []));
   const gate = createSamplerPrimitiveGate(graph, id, fixed, delegated);
   return {

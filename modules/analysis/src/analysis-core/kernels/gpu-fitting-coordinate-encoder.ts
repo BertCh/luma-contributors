@@ -7,14 +7,14 @@ import {
   validateGraphChunkGroupKernelSupport
 } from './graph-chunk-groups';
 
+import {planAnalysisDispatch} from './analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
-  GraphDataView,
-  GraphVectorView,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../contracts/spatial-context';
 import {
   validateCapacity,
@@ -383,7 +383,7 @@ export class GPUFittingCoordinateEncoder<
     );
     for (const chunk of chunkPlan.chunks) {
       if (chunk.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           chunk.length,
           WORKGROUP_SIZE,

@@ -2,14 +2,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  getGPUFFT2DSupport,
-  GPU_FFT2D_MIN_DIMENSION,
-  makeGPUFFT2DStats,
+  getAnalysisTransformSupport,
+  MINIMUM_TRANSFORM_SIDE
+} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
+import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
   GPUCompletenessStatusPort,
@@ -153,7 +155,7 @@ export class GPURasterTerrainWind implements GPUCommandNodeProducer {
         id,
         name,
         dimension,
-        GPU_FFT2D_MIN_DIMENSION,
+        MINIMUM_TRANSFORM_SIDE,
         MAXIMUM_RASTER_SPECTRAL_POISSON_PERIODIC_DIMENSION
       );
     }
@@ -279,7 +281,7 @@ export class GPURasterTerrainWind implements GPUCommandNodeProducer {
     // Check the nested periodic solve before either stage reserves graph IDs. Its bindings fit
     // under the publication bound above and its packed input/output scalars fit under our
     // scratch bounds below.
-    const support = getGPUFFT2DSupport(device, {width, height});
+    const support = getAnalysisTransformSupport(device, {width, height});
     validateRequirement(
       id,
       support.supported,

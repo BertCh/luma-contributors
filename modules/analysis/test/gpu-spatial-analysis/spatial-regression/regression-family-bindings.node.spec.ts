@@ -7,9 +7,9 @@ import {
   GPUCommandGraph,
   createTransientView,
   getViewBindingRange,
-  type GraphDataView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   findReservedIdentifiers,

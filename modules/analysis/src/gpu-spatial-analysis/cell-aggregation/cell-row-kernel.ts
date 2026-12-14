@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getPlatformInfo, Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {getPlatformInfo, Kernel} from '@luma.gl/graph/api';
 import {
   WGSLShaderAssembler,
   type fp64,
   type fp64arithmetic,
   type ShaderModule
 } from '@luma.gl/shaders';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   registerCompiledWGSLKernelNodeRecord,
@@ -48,9 +48,9 @@ export function getCellRowDispatchLayouts<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   chunks: readonly {length: number}[]
-): ReturnType<typeof getBoundedDispatchLayout>[] {
+): ReturnType<typeof planAnalysisDispatch>[] {
   return chunks.map(chunk =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       id,
       Math.max(chunk.length, 1),
       CELL_ROW_WORKGROUP_SIZE,
@@ -79,7 +79,7 @@ export function createCellRowKernelNode<Parameters>(
     declarations?: string;
     body: string;
     /** Preflighted layout when the caller checks all chunks before allocating slots. */
-    layout?: ReturnType<typeof getBoundedDispatchLayout>;
+    layout?: ReturnType<typeof planAnalysisDispatch>;
     preparedSource?: CellRowKernelSource;
     /** Standalone S2 opts out of the analysis kernel recorder. */
     recordKernel?: boolean;
@@ -136,7 +136,7 @@ export function createCellRowKernelNode<Parameters>(
   });
   const layout = props.layout
     ? {...props.layout}
-    : getBoundedDispatchLayout(
+    : planAnalysisDispatch(
         props.operation,
         Math.max(props.length, 1),
         CELL_ROW_WORKGROUP_SIZE,
@@ -164,7 +164,8 @@ export function createCellRowKernelNode<Parameters>(
           indirect: false
         };
   if (kernelRecord) registerWGSLKernelNodeRecord(graph, kernelRecord);
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id,
     kernel: kernelDescription,
     resources: bindings.map(binding => ({
@@ -198,7 +199,7 @@ export function createCellRowKernelNode<Parameters>(
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 function getCellRowKernelSource(

@@ -4,12 +4,10 @@
 
 import {
   createTransientView,
-  GPUGather,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGather, GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';

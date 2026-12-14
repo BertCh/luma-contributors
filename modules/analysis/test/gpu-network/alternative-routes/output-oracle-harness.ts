@@ -5,11 +5,11 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   createTransientView,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {

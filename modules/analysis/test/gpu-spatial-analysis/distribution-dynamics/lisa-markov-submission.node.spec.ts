@@ -6,8 +6,8 @@ import {
   createTransientView,
   GPUCommandGraph,
   getViewBindingRange,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {expect, it} from 'vitest';
 import {GPULISAMarkov} from '../../../src/gpu-spatial-analysis/distribution-dynamics/gpu-lisa-markov';

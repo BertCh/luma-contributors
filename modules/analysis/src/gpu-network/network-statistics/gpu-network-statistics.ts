@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateNetworkViewBindings,
   validateNetworkOutputsDisjointFromInputs,
@@ -10,10 +11,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createMaskedWeakComponentNodes} from '../../analysis-core/kernels/masked-weak-components';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -354,10 +355,21 @@ export class GPUNetworkStatistics implements GPUCommandNodeProducer {
   /** Bins per histogram. */
   readonly degreeBinCount: number;
 
-  constructor(props: GPUNetworkStatisticsProps) {
-    this.id = props.id ?? 'network-statistics';
+  constructor(inputProps: GPUNetworkStatisticsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-statistics', {
+      topology: {offsets: true, neighbors: true, nodePositions: true, weights: true},
+      directed: true,
+      nodeMask: true,
+      edgeMask: true,
+      communities: true,
+      parameters: true,
+      degreeBinCount: true,
+      degreeBinning: true,
+      maximumComponentIterations: true,
+      output: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     this.nodeCount = validateGPUNetworkTopology(id, props.topology).nodeCount;
     const {nodeCount} = this;
     this.degreeBinCount = props.degreeBinCount ?? 32;

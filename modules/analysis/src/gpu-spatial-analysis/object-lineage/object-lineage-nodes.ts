@@ -4,11 +4,10 @@
 
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUObjectLineage} from './gpu-object-lineage';

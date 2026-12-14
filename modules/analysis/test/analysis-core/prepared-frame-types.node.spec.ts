@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {GPUSpatialJoinPrepared} from '../../src/gpu-spatial-analysis/spatial-join/gpu-spatial-join-prepared';
 import {GPUStudyWindowPreparation} from '../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
@@ -13,7 +13,7 @@ import {
 import type {GPUSpatialPredicateJoinProps} from '../../src/gpu-spatial-analysis/spatial-join/gpu-spatial-predicate-join';
 import type {GPUPointInPolygonJoinProps} from '../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 import type {GPUNearestFeatureJoinProps} from '../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 function registerVoidCandidates(
   graph: GPUCommandGraph<void>,

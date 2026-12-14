@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Public helpers shared by the sibling packages (lenses, kepler).
+// Public helpers shared by the sibling packages.
 export {
   MAXIMUM_ARROW_ANALYTICS_CATEGORY_COUNT,
   MAXIMUM_ARROW_ANALYTICS_DICTIONARY_BYTE_LENGTH,
@@ -782,3 +782,14 @@ export type {
   PerceptionTiming,
   PerceptionTimestampMicroseconds
 } from './perception-scheduler/index';
+export {CPUAnalysisOperation} from './operations/cpu-analysis-operation';
+export {getCoreDefaultBuffer} from './graph-support/buffer-identity';
+export {analysisViewsOverlap, createAnalysisScratchVector} from './kernels/gpu-contributor-utils';
+export {
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL,
+  type AnalysisDispatch
+} from './kernels/analysis-dispatch';
+export {ANALYSIS_GRID_COORDINATE_WGSL} from './kernels/analysis-grid';
+export type {AnalysisGroupAggregationOperation} from './kernels/analysis-port-types';
+export {createSortedEdgeOffsets} from './kernels/sorted-edge-offsets';

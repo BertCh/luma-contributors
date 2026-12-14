@@ -3,12 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  getGPUFiniteDifference3DSupport,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -36,7 +35,7 @@ import {
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {validateSpectralPoissonPlanarCRS} from '../../spectral-poisson/spectral-poisson-parameters';
 import {getVolumeGradientBrickBoundsNode} from './volume-gradient-brick-kernel';
-import {getVolumeGradientDifferencePlan, getVolumeGradientNodes} from './volume-gradient-kernels';
+import {getVolumeGradientNodes} from './volume-gradient-kernels';
 import {
   getVolumeGradientBrickCounts,
   GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS,
@@ -329,14 +328,11 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
       );
     }
     if (differenceDimensions) {
-      const support = getGPUFiniteDifference3DSupport(
-        device,
-        getVolumeGradientDifferencePlan(differenceDimensions, boundary)
-      );
       validateRequirement(
         id,
-        support.supported,
-        `grid padded gradient must meet GPUFiniteDifference3D device limits (${support.reason})`
+        device.limits.maxComputeWorkgroupSizeX >= 256 &&
+          device.limits.maxComputeInvocationsPerWorkgroup >= 256,
+        'grid padded gradient must meet GPUFiniteDifference3D device limits (256 invocations)'
       );
     }
     // This pass binds only caller views and can preflight before gradient scratch is declared.

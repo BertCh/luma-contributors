@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -271,7 +272,7 @@ export function computeTrajectoryStaypointsOnCPU(
  * CPU staypoints operation. Explicit search budgets publish search loss under the required
  * `output.status.candidateOverflow` graph value.
  */
-export class CPUTrajectoryStaypointsOperation extends GPUCPUOperation {
+export class CPUTrajectoryStaypointsOperation extends CPUAnalysisOperation {
   constructor(props: TrajectoryStaypointsOperationProps) {
     props = snapshotTrajectoryStaypointsOperationProps(props);
     const operation = new GPUTrajectoryStaypointsOperation(props);
@@ -305,12 +306,7 @@ export class CPUTrajectoryStaypointsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

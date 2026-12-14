@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createGPUComputeCommandNode} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CPUEnsembleCMAESBatchOperation} from '../../../src/analysis-core/cma-es/cpu-ensemble-cma-es-batch-operation';
 import {computeEnsembleCMAESOnCPU} from '../../../src/analysis-core/cma-es/cpu-ensemble-cma-es';
@@ -40,7 +41,11 @@ const OPTIONS: GPUEnsembleCMAESOptions = {
 };
 
 function createNoOp<Parameters>(_graph: GPUCommandGraph<Parameters>) {
-  return createGPUComputeCommandNode<Parameters>({id: 'noop', compile: () => ({encode: () => {}})});
+  return {
+    type: 'compute',
+    id: 'noop',
+    compile: () => ({encode: () => {}})
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 const INVALID_PROPS: readonly [Partial<GPUEnsembleCMAESProps>, string][] = [

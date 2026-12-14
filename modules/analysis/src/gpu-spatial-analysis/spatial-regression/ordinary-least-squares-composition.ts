@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUGather, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUGather,
   createTransientView,
-  GPUTranspose,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateRequirement,

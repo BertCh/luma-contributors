@@ -6,19 +6,19 @@ import {createStorageTopKNode} from '../../analysis-core/kernels/storage-backed-
 
 import {
   createTransientView,
-  GPUSort,
-  type GPUBVH,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {type GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
 import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialJoinReadWriteBindings} from './spatial-join-binding-preflight';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import {
   getGraphViewChunks,
   validateGPUStorageBindingByteLength,

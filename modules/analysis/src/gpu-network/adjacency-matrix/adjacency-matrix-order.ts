@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings} from '../network-view-utils';
 
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateSinglePackedView,
@@ -69,8 +70,13 @@ export class GPUAdjacencyMatrixOrder implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUAdjacencyMatrixOrderProps;
 
-  constructor(props: GPUAdjacencyMatrixOrderProps) {
-    this.id = props.id ?? 'adjacency-matrix-order';
+  constructor(inputProps: GPUAdjacencyMatrixOrderProps) {
+    const {id, props} = captureContributorProps(inputProps, 'adjacency-matrix-order', {
+      groups: true,
+      tieKeys: true,
+      output: {order: true}
+    });
+    this.id = id;
     this.props = props;
     validateSinglePackedView(props.groups, ['uint32'], `${this.id} groups`);
     validateSinglePackedView(props.output.order, ['uint32'], `${this.id} output.order`);

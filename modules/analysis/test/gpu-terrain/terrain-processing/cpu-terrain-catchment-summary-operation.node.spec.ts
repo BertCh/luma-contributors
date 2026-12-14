@@ -7,7 +7,7 @@ import {
   CPUTerrainCatchmentSummaryOperation as PublicCPUTerrainCatchmentSummaryOperation,
   type CPUTerrainCatchmentSummaryOperationProps
 } from '@luma-contributors/analysis/gpu-terrain';
-import {GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/gpu-core';
+import {GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/api';
 import {GPUTerrainCatchmentSummary} from '../../../src/gpu-terrain/terrain-processing/gpu-terrain-catchment-summary';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {

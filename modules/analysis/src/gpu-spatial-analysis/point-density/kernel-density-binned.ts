@@ -3,16 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {DENSITY_AUTO_ROUTE_WGSL} from './density-auto-route';
-import {getBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   createTransientView,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createFixedPointClearNode,
   FIXED_POINT_WGSL,
@@ -26,7 +26,7 @@ import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {BANDWIDTH_RESOLUTION_WGSL} from './density-bandwidth-resolution-wgsl';
 import {DENSITY_VALUE_WGSL} from './density-neighbor-wgsl';
 import type {
@@ -256,7 +256,7 @@ const MARGIN: u32 = ${margin}u;`;
       ],
       invocationCount: 1,
       declarations: `${gridConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 const EXPONENTIAL_SHARE: f32 = ${getWGSLFloatLiteral(GPU_KERNEL_DENSITY_BINNED_EXPONENTIAL_VARIANCE_SHARE)};
 const BOX_PASS_COUNT: f32 = ${getWGSLFloatLiteral(GPU_KERNEL_DENSITY_BINNED_BOX_PASS_COUNT)};
 const MINIMUM_REFRESH_INTERVAL: f32 = ${getWGSLFloatLiteral(MINIMUM_REFRESH_INTERVAL)};
@@ -341,7 +341,7 @@ fn writeAxisPlan(base: u32, sigma: f32, lineLength: f32) {
             access: 'read_write'
           }
         ],
-        declarations: `${gridConstants}\n${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}\n${BANDWIDTH_RESOLUTION_WGSL}`,
+        declarations: `${gridConstants}\n${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}\n${BANDWIDTH_RESOLUTION_WGSL}`,
         body: `let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
   let gridEnd = vec2f(params[paramsOffset + 2u], params[paramsOffset + 3u]);
   let bandwidth = ${props.bandwidthExpression};
@@ -370,7 +370,7 @@ fn writeAxisPlan(base: u32, sigma: f32, lineLength: f32) {
       [cellCount, POINT_WORKGROUP_SIZE]
     ] as const;
     const layouts = shapes.map(([count, size]) =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         OPERATION,
         Math.max(1, count),
         size,
@@ -574,7 +574,7 @@ ${kind === 'box' ? BOX_BLUR_DECLARATIONS : ''}`,
       workgroupSize: POINT_WORKGROUP_SIZE,
       ...getGate(GATE_SLOT.finish),
       declarations: `${gridConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'uniform' ? 'gaussian' : undefined) : edgeCorrection === 'none' ? '' : getWindowMassWGSL('gaussian')}`,
       body: `let column = index % WIDTH;
   let rasterRow = index / WIDTH;

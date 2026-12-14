@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterFractionalCoverageProps} from '../../../src/raster-analysis/gpu-raster-fractional-coverage';
 import type {GPURasterFractionalCategoricalStatisticsProps} from '../../../src/raster-analysis/gpu-raster-fractional-categorical-statistics';
 

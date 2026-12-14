@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
-import type {GPUCommandGraph, GPUGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUGraph,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createRecipeKernelNode,
   getRecipeView,

@@ -4,7 +4,7 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {GPUNetworkAdjacency} from '../../../src/analysis-core/contracts/network-topology';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

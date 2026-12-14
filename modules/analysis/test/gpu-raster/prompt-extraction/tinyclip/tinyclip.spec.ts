@@ -4,7 +4,7 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {addInstanceSegmentationRecipe} from '../../../../src/raster-analysis/instance-segmentation/index';
 import type {GPUImageObjectDetectionOutput} from '../../../../src/raster-analysis/object-detection/index';

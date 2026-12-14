@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {validateUnitVector} from './assert-unit-vector';
 import {getSphericalRingOrientationWGSL} from './spherical-ring-orientation-wgsl';
 import {
   createTransientView,
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -275,7 +275,7 @@ export class GPUSphericalPolygonContains<
       graph.device.limits.maxStorageBuffersPerShaderStage
     );
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         SPHERICAL_POLYGON_CHUNK_WORKGROUP_SIZE,
@@ -484,7 +484,7 @@ status[statusOffset + index] = results[resultsOffset + index * 2u + 1u];`
   private createChunkQueryNode<Parameters>(
     id: string,
     parameters: GraphDataView<'uint32'>,
-    layout: ReturnType<typeof getBoundedDispatchLayout>,
+    layout: ReturnType<typeof planAnalysisDispatch>,
     kernelProps: WGSLKernelProps<Parameters>,
     rowComponents: Record<string, number>
   ): GPUCommandNode<Parameters> {
@@ -517,7 +517,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
     .join('\n  ')}
   ${kernelProps.body}
 }`;
-    return createGPUComputeCommandNode<Parameters>({
+    return {
+      type: 'compute',
       id,
       workload: {
         operation: kernelProps.operation,
@@ -571,7 +572,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
           destroy: () => kernel.destroy()
         };
       }
-    });
+    } satisfies GPUCommandGraphComputeNode<Parameters>;
   }
 
   private getQueryKernelProps<Parameters>(

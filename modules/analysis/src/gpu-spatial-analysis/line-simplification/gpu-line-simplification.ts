@@ -9,14 +9,14 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import type {GPULineGeometryFields, GPUTemporalContext} from '../../analysis-core/contracts/index';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -24,7 +24,8 @@ import {
   validateCommandNodeBudget,
   validateCompactOutput,
   validateRequirement,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {GPUTrajectoryTrackRelativeTimes} from '../trajectory-cleaning/gpu-trajectory-track-relative-times';
@@ -342,6 +343,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
    * accepted `maximumIterations` needs about five thousand, so the budget is never the limit).
    */
   readonly estimatedCommandNodeCount: number;
+  private readonly roundCount: number;
 
   constructor(props: GPULineSimplificationProps) {
     props = snapshotLineSimplificationProps(props);
@@ -444,9 +446,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     ] as const) {
       if (scalar) {
         validateSinglePackedView(scalar, ['uint32'], `${id} output.status.${name}`);
-        if (scalar.length < 1) {
-          throw new Error(`${id} output.status.${name} needs one row`);
-        }
+        validateViewLength(id, `output.status.${name}`, scalar, 1);
       }
     }
     if (selection) {
@@ -481,6 +481,11 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     if (!this.computeImportance && !selection) {
       throw new Error(`${id} requires computeImportance or selected output`);
     }
+    // Every active line loses at least one interior row per round (the minimum-area row
+    // always wins in Visvalingam). Douglas-Peucker finishes a whole short interval in its
+    // last round. Keep one gate even for endpoints alone to publish the usual diagnostics.
+    const finalSpan = method === 'visvalingam' ? 1 : Math.max(1, this.finishSpanLimit);
+    this.roundCount = Math.min(maximumIterations, Math.max(1, rowCount - 2 - finalSpan + 1));
     // Importance: reset, init, one gate per round, unresolved, and the optional status node. The
     // selection adds the keep mask, the publish node and the optional line ranges.
     const roundNodeCount =
@@ -489,7 +494,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount =
       (this.computeImportance
         ? 3 +
-          maximumIterations * roundNodeCount +
+          this.roundCount * roundNodeCount +
           (metric === 'time-ratio' && props.timestamps?.format === 'uint32x2' ? 1 : 0) +
           (status?.converged || status?.iterationCount ? 1 : 0)
         : 0) + (selection ? 2 + (selection.lineCounts || selection.lineStarts ? 1 : 0) : 0);
@@ -518,7 +523,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
   }
 
   /**
-   * Returns, when computing importance, the init node, `maximumIterations` gated rounds of reset,
+   * Returns, when computing importance, the init node, up to `maximumIterations` gated rounds of reset,
    * distance, argmax, split, and gate nodes, an unresolved-row node and an optional status node.
    * Word-time importance first converts timestamps relative to each line. Selection adds the
    * mask, compaction, publish, and optional per-line range nodes.
@@ -612,7 +617,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
         importance: props.importance
       })
     ];
-    for (let round = 0; round < maximumIterations; round++) {
+    for (let round = 0; round < this.roundCount; round++) {
       const roundId = `${id}-round-${round}`;
       nodes.push(
         ...createVisvalingamRoundNodes<Parameters>(graph, {
@@ -628,7 +633,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
-          maximumIterations: maximumIterations
+          maximumIterations
         })
       );
     }
@@ -684,7 +689,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
         importance: props.importance
       })
     ];
-    for (let round = 0; round < maximumIterations; round++) {
+    for (let round = 0; round < this.roundCount; round++) {
       const roundId = `${id}-round-${round}`;
       nodes.push(
         ...createLineImportanceRoundNodes<Parameters>(graph, {
@@ -703,7 +708,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
-          maximumIterations: maximumIterations
+          maximumIterations
         })
       );
     }

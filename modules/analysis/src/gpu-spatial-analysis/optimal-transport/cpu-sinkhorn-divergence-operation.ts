@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
@@ -357,7 +358,7 @@ export function computeSinkhornDivergenceOnCPU(
  * same masked-log sentinel and invalid-frame NaNs as the GPU operation. Factors outside the
  * finite float32 range also yield an all-NaN cross plan.
  */
-export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
+export class CPUSinkhornDivergenceOperation extends CPUAnalysisOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
     const fields = captureSinkhornOperationFields(props);
     const {id} = fields;
@@ -373,12 +374,7 @@ export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const {crossPlan, ...result} = computeSinkhornDivergenceOnCPU(
           getCPUOperationFloat32Rows(id, inputs, 'source'),

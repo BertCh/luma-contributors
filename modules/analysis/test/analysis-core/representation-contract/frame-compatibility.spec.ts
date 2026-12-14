@@ -4,8 +4,8 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUPairwisePointDistance} from '@luma.gl/graph/geospatial';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUPairwisePointDistance} from '@luma.gl/graph/gpu-geospatial';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUMeshNormals} from '@luma.gl/graph/gpu-geometry';
 import * as arrow from 'apache-arrow';
 import {expect, it} from 'vitest';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {getWrappedRectangleScanWGSL} from '../../../src/gpu-spatial-analysis/spatial-interpolation/grid-neighbor-scan';
@@ -40,7 +40,7 @@ it('PTS-117 wrapped cells cover both longitude intervals once and whole polar ca
 const DOMAIN_MIN: vec2f = vec2f(-180.0, -90.0);
 const DOMAIN_MAX: vec2f = vec2f(180.0, 90.0);
 const INDEX_WIDTH: u32 = ${width}u;
-fn getCoordinate(value: f32, minimum: f32, maximum: f32, count: u32) -> u32 {
+fn getAnalysisGridCoordinate(value: f32, minimum: f32, maximum: f32, count: u32) -> u32 {
   return min(u32(clamp((value - minimum) / (maximum - minimum), 0.0, 1.0) * f32(count)), count - 1u);
 }`,
       body: `let center = vec2f(${longitude}, ${latitude});

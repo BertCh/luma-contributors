@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUNestedEmptySpaceSkipTraversal} from '../../../src/raster-analysis/empty-space-skip/nested-empty-space-skip/gpu-nested-empty-space-skip-traversal';
 import {requireTestDevice} from '../../../src/testing/require-test-device';

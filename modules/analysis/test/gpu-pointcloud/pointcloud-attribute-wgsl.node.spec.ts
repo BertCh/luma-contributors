@@ -4,8 +4,12 @@
 
 import {createRequire} from 'node:module';
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {
   GPUPointCloudVoxelMerge,
   type PointCloudAttributeFormat,
@@ -25,8 +29,8 @@ import {
 import {getPointCloudRuntimeKernelNodes} from '../../src/pointcloud-analysis/operations/pointcloud-chunk-kernel-nodes';
 
 it('reports point-cloud components for packed formats and a JavaScript vertex-list format', () => {
-  const commonJS: typeof import('@luma.gl/graph/gpu-data') = createRequire(import.meta.url)(
-    '@luma.gl/graph/gpu-data'
+  const commonJS: typeof import('@luma.gl/graph/api') = createRequire(import.meta.url)(
+    '@luma.gl/graph/api'
   );
   for (const [format, components] of [
     ['float32', 1],

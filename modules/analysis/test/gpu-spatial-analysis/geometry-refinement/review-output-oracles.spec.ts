@@ -25,7 +25,7 @@ import {GPUMaximumInscribedCircleOperation} from '../../../src/gpu-spatial-analy
 import {CPUMaximumInscribedCircleOperation} from '../../../src/gpu-spatial-analysis/geometry-refinement/cpu-maximum-inscribed-circle-operation';
 import {GPURatioConcaveHullOperation} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-ratio-concave-hull-operation';
 import {CPURatioConcaveHullOperation} from '../../../src/gpu-spatial-analysis/geometry-refinement/cpu-ratio-concave-hull-operation';
-import type {GraphDataView, GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUGraphVectorFormat} from '@luma.gl/graph/api';
 
 it('review 2 R4 precision preserves the requested decimal step at the lattice extent limit', async () => {
   const device = await getWebGPUTestDevice();

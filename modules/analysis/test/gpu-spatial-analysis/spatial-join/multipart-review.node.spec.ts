@@ -3,7 +3,7 @@
 
 import {expect, it, vi} from 'vitest';
 import * as featureRelate from '../../../src/gpu-spatial-analysis/spatial-join/cpu-feature-relate';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPUSpatialPredicateJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-spatial-predicate-join';
 import {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraphNodePreflight} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodePreflight} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateMaximumCount,

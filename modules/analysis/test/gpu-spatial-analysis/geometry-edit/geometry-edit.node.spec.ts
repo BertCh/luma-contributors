@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getGPUAffineTransformParameterValues,
@@ -47,6 +47,13 @@ it('geometry edit parameter packers encode and validate values', () => {
     1, 0, 0, 1, 0, 0, 0, 0, 1
   ]);
   expect(getGPUAffineTransformParameterValues({origin: 'centroid'})[8]).toBe(2);
+  const target = new Float32Array(12).fill(7);
+  for (const origin of ['centre', [1], [1, 2, 3]]) {
+    expect(() => getGPUAffineTransformParameterValues({origin: origin as never}, target)).toThrow(
+      /origin/
+    );
+    expect(target).toEqual(new Float32Array(12).fill(7));
+  }
   const radians = getGPUAffineTransformParameterValues({rotate: Math.PI / 2, useRadians: true});
   expect(radians[0]).toBeCloseTo(0, 6);
   expect(radians[2]).toBeCloseTo(1, 6);
@@ -77,9 +84,38 @@ it('geometry edit contributors validate props and declare nodes', () => {
     parameters: view('float32', 4),
     output: {positions: view('float32x2', 12)}
   };
-  expect(
-    new GPUGeometryOrientation({...orientation, mode: 'orient-polygons'}).getCommandNodes(graph)
-  ).toHaveLength(2);
+  const polygon = {
+    ...orientation,
+    mode: 'orient-polygons' as const,
+    output: {...orientation.output}
+  };
+  const oriented = new GPUGeometryOrientation(polygon);
+  polygon.output.positions = polygon.positions;
+  polygon.ringOffsets = view('uint32', 1);
+  expect(oriented.props.output.positions).toBe(orientation.output.positions);
+  expect(oriented.getCommandNodes(graph)).toHaveLength(2);
+  const reversed = new GPUGeometryOrientation({
+    id: 'reverse-lines',
+    mode: 'reverse',
+    positions: orientation.positions,
+    lineOffsets: orientation.ringOffsets,
+    output: orientation.output
+  });
+  expect(reversed.getCommandNodes(graph)).toHaveLength(2);
+  const overlap = graph.createDataView(orientation.output.positions.buffer, {
+    format: 'uint32',
+    length: 2
+  });
+  for (const reversedRings of [orientation.featureOffsets, overlap]) {
+    expect(
+      () =>
+        new GPUGeometryOrientation({
+          ...orientation,
+          mode: 'orient-polygons',
+          output: {...orientation.output, reversedRings}
+        })
+    ).toThrow(/share buffers|overlap/);
+  }
   expect(
     () =>
       new GPUGeometryOrientation({
@@ -123,6 +159,16 @@ it('geometry edit contributors validate props and declare nodes', () => {
       }
     }
   };
+  expect(
+    () =>
+      new GPUGeometryCleanup({
+        ...cleanup,
+        output: {
+          ...cleanup.output,
+          status: {...cleanup.output.status, collapsedCount: view('uint32', 2)}
+        }
+      })
+  ).toThrow(/output\.status\.collapsedCount must have 1/);
   // Clear x2, flags, scan (at least one node), emit, publish.
   expect(new GPUGeometryCleanup(cleanup).getCommandNodes(graph).length).toBeGreaterThanOrEqual(6);
   expect(
@@ -182,6 +228,22 @@ it('geometry edit contributors validate props and declare nodes', () => {
     /exactly one/
   );
   expect(() => new GPUAffineTransform({...affine, origins: ['center']})).toThrow(/offsets/);
+  const origins: 'center'[] = ['center'];
+  const pointProps = {
+    ...affine,
+    geometryType: 'points' as const,
+    origins,
+    output: {...affine.output}
+  };
+  const points = new GPUAffineTransform(pointProps);
+  pointProps.output.positions = affine.positions;
+  pointProps.parameters = view('float32', 1);
+  origins.pop();
+  expect(points.featureCount).toBe(12);
+  expect(points.props.output.positions).toBe(affine.output.positions);
+  expect(points.props.parameters).toBe(affine.parameters);
+  expect(points.origins).toEqual(['center']);
+  expect(points.getCommandNodes(graph)).toHaveLength(1);
   const withRings = {...affine, lineOffsets: view('uint32', 3)};
   expect(
     new GPUAffineTransform({...withRings, origins: ['center', 'centroid']}).getCommandNodes(graph)

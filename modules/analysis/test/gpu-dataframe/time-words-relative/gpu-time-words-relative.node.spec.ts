@@ -5,7 +5,11 @@
 import {prepareNullableArrowTimeFixture} from './nullable-arrow-time-fixture';
 import {makeGPUTimeVectorFromPreparedArrowColumn} from '../../../src/analysis-core/graph-support/arrow-analytics-time-upload';
 
-import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/index';
 import {

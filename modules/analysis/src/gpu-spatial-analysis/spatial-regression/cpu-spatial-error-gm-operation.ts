@@ -4,7 +4,8 @@
 
 import {snapshotRegressionOperationProps} from './regression-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -518,7 +519,7 @@ export function computeSpatialErrorGMOnCPU(
 }
 
 /** CPU whole-CSR twin, without shader predictor/trace-size caps; tileRowCount is ignored. */
-export class CPUSpatialErrorGMOperation extends GPUCPUOperation {
+export class CPUSpatialErrorGMOperation extends CPUAnalysisOperation {
   constructor(props: SpatialErrorGMOperationProps) {
     props = snapshotRegressionOperationProps(props);
     validateCompleteRegressionWeights(props.id ?? 'spatial-error-gm', props.weights);
@@ -530,12 +531,7 @@ export class CPUSpatialErrorGMOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

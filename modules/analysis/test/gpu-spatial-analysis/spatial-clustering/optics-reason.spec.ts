@@ -7,7 +7,7 @@ import {
   readOPTICSStatus
 } from './optics-status-test-utils';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView, GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUOPTICSOperation} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics-operation';

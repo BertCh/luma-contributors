@@ -3,14 +3,19 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {GEODESIC_WGSL} from '../geometry-measures/geodesic-wgsl';
 import {
   getGPUSphereRadius,
@@ -341,9 +346,46 @@ export class GPUOPTICS implements GPUCommandNodeProducer {
    */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUOPTICSProps) {
+  constructor(inputProps: GPUOPTICSProps) {
+    const {id, props} = captureContributorProps(inputProps, 'optics', {
+      spatialContext: snapshotConstructionSpatialContext,
+      positions: true,
+      times: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      maximumTimeDistance: true,
+      minimumSamples: true,
+      maximumDistance: true,
+      extractionDistance: true,
+      extractionMethod: true,
+      xi: true,
+      minimumClusterSize: true,
+      predecessorCorrection: true,
+      frontierBatchSize: true,
+      maximumIterations: true,
+      neighborIndex: true,
+      orderingMethod: true,
+      neighborCapacity: true,
+      output: {
+        ordering: true,
+        coreDistances: true,
+        reachability: true,
+        predecessors: true,
+        labels: true,
+        clusterIntervals: true,
+        clusterSummary: true,
+        ports: {
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['candidateOverflow', ...OPTICS_NAMED_STATUS_FIELDS],
+              'output.ports.status'
+            )
+        }
+      }
+    });
+    this.id = id;
     this.props = props;
-    this.id = props.id ?? 'optics';
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
       ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
       measure: 'distance'

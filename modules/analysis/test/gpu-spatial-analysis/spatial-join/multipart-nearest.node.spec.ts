@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -275,7 +275,7 @@ it('R5 reused graph clears both point coordinates when the radius empties occupi
       ...fixture.join.getCommandNodes(graph),
       ...fixture.weights!.getCommandNodes(graph)
     ]);
-    const read = async (view: import('@luma.gl/graph/gpu-core').GraphDataView) =>
+    const read = async (view: import('@luma.gl/graph/api').GPUGraphDataView) =>
       Array.from(view.format === 'uint32' ? memory.readUint32(view) : memory.readFloat32(view));
     executeCommandNodesOnCPU(nodes, memory);
     await assertMultipartNearestFixture(fixture, read);

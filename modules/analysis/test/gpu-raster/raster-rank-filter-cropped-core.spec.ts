@@ -6,6 +6,37 @@ import {GPURasterRankFilter} from '../../src/raster-analysis/gpu-raster-rank-fil
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {createRasterTimeSeriesHarness} from './raster-time-series/raster-time-series-test-utils';
 
+it('endpoint ranks ignore missing neighbors and preserve invalid centers at maximum radius', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const quantile of [0, 1]) {
+    const harness = createRasterTimeSeriesHarness(device);
+    const sign = quantile === 0 ? 1 : -1;
+    const actual = await harness.run(
+      new GPURasterRankFilter({
+        grid: {width: 4, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'point'},
+        input: {
+          id: 'input',
+          format: 'float32',
+          storage: {kind: 'buffer', values: harness.floats([NaN, 5 * sign, 2 * sign, 4 * sign])}
+        },
+        radius: 8,
+        quantile,
+        noDataPolicy: 'ignore',
+        borderMode: 'nodata',
+        output: {
+          values: harness.output('values', 'float32', 4),
+          validity: harness.output('validity', 'uint32', 4),
+          changed: harness.output('changed', 'uint32', 4)
+        }
+      })
+    );
+    expect(actual['values']).toEqual([NaN, 2 * sign, 2 * sign, 2 * sign]);
+    expect(actual['validity']).toEqual([0, 1, 1, 1]);
+    expect(actual['changed']).toEqual([0, 1, 0, 1]);
+  }
+});
+
 it('B5 inherited and non-enumerable ignore policies preserve a valid center beside nodata', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -132,5 +163,48 @@ it('rank filter pins the upper median at an offset core boundary with a proper h
     expect(result['validity'][selected]).toBe(1);
     expect(result['values'][invalid]).toBeNaN();
     expect(result['validity'][invalid]).toBe(0);
+  }
+});
+
+it('keeps ranks on the correct side of binary64 quantile boundaries', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const [quantile, width, height] of [
+    [1 / 3 - 1e-9, 3, 1],
+    [1 / 3, 3, 1],
+    [0.5 - 1e-10, 4, 1],
+    [3 / 11, 11, 5]
+  ]) {
+    const harness = createRasterTimeSeriesHarness(device);
+    const count = width * height;
+    const values = Array.from({length: count}, (_, index) => index);
+    const result = await harness.run(
+      new GPURasterRankFilter({
+        grid: {width, height, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'point'},
+        input: {
+          id: 'samples',
+          format: 'float32',
+          storage: {kind: 'buffer', values: harness.floats(values)},
+          validity: harness.integers(values.map(() => 1))
+        },
+        radius: 5,
+        quantile,
+        borderMode: 'nodata',
+        noDataPolicy: 'ignore',
+        output: {
+          values: harness.output('values', 'float32', count),
+          validity: harness.output('validity', 'uint32', count)
+        }
+      })
+    );
+    // The center sees the full, already sorted input. Edge cells see a smaller sample.
+    for (const [index, value] of result['values'].entries()) {
+      const neighbors = values.filter(
+        candidate => Math.abs((index % width) - (candidate % width)) <= 5
+      );
+      expect(value, JSON.stringify({quantile, index})).toBe(
+        neighbors[Math.floor(quantile * neighbors.length)]
+      );
+    }
   }
 });

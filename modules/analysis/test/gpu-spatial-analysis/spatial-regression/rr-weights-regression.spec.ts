@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSpatialWeightsTraces} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-weights-traces';
 import {requireTestDevice} from '../../../src/testing/require-test-device';

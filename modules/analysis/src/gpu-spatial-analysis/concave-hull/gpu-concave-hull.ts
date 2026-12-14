@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionSpatialContext} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   captureGeometryPartitionProvenance,
@@ -12,10 +16,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUDelaunayTessellation,
   getDelaunayMaximumTriangleCount,
@@ -145,8 +149,21 @@ function validateConcaveHullOutput(
 export class GPUConcaveHull implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUConcaveHullProps;
-  constructor(props: GPUConcaveHullProps) {
-    this.id = props.id ?? 'concave-hull';
+  constructor(inputProps: GPUConcaveHullProps) {
+    const {id, props} = captureContributorProps(inputProps, 'concave-hull', {
+      positions: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      maximumCircumradius: true,
+      output: {
+        boundaryEdges: true,
+        edgeValidity: true,
+        triangles: true,
+        triangleValidity: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['converged'])
+      }
+    });
+    this.id = id;
     this.props = props;
     const capacity = getDelaunayMaximumTriangleCount(props.positions.length);
     validateSinglePackedView(props.positions, ['float32x2'], `${this.id} positions`);

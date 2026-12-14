@@ -13,7 +13,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/global-coordinates/gpu-spherical-arc-overlay-operation';
 import {constructNetworkOperationContributor} from '../../utils/network-operation-test-utils';
 import {getGPUSpatialAnalysisOperator} from '../../../src/gpu-spatial-analysis/ontology/index';
-import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/api';
 import {
   GPUSphericalArcOverlay,
   type GPUSphericalArcOverlayProps

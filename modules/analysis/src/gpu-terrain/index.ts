@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export * from './command-definitions/index';
 export * from './terrain-processing/index';
 
 export {

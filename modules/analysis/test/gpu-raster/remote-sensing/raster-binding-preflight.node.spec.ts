@@ -8,9 +8,9 @@ import {
   GPUCommandGraph,
   createTransientView,
   getGPUCommandGraphExecutionPlan,
-  type GraphDataView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPURasterConservativeRemapping} from '../../../src/raster-analysis/remote-sensing/gpu-raster-conservative-remapping';
 import {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/gpu-raster-registration';
@@ -472,7 +472,7 @@ it('keeps complete masked and periodic registration within their existing submis
 it.each([
   {storage: 768, dispatch: 6},
   {storage: 767, dispatch: 6, error: /masked correlation fields.*limit 767/},
-  {storage: 768, dispatch: 5, error: /GPUFFT2D workgroup count exceeds/}
+  {storage: 768, dispatch: 5, error: /GPUFFT2D device limits: maxComputeWorkgroupsPerDimension/}
 ])('keeps masked preflight at six planes (binding $storage, dispatch $dispatch)', limits => {
   const device = createNullWebGPUDevice();
   try {

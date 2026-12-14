@@ -4,14 +4,14 @@
 
 import {
   createTransientView,
-  GPUSort,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -133,7 +133,7 @@ export class GPUClassificationFit implements GPUCommandNodeProducer {
     this.props = props;
     const {values, classes, classCount, mask, output} = props;
     validateSinglePackedView(values, ['float32'], `${id} values`);
-    validatePackedUint32View(classes, `${id} classes`);
+    validateAnalysisIndexView(classes, `${id} classes`);
     validateCapacity(id, 'classCount', classCount, 1, MAXIMUM_CLASS_COUNT);
     if (values.length < 1) {
       throw new Error(`${id} values must hold at least one row`);
@@ -142,13 +142,13 @@ export class GPUClassificationFit implements GPUCommandNodeProducer {
       throw new Error(`${id} classes length must equal values length`);
     }
     if (mask) {
-      validatePackedUint32View(mask, `${id} mask`);
+      validateAnalysisIndexView(mask, `${id} mask`);
       if (mask.length !== values.length) {
         throw new Error(`${id} mask length must equal values length`);
       }
     }
     const slots = classCount + 1;
-    validatePackedUint32View(output.counts, `${id} counts`);
+    validateAnalysisIndexView(output.counts, `${id} counts`);
     validateSinglePackedView(output.medians, ['float32'], `${id} medians`);
     validateSinglePackedView(output.absoluteDeviations, ['float32'], `${id} absoluteDeviations`);
     validateSinglePackedView(output.squaredDeviations, ['float32'], `${id} squaredDeviations`);

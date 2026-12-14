@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {lonLatToCell, type Degrees} from 'a5-js';
 import {
   getGPUDatumKey,
@@ -71,7 +71,7 @@ export type CPUA5PointToCellOperationProps = A5PointToCellOptions & {
  * GPU-resident input for this stage and uploads its key words for downstream GPU consumers.
  * Positions and mask contents vary per execution. Resolution, row count and ports are fixed.
  */
-export class CPUA5PointToCellOperation extends GPUCPUOperation {
+export class CPUA5PointToCellOperation extends CPUAnalysisOperation {
   constructor(props: CPUA5PointToCellOperationProps) {
     const construction = captureConstructionFields(props, [
       'id',
@@ -96,8 +96,8 @@ export class CPUA5PointToCellOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [output.cells]: gpuGraph.vector('uint32x2', {length: rowCount}),
-        [output.validity]: gpuGraph.vector('uint32', {length: rowCount})
+        [output.cells]: {type: 'vector', format: 'uint32x2', length: rowCount},
+        [output.validity]: {type: 'vector', format: 'uint32', length: rowCount}
       },
       execute({inputs: inputRows}) {
         const result = indexA5Rows(

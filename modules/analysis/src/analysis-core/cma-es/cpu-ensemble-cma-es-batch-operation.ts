@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../operations/cpu-analysis-operation';
 import {validateRequirement, validateViewLength} from '../kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -51,7 +51,7 @@ export function computeEnsembleCMAESBatchOnCPU(
 }
 
 /** CPU twin of the named GPU forward-batch operation. Uses the same port lengths and formats. */
-export class CPUEnsembleCMAESBatchOperation extends GPUCPUOperation {
+export class CPUEnsembleCMAESBatchOperation extends CPUAnalysisOperation {
   constructor(props: EnsembleCMAESBatchOperationProps) {
     const {id, inputs, scores, parameterCount, populationSize, evaluateModel} =
       captureEnsembleBatchOperationProps(props);
@@ -63,7 +63,7 @@ export class CPUEnsembleCMAESBatchOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: {[scores]: gpuGraph.vector('float32', {length: populationSize})},
+      outputs: {[scores]: {type: 'vector', format: 'float32', length: populationSize}},
       execute: ({inputs: inputRows}) => ({
         [scores]: computeEnsembleCMAESBatchOnCPU(
           parameterCount,

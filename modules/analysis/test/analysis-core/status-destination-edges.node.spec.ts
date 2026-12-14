@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   captureWritableStatusFields,
@@ -50,8 +50,8 @@ function createHotSpotProps(graph: GPUCommandGraph): GPUSpaceTimeHotSpotsRecipeP
 
 it('rejects foreign graph destinations and distinguishes a registered handle from a copy', () => {
   const require = createRequire(import.meta.url);
-  const foreignGraph: typeof import('@luma.gl/graph/gpu-core') = require('@luma.gl/graph/gpu-core');
-  const foreignData: typeof import('@luma.gl/graph/gpu-data') = require('@luma.gl/graph/gpu-data');
+  const foreignGraph: typeof import('@luma.gl/graph/api') = require('@luma.gl/graph/api');
+  const foreignData: typeof import('@luma.gl/graph/api') = require('@luma.gl/graph/api');
   const foreignCore: typeof import('@luma.gl/core/test-utils') = require('@luma.gl/core/test-utils');
   const device = new foreignCore.NullDevice({});
   Object.defineProperty(device, 'type', {value: 'webgpu'});
@@ -65,7 +65,12 @@ it('rejects foreign graph destinations and distinguishes a registered handle fro
       classCount: 2
     };
     const steadyStates = foreignGraph.createTransientView(graph, 'steady-states', 'float32', 2);
-    const chunk = new foreignData.GPUData({format: 'uint32', length: 1, buffer, ownsBuffer: false});
+    const chunk = new foreignData.GPUData({
+      format: 'uint32',
+      length: 1,
+      buffer,
+      bufferOwnership: 'borrow'
+    });
     const vectorLike = {length: 1, data: [chunk]};
     const vector = graph.importGPUVector('vector', vectorLike);
     const foreignEmpty = graph.importGPUVector('empty', {

@@ -3,8 +3,8 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {expect} from 'vitest';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import type {OperationGraphInput, OperationGraphRows} from '../../utils/mixed-execution-test-utils';

@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUCubeLayoutTranspose} from '../../src/dataframe-analysis/cube-layout/gpu-cube-layout-transpose';
 import {GPUValueCube} from '../../src/dataframe-analysis/value-cube/gpu-value-cube';

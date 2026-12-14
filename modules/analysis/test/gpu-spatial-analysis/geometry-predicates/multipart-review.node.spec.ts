@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, beforeEach, afterEach, vi} from 'vitest';
 import {ScalarData, WgslExec} from 'wgsl_reflect';
 import {readFileSync} from 'node:fs';
@@ -631,7 +631,7 @@ it.each([
     const reduction = fixture.nodes.findIndex(node => node.id.endsWith('-feature-minimum'));
     executeCommandNodesOnCPU(fixture.nodes.slice(0, reduction), memory);
     const resources = fixture.nodes[reduction].resources as unknown as {
-      buffer?: import('@luma.gl/graph/gpu-core').GraphDataView;
+      buffer?: import('@luma.gl/graph/api').GPUGraphDataView;
     }[];
     const nearest = resources.find(resource => resource.buffer?.format === 'float32x4')!.buffer!;
     const values = memory.readFloat32(nearest);

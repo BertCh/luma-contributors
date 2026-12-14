@@ -4,12 +4,8 @@
 
 import {Buffer, type CommandEncoder} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
-import {
-  CompiledGPUCommandGraph,
-  createTransientView,
-  GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {CompiledGPUCommandGraph, createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {expect, type MockInstance, test, vi} from 'vitest';
 import {
   diagnoseFloat32Narrowing,
@@ -127,7 +123,7 @@ test.each([
         new GPUData({
           format: 'uint32x2',
           length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: device.createBuffer({byteLength: length * 8, usage: Buffer.STORAGE})
         })
     )
@@ -142,7 +138,7 @@ test.each([
         new GPUData({
           format: 'uint32',
           length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: device.createBuffer({byteLength: length * 4, usage: Buffer.STORAGE})
         })
     )

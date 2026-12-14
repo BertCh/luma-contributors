@@ -15,13 +15,13 @@ import {
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
-  GraphDataView,
-  GraphVectorView,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -452,7 +452,7 @@ export class GPUForestInference<
     );
     for (const chunk of chunkPlan.chunks) {
       if (chunk.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           chunk.length,
           WORKGROUP_SIZE,

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {computeSinkhornDivergenceOnCPU} from '../../../src/gpu-spatial-analysis/optimal-transport/cpu-sinkhorn-divergence-operation';
 import type {GPUSinkhornDivergence} from '../../../src/gpu-spatial-analysis/optimal-transport/gpu-sinkhorn-divergence';
@@ -94,7 +99,7 @@ it('labels the Honshu two-iteration estimate and clears the limit indication at 
   try {
     for (const maximumIterations of [2, 60]) {
       const graph = new GPUCommandGraph(device);
-      const add = vi.spyOn(graph, 'add');
+      const add = spyOnGraphEntries(graph);
       const arrays = new Map<unknown, Float32Array | Uint32Array | Int32Array>();
       const namedArrays = new Map<string, Float32Array | Uint32Array | Int32Array>();
       const createBuffer = (

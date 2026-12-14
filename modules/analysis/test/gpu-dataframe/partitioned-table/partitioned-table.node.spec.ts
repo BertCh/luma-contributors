@@ -5,6 +5,7 @@
 import {createRequire} from 'node:module';
 import * as duckdb from '@duckdb/duckdb-wasm/blocking';
 import {ParquetDatasetSource} from '@loaders.gl/tables/parquet/bundled';
+import {GPUSQLContext} from '@luma.gl/graph/gpu-sql';
 import {NullDevice} from '@luma.gl/core/test-utils';
 import * as arrow from 'apache-arrow';
 import {expect, it, vi} from 'vitest';
@@ -106,6 +107,8 @@ it('snapshots the scan query and preserves empty graph vector formats', async ()
       })
     );
     expect(result).toMatchObject({chunks: [], rowCount: 0});
+    expect(result.dataFrame.numRows).toBe(0);
+    expect(result.dataFrame.columnNames).toEqual(['measurement']);
     expect(result.columns.measurement).toMatchObject({format: 'float32', data: []});
     expect(result.validity.measurement).toMatchObject({format: 'uint32', data: []});
     expect(result.sourceRows).toMatchObject({format: 'uint32x2', data: []});
@@ -226,6 +229,18 @@ it('destroys buffers of a successful nonempty upload exactly once', async () => 
     const result = await new PartitionedTableScan({...PROPS, source}).upload(device);
     try {
       expect(result.rowCount).toBe(2);
+      const {dataFrame} = result;
+      expect(dataFrame.table.gpuVectors['measurement'].data[0]).toBe(
+        result.columns.measurement.data[0]
+      );
+      expect(dataFrame.schema.fields[0].nullable).toBe(true);
+      expect(dataFrame.validity.measurement).toBe(result.validity.measurement);
+      const query = new GPUSQLContext({active: dataFrame}).query(
+        'SELECT measurement FROM active WHERE measurement > :minimum',
+        {parameters: {minimum: 2}}
+      );
+      expect(query.supportsGraphContribution).toBe(true);
+      expect(query.explain().execution).toBe('projection');
       expect(destroyCounts()).toEqual([0, 0, 0]);
     } finally {
       result.destroy();
@@ -461,3 +476,30 @@ it('checks the full fixture and filtered row identities independently with DuckD
     database.reset();
   }
 }, 30000);
+
+it('limits the filtered scan before uploading and retains the final partial batch', async () => {
+  const files = await makePartitionedFixtureFiles();
+  const source = new ParquetDatasetSource(() => files, {core: {worker: false}});
+  const {device} = makeTrackedDevice();
+  try {
+    const result = await new PartitionedTableScan({
+      ...PROPS,
+      source,
+      query: {...FIXTURE_QUERY, limit: 3},
+      maximumResidentBytes: 48
+    }).upload(device);
+    try {
+      expect(result.rowCount).toBe(3);
+      expect(result.dataFrame.numRows).toBe(3);
+      expect(result.dataFrame.table.batches.map(batch => batch.numRows)).toEqual(
+        result.chunks.map(chunk => chunk.rowCount)
+      );
+      expect(result.chunks.at(-1)?.rowCount).toBe(1);
+    } finally {
+      result.destroy();
+    }
+  } finally {
+    await source.close();
+    device.destroy();
+  }
+});

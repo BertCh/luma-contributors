@@ -3,7 +3,10 @@
 
 import {createRequire} from 'node:module';
 import {expect, it} from 'vitest';
-import {GraphVectorView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {getTerrainBindingViews} from '../../src/gpu-terrain/terrain-processing/terrain-binding-preflight';
 import {getNamedRasterOutputViews} from '../../src/raster-analysis/raster-algebra/raster-algebra-utils';
@@ -16,8 +19,8 @@ import {
 import {planRasterTimeSeriesChunks as planFirst} from '../../src/raster-analysis/raster-time-series/raster-time-series-chunks';
 
 const foreign = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 
 function createFixture() {
   const device = createNullWebGPUDevice();
@@ -25,7 +28,7 @@ function createFixture() {
   const storage = foreign.createTransientView(graph, 'foreign', 'float32', 128);
   const view = graph.createDataView(storage.buffer, {format: 'float32', length: 8});
   const vector = (chunks: GraphDataView<'float32'>[]) =>
-    new foreign.GraphVectorView({
+    new foreign.GPUGraphVectorView({
       id: 'foreign-vector',
       name: 'foreign-vector',
       format: 'float32',
@@ -42,7 +45,7 @@ function createFixture() {
 it('discovers foreign data and vectors without descending into their resources', () => {
   const {device, view, vector} = createFixture();
   try {
-    expect(foreign.GraphVectorView).not.toBe(GraphVectorView);
+    expect(foreign.GPUGraphVectorView).not.toBe(GraphVectorView);
     const chunks = vector([view]);
     expect(getTerrainBindingViews({nested: {chunks}})).toEqual({'nested.chunks': chunks});
     expect(getNamedRasterOutputViews({nested: {view}})).toEqual({'output.nested.view': view});

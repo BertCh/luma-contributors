@@ -4,7 +4,7 @@
 
 import {addPreparedRecipe} from './prepared-recipe';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';

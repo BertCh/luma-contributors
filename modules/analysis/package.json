@@ -103,15 +103,15 @@
     "a5-js": "0.8.0"
   },
   "devDependencies": {
-    "@loaders.gl/pointclouds": "5.0.3",
-    "@loaders.gl/tiles-3d": "5.0.3"
+    "@loaders.gl/pointclouds": "5.0.7",
+    "@loaders.gl/tiles-3d": "5.0.7"
   },
   "peerDependencies": {
     "@loaders.gl/pointclouds": "~5.0.3",
     "@loaders.gl/tiles-3d": "~5.0.3",
-    "@luma.gl/core": "~10.0.0",
-    "@luma.gl/graph": "~10.0.0",
-    "@luma.gl/shaders": "~10.0.0",
+    "@luma.gl/core": "~10.0.4",
+    "@luma.gl/graph": "~10.0.4",
+    "@luma.gl/shaders": "~10.0.4",
     "apache-arrow": ">=21.2.0"
   },
   "peerDependenciesMeta": {

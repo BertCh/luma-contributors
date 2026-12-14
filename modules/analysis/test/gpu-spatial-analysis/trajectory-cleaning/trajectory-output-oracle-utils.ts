@@ -3,9 +3,9 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {createFillNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 

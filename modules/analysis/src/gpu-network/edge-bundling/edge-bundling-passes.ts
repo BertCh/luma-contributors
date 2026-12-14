@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -300,19 +300,19 @@ export function createEdgeBundlingGateNode<Parameters>(
   const {constants} = props;
   const limit = graph.device.limits.maxComputeWorkgroupsPerDimension;
   const layouts = {
-    clear: getBoundedDispatchLayout(
+    clear: planAnalysisDispatch(
       OPERATION,
       constants.densityResolution * constants.densityResolution,
       256,
       limit
     ),
-    splat: getBoundedDispatchLayout(
+    splat: planAnalysisDispatch(
       OPERATION,
       constants.edgeCount * constants.pointsPerEdge,
       256,
       limit
     ),
-    update: getBoundedDispatchLayout(OPERATION, constants.edgeCount, UPDATE_WORKGROUP_SIZE, limit)
+    update: planAnalysisDispatch(OPERATION, constants.edgeCount, UPDATE_WORKGROUP_SIZE, limit)
   };
   const slots = (['clear', 'splat', 'update'] as const)
     .map(

@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {snapshotDelaunayTessellationOperationProps} from './delaunay-construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../operations/contributor-output-declarations';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../contracts/spatial-context';
 import {validateCapacity, validateRequirement} from '../kernels/gpu-contributor-utils';
 import {
@@ -227,7 +228,7 @@ export function computeDelaunayTessellationOnCPU(
 }
 
 /** CPU Delaunay twin, without GPU step/command budgets or exponent-span restrictions. */
-export class CPUDelaunayTessellationOperation extends GPUCPUOperation {
+export class CPUDelaunayTessellationOperation extends CPUAnalysisOperation {
   constructor(props: DelaunayTessellationOperationProps) {
     props = snapshotDelaunayTessellationOperationProps(props);
     const operation = new GPUDelaunayTessellationOperation(props);
@@ -242,12 +243,7 @@ export class CPUDelaunayTessellationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeDelaunayTessellationOnCPU(
           {

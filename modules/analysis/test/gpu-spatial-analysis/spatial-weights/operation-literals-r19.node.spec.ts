@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import type {GPUCPUOperation, GPUCPUResult} from '@luma.gl/graph/gpu-core';
+import type {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
+import type {GPUCPUResult} from '@luma.gl/graph/api';
 import {CPUContiguityWeightsOperation} from '../../../src/gpu-spatial-analysis/spatial-weights/cpu-contiguity-weights-operation';
 import {CPUSpatialWeightsAlgebraOperation} from '../../../src/gpu-spatial-analysis/spatial-weights/cpu-spatial-weights-algebra-operation';
 import {CPUSpatialWeightsValidationOperation} from '../../../src/gpu-spatial-analysis/spatial-weights/cpu-spatial-weights-validation-operation';
@@ -21,7 +22,7 @@ import {
 } from './operation-literals-r19.test-utils';
 
 /** Exercise the asynchronous return permitted by the installed operation contract. */
-function deferExecution<Operation extends GPUCPUOperation>(operation: Operation): Operation {
+function deferExecution<Operation extends CPUAnalysisOperation>(operation: Operation): Operation {
   const execute = operation.execute;
   Object.defineProperty(operation, 'execute', {
     value: (context: Parameters<typeof execute>[0]) => Promise.resolve(execute(context))

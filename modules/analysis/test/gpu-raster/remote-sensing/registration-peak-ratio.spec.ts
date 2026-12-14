@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/index';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../utils/require-test-device';

@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {EXACT_ORIENTATION_WGSL} from '../../../analysis-core/kernels/exact-orientation-wgsl';
 import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 

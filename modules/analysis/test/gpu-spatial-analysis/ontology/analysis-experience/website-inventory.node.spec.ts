@@ -635,7 +635,7 @@ it('imports lidar calibration to the graph in the catalog example', () => {
       [
         fixtureName,
         `
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import type {GPULidarNoiseModelProps} from '@luma-contributors/analysis/pointcloud-analysis';
 type Output = GPULidarNoiseModelProps['output'];

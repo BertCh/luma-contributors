@@ -10,7 +10,11 @@ import type {
   RasterValidityMask
 } from '@loaders.gl/core/loader-utils';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPURasterWindow} from '../../../src/raster-analysis/raster-window/gpu-raster-window';
 import {

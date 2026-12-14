@@ -5,7 +5,7 @@
 import {validatePettittOperationPorts} from './change-point-shape';
 import {snapshotChangePointProps} from './change-point-construction';
 import {validateChangePointLayout} from './change-point-series-wgsl';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateRequirement
@@ -101,7 +101,7 @@ export function computePettittTestOnCPU(
 }
 
 /** CPU twin; the GPU's 512-slice private-array limit is replaced by the uint32 output limit. */
-export class CPUPettittTestOperation extends GPUCPUOperation {
+export class CPUPettittTestOperation extends CPUAnalysisOperation {
   constructor(inputProps: PettittTestOperationProps) {
     const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'pettitt-test';
@@ -114,9 +114,9 @@ export class CPUPettittTestOperation extends GPUCPUOperation {
       id,
       inputs: {values: props.values},
       outputs: {
-        [props.output.statistic]: gpuGraph.vector('uint32', shape),
-        [props.output.changeSlice]: gpuGraph.vector('uint32', shape),
-        [props.output.pValues]: gpuGraph.vector('float32', shape)
+        [props.output.statistic]: {type: 'vector', format: 'uint32', ...shape},
+        [props.output.changeSlice]: {type: 'vector', format: 'uint32', ...shape},
+        [props.output.pValues]: {type: 'vector', format: 'float32', ...shape}
       },
       execute({inputs}) {
         const result = computePettittTestOnCPU(

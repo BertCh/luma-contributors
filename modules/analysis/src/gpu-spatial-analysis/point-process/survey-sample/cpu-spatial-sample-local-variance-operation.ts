@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../../analysis-core/operations/contributor-output-declarations';
 import {solveCPUEquilibratedSystem} from '../../../analysis-core/kernels/cpu-equilibrated-solve';
 import {
   validateCapacity,
@@ -193,7 +194,7 @@ export function computeSpatialSampleLocalVarianceOnCPU(
 }
 
 /** CPU counterpart with identical named outputs and float64 intermediate arithmetic. */
-export class CPUSpatialSampleLocalVarianceOperation extends GPUCPUOperation {
+export class CPUSpatialSampleLocalVarianceOperation extends CPUAnalysisOperation {
   constructor(input: SpatialSampleLocalVarianceOperationProps) {
     const props = snapshotLocalVarianceOperation(input);
     const id = props.id ?? 'spatial-sample-local-variance';
@@ -210,12 +211,7 @@ export class CPUSpatialSampleLocalVarianceOperation extends GPUCPUOperation {
     super({
       id,
       inputs: ports.inputs,
-      outputs: Object.fromEntries(
-        Object.values(ports.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(ports.outputs),
       execute({inputs}) {
         const parameters =
           props.parameters === undefined

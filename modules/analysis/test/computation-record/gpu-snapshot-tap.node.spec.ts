@@ -3,7 +3,8 @@
 
 import {Buffer} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
-import {GPUBufferCapture, GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUBufferCapture} from '@luma.gl/graph/api/diagnostics';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, test} from 'vitest';
 import {GPUSnapshotArena, GPUSnapshotTap} from '../../src/computation-record/index';
 import {createRecordingSnapshotFixture} from './snapshot-recording-fixture';

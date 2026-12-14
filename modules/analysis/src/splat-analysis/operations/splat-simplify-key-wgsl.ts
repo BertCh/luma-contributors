@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {RECTANGULAR_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/rectangular-grid-coordinate';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {SPLAT_AXIS_DOMINANT_COMPONENT_WGSL} from './gpu-splat-principal-axes-dominant-component-wgsl';
 
 /** Bounded-grid voxel lookup using the original float32 words to check both candidate faces. @internal */
 export const SPLAT_SIMPLIFY_CELL_WGSL = /* wgsl */ `
-${GPU_GRID_COORDINATE_WGSL}
+${ANALYSIS_GRID_COORDINATE_WGSL}
 ${RECTANGULAR_GRID_COORDINATE_WGSL}
 ${SCALED_QUOTIENT_WGSL}
 

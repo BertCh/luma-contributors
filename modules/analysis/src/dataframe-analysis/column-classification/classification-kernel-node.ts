@@ -2,22 +2,22 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type BindingDeclaration} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type BindingDeclaration} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   isRecordingWGSLKernelNodes,
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord,
   type WGSLKernelNodeRecord
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkGroupKernelNode,
   validateGraphChunkGroupKernelSupport,
@@ -85,7 +85,7 @@ export function createClassificationKernelNode<Parameters>(
     invocationCount % workgroupSize === 0,
     'collective invocationCount must hold complete workgroups'
   );
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     operation,
     invocationCount,
     workgroupSize,
@@ -156,7 +156,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
   });
   let record = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
   if (record) registerWGSLKernelNodeRecord(graph, record);
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id,
     condition,
     kernel: kernelDescription,
@@ -217,5 +218,5 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

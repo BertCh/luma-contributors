@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterStretch} from '../../../src/raster-analysis/raster-stretch/gpu-raster-stretch';
 import {getGPURasterStretchParameterValues} from '../../../src/raster-analysis/raster-stretch/raster-stretch-parameters';
 import {

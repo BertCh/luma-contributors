@@ -5,9 +5,9 @@ import {expect, it} from 'vitest';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphVectorView,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {VertexFormat} from '@luma.gl/core';
 import {getCellPackedFields} from '../../../src/analysis-core/graph-support/cell-dispatch-validation';
 import {
@@ -22,9 +22,9 @@ import {GPUSphericalConvexContains} from '../../../src/gpu-spatial-analysis/glob
 import {GPUSphericalPolygonContains} from '../../../src/gpu-spatial-analysis/global-coordinates/gpu-spherical-polygon-contains';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
-const foreign = createRequire(import.meta.url)('@luma.gl/graph/gpu-core') as Pick<
-  typeof import('@luma.gl/graph/gpu-core'),
-  'GraphDataView' | 'GraphVectorView'
+const foreign = createRequire(import.meta.url)('@luma.gl/graph/api') as Pick<
+  typeof import('@luma.gl/graph/api'),
+  'GPUGraphDataView' | 'GPUGraphVectorView'
 >;
 function getFixture() {
   const device = createNullWebGPUDevice();
@@ -32,11 +32,11 @@ function getFixture() {
   let serial = 0;
   const data = <Format extends VertexFormat>(format: Format, length = 1): GraphDataView<Format> => {
     const source = createTransientView(graph, `data-${serial++}`, format, length);
-    return new foreign.GraphDataView<Format>(source.buffer, source);
+    return new foreign.GPUGraphDataView<Format>(source.buffer, source);
   };
   const vector = <Format extends VertexFormat>(format: Format): GraphVectorView<Format> => {
     const chunks = [data(format), data(format)];
-    return new foreign.GraphVectorView<Format>({
+    return new foreign.GPUGraphVectorView<Format>({
       id: `vector-${serial++}`,
       name: 'rows',
       format,

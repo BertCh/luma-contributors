@@ -6,7 +6,7 @@
 // region is selected, for a rectangle and for a lasso polygon alike, as published
 // `GPUPointSpatialQuery` documents for bounds and polygons. Expected masks are written by hand.
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

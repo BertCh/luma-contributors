@@ -4,9 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {GPUCellAggregation} from '../../../src/gpu-spatial-analysis/cell-aggregation/index';
 import {GPUCellTableCompare} from '../../../src/gpu-spatial-analysis/cell-table-compare/index';

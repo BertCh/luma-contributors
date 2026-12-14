@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GraphBufferHandle,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 
 /** Fixed terrain dispatch schedule; repetitions reuse compiled kernels and immutable parameters. @internal */
 export type TerrainKernelSchedule<Parameters> = {
@@ -64,7 +64,8 @@ export function createTerrainTileSequence<Parameters>(
       }
     }
   }
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id,
     resources: [...resources.values()],
     workload: {
@@ -100,7 +101,7 @@ export function createTerrainTileSequence<Parameters>(
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 /** Pointer doublings alternate two fixed binding sets; the round index never reaches WGSL. @internal */

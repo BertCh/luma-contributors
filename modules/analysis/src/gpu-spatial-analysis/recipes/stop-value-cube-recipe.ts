@@ -4,9 +4,9 @@ import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snaps
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUPointToCell, type GPUPointToCellProps} from '../cell-indexing/gpu-point-to-cell';
 import {GPUKeyLookup} from '../../dataframe-analysis/key-join/gpu-key-lookup';
 import {

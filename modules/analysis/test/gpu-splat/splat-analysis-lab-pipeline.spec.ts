@@ -5,7 +5,7 @@
 import {Buffer, luma} from '@luma.gl/core';
 import {WebGPUDevice} from '@luma.gl/core/webgpu';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_SPLAT_VIEWSHED_STATUS_OCCLUDED,
   GPU_SPLAT_VIEWSHED_STATUS_OUTSIDE,

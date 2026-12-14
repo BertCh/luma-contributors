@@ -187,7 +187,7 @@ it('pins the sorted export inventory of every published analysis subpath', () =>
 it('re-exports wholesale only from barrel index files', () => {
   const options = getRepositoryCompilerOptions();
   const findings: string[] = [];
-  for (const root of ['analysis', 'kepler', 'lenses']) {
+  for (const root of ['acoustics', 'analysis', 'lenses', 'react']) {
     for (const file of getSourceFiles(join(REPOSITORY_ROOT, 'modules', root, 'src'))) {
       const source = typescript.createSourceFile(
         file,

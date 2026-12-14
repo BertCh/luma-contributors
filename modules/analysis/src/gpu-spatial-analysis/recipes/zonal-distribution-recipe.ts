@@ -11,7 +11,7 @@ import {
 import {addPreparedRecipe} from './prepared-recipe';
 
 import {validateRecipeBoundary, getRecipeView as getOrCreateView} from './recipe-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
 import type {
   GPUSpatialContext,

@@ -5,9 +5,9 @@
 import type {
   GPUCommandGraph,
   GPUCommandGraphNodeCondition,
-  GPUCommandNode,
-  GraphBufferUse
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
 import {
   ITERATION_GATE_INTERVAL,
   type IterationState

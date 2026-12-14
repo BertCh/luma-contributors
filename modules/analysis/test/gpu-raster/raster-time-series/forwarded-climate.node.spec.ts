@@ -4,7 +4,7 @@
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

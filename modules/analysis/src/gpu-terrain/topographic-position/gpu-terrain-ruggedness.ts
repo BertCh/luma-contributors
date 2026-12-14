@@ -2,30 +2,34 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureTerrainWindow,
+  getTerrainWindowElevation,
+  validateTerrainWindowOutput
+} from './terrain-window';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getRasterBandViews,
-  getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
   validateRasterBandBelongsToGraph,
-  validateRasterBuffersDistinct,
-  validateRasterGrid
+  validateRasterBuffersDistinct
 } from '../../raster-analysis/raster-band-utils';
 
 /** Terrain ruggedness index definition. */
@@ -90,21 +94,28 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
   /** Receptive field in pixels (`GPURasterHaloStage` contract). */
   readonly requiredHalo = 1;
 
-  constructor(props: GPUTerrainRuggednessProps) {
-    this.id = props.id ?? 'terrain-ruggedness';
+  constructor(inputProps: GPUTerrainRuggednessProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'elevation',
+      'output',
+      'terrainRuggednessAlgorithm',
+      'edgeMode'
+    ]);
+    const id = captured.id ?? 'terrain-ruggedness';
+    this.id = id;
+    const {grid, elevation, cellCount: pixelCount} = captureTerrainWindow(id, captured);
+    const output = captureConstructionFields(captured.output, [
+      'topographicPositionIndex',
+      'terrainRuggednessIndex',
+      'roughness',
+      'validity'
+    ]);
+    validateTerrainWindowOutput(id, output);
+    const props = Object.freeze({...captured, grid, elevation, output});
     this.props = props;
-    const {id} = this;
-    const {output} = props;
     const {width, height} = props.grid;
-    const pixelCount = validateRasterGrid(id, props.grid);
-    if (
-      !output.topographicPositionIndex &&
-      !output.terrainRuggednessIndex &&
-      !output.roughness &&
-      !output.validity
-    ) {
-      throw new Error(`${id} requires at least one output`);
-    }
     for (const [name, view] of [
       ['topographicPositionIndex', output.topographicPositionIndex],
       ['terrainRuggednessIndex', output.terrainRuggednessIndex],
@@ -162,7 +173,7 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
       output.roughness,
       output.validity
     ]);
-    const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
+    const source = getTerrainWindowElevation(graph, id, props);
     const bindings: WGSLKernelBinding[] = [
       {name: 'elevation', view: source.band.storage.values, type: 'f32', access: 'read'},
       {

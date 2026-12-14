@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUMatMul,
-  GPUReduction,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUMatMul, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateGPUStorageBindingByteLength,

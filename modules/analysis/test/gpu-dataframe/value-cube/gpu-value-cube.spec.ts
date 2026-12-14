@@ -225,7 +225,7 @@ it('UDF-06 per-bin scale retains two independent occupied singleton bins', async
 });
 
 it('W2-03 production cube publication retains signed exact totals at count 16777217', async () => {
-  const {createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {createTransientView} = await import('@luma.gl/graph/api');
   const {createWGSLKernelNode} = await import(
     '../../../src/analysis-core/kernels/wgsl-kernel-nodes'
   );

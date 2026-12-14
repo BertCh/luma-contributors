@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUAdaptiveSpMV,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUAdaptiveSpMV} from '@luma.gl/graph/gpu-primitives';
 import {validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,

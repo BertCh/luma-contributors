@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {RequireRasterOutput} from '../raster-zonal-statistics/raster-required-output';
 import {
   validateRasterProducerCompleteness,
@@ -15,20 +20,20 @@ import {
   resolveGPUSecondarySpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/index';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSortedSegmentSumNodes} from '../../analysis-core/kernels/sorted-segment-sums';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getStorageBindingElementLimit,
   getGraphOutputViews,
@@ -37,7 +42,11 @@ import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateRasterGrid, validateRasterParameters} from '../raster-band-utils';
+import {
+  snapshotRasterGrid,
+  validateRasterGrid,
+  validateRasterParameters
+} from '../raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH,
@@ -189,8 +198,31 @@ export class GPURasterJoin implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPURasterJoinProps;
 
-  constructor(props: GPURasterJoinProps) {
-    this.id = props.id ?? 'raster-join';
+  constructor(inputProps: GPURasterJoinProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-join', {
+      spatialContext: snapshotConstructionSpatialContext,
+      zonesSpatialContext: snapshotConstructionSpatialContext,
+      grid: snapshotRasterGrid,
+      parameters: true,
+      points: true,
+      values: true,
+      zones: true,
+      producerOverflow: true,
+      boundary: true,
+      zoneCount: true,
+      output: {
+        counts: true,
+        sums: true,
+        boundaryCounts: true,
+        unassignedBoundaryCount: true,
+        outsideCount: true,
+        pointZones: true,
+        pointBoundaryMask: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['incomplete'])
+      }
+    });
+    this.id = id;
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
       coordinateSpaces: ['planar', 'longitude-latitude'],
       metrics: ['none', 'native'],
@@ -204,7 +236,6 @@ export class GPURasterJoin implements GPUCommandNodeProducer {
       GPU_LINEAR_EDGE_MODELS
     );
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     if (

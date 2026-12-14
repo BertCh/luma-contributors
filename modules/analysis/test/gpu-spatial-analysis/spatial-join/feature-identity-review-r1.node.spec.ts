@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUBufferSelection} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
@@ -15,8 +19,8 @@ import type {BufferSelectionOperationProps} from '../../../src/gpu-spatial-analy
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const common = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 function fixture() {
   const device = createNullWebGPUDevice(),
     graph = new GPUCommandGraph(device);
@@ -30,7 +34,7 @@ function fixture() {
       createTransientView(graph, `chunk-${serial++}`, format, length)
     );
     const stride = format === 'float32x2' ? 2 : 1;
-    const Constructor = foreign ? common.GraphVectorView : GraphVectorView;
+    const Constructor = foreign ? common.GPUGraphVectorView : GraphVectorView;
     return new Constructor({
       id: `vector-${serial++}`,
       name: 'chunks',

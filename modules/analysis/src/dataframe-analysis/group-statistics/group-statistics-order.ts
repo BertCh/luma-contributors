@@ -4,13 +4,17 @@
 
 import {
   createTransientView,
+  type GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {
+  GPUGroupAggregation,
   GPUScan,
   GPUSort,
-  GPUUint32Gather,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUUint32Gather
+} from '@luma.gl/graph/gpu-primitives';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createGroupStatisticsKernelNode} from './group-statistics-kernel';
 import {ORDERED_KEY_WGSL} from '../../analysis-core/kernels/cell-key-wgsl';
 import {
@@ -192,8 +196,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
 
   // 3. Modes and unique counts from runs of equal values.
   const wantsMode = Boolean(output.modes);
-  const wantsUnique = Boolean(output.uniqueCount);
-  if (!wantsMode && !wantsUnique) {
+  if (!wantsMode && !output.uniqueCount) {
     return nodes;
   }
   const heads = u32('run-heads');
@@ -218,43 +221,50 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
   heads[headsOffset + index] = select(0u, 1u, isHead);`
     })
   );
-  const uniqueCounts = u32('unique-counts', capacity);
-  const maximumLengths = wantsMode ? u32('maximum-run-lengths', capacity) : undefined;
-  const modeRuns = wantsMode ? u32('mode-runs', capacity) : undefined;
-  nodes.push(
-    createGroupStatisticsKernelNode<Parameters>(graph, {
-      id: `${id}-run-clear`,
-      operation,
-      variant: 'run-clear',
-      bindings: [
-        writeBinding('uniqueCounts', uniqueCounts),
-        ...(maximumLengths ? [writeBinding('maximumLengths', maximumLengths)] : []),
-        ...(modeRuns ? [writeBinding('modeRuns', modeRuns)] : [])
-      ],
-      invocationCount: capacity,
-      body: `uniqueCounts[uniqueCountsOffset + index] = 0u;
-  ${maximumLengths ? 'maximumLengths[maximumLengthsOffset + index] = 0u;' : ''}
-  ${modeRuns ? 'modeRuns[modeRunsOffset + index] = 0xffffffffu;' : ''}`
-    })
-  );
-  if (!wantsMode) {
+  // Private counts keep caller outputs untouched until finish-unique, even when callers
+  // schedule reads of a disjoint range of the output buffer after run-clear.
+  const uniqueCounts = output.uniqueCount ? u32('unique-counts', capacity) : undefined;
+  if (!wantsMode && uniqueCounts) {
+    // positionGroups already uses dense output indices, with dropped rows marked GROUP_NONE.
+    // The head mask includes exactly one row per distinct finite value in a retained group.
+    const passes = new GPUGroupAggregation({
+      id: `${id}-run`,
+      operation: 'count',
+      keys: structure.positionGroups,
+      mask: heads,
+      output: uniqueCounts
+    }).getCommandNodes(graph);
+    // One packed chunk gives one clear and one accumulation. Keep graph dependency IDs
+    // stable and retain the primitive's workload bounds, including padded invocations.
+    validateRequirement(id, passes.length === 2, 'packed run count requires exactly two passes');
+    for (const [index, pass] of passes.entries()) {
+      const variant = index === 0 ? 'run-clear' : 'count-runs';
+      nodes.push({
+        ...pass,
+        id: `${id}-${variant}`,
+        workload: {...pass.workload, operation, variant}
+      });
+    }
+  } else if (output.modes) {
+    // When mode is requested, count the heads during the required run-length reduction.
+    const maximumLengths = u32('maximum-run-lengths', capacity);
+    const modeRuns = u32('mode-runs', capacity);
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
-        id: `${id}-count-runs`,
+        id: `${id}-run-clear`,
         operation,
-        variant: 'count-runs',
+        variant: 'run-clear',
         bindings: [
-          readBinding('heads', heads),
-          readBinding('positionGroups', structure.positionGroups),
-          atomicBinding('uniqueCounts', uniqueCounts)
+          ...(uniqueCounts ? [writeBinding('uniqueCounts', uniqueCounts)] : []),
+          writeBinding('maximumLengths', maximumLengths),
+          writeBinding('modeRuns', modeRuns)
         ],
-        invocationCount: rowCount,
-        body: `if (heads[headsOffset + index] != 0u) {
-    atomicAdd(&uniqueCounts[uniqueCountsOffset + positionGroups[positionGroupsOffset + index]], 1u);
-  }`
+        invocationCount: capacity,
+        body: `${uniqueCounts ? 'uniqueCounts[uniqueCountsOffset + index] = 0u;' : ''}
+  maximumLengths[maximumLengthsOffset + index] = 0u;
+  modeRuns[modeRunsOffset + index] = 0xffffffffu;`
       })
     );
-  } else if (maximumLengths && modeRuns) {
     const runIndices = u32('run-indices');
     nodes.push(
       ...new GPUScan({
@@ -307,7 +317,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
         bindings: [
           ...runBindings(),
           atomicBinding('maximumLengths', maximumLengths),
-          ...(wantsUnique ? [atomicBinding('uniqueCounts', uniqueCounts)] : [])
+          ...(uniqueCounts ? [atomicBinding('uniqueCounts', uniqueCounts)] : [])
         ],
         invocationCount: rowCount,
         declarations: runDeclarations,
@@ -316,7 +326,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
   }
   ${runLengthSource}
   atomicMax(&maximumLengths[maximumLengthsOffset + group], runLength);
-  ${wantsUnique ? 'atomicAdd(&uniqueCounts[uniqueCountsOffset + group], 1u);' : ''}`
+  ${uniqueCounts ? 'atomicAdd(&uniqueCounts[uniqueCountsOffset + group], 1u);' : ''}`
       })
     );
     // Ties in length resolve to the smallest run, which holds the smallest value.
@@ -351,7 +361,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
           readBinding('modeRuns', modeRuns),
           readBinding('runStarts', runStarts),
           readBinding('sortedKeys', sortedKeys),
-          writeBinding('modesOut', output.modes!, 'f32')
+          writeBinding('modesOut', output.modes, 'f32')
         ],
         invocationCount: capacity,
         declarations: ORDERED_KEY_WGSL,
@@ -365,7 +375,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
       })
     );
   }
-  if (output.uniqueCount) {
+  if (output.uniqueCount && uniqueCounts) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-finish-unique`,

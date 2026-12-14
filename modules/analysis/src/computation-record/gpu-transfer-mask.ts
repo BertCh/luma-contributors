@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import type {Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource,
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '../analysis-core/kernels/analysis-dispatch';
+import {
   getViewBinding,
   getViewElementOffset,
-  validatePackedUint32View,
   type GPUCommandGraph,
   type GPUCommandGraphKernelMetadata,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUComputationRecorder} from './computation-recorder';
 import {createGPUKernelAnnotation} from './create-kernel-annotation';
 import {validateOption} from '../analysis-core/kernels/gpu-contributor-utils';
@@ -87,7 +89,7 @@ export class GPUTransferMask implements GPUCommandNodeProducer {
           });
     this.props = Object.freeze({...snapshot, mode, relation});
     for (const [name, view] of Object.entries(this.getBindings())) {
-      validatePackedUint32View(view, `${id} ${name}`);
+      validateAnalysisIndexView(view, `${id} ${name}`);
       if (name !== 'targetMask' && view.buffer === target.buffer) {
         throw new Error(`${id} target must use separate storage from source and relation`);
       }
@@ -128,7 +130,7 @@ export class GPUTransferMask implements GPUCommandNodeProducer {
       const bindings = phase === 'clear' ? {targetMask: target} : allBindings;
       const entries = Object.entries(bindings);
       const elementCount = phase === 'clear' ? target.length : source.length;
-      const dispatch = getBoundedDispatchLayout(
+      const dispatch = planAnalysisDispatch(
         id,
         elementCount,
         TRANSFER_WORKGROUP_SIZE,
@@ -165,7 +167,7 @@ fn main(
   @builtin(local_invocation_index) localInvocationIndex: u32,
   @builtin(workgroup_id) workgroupId: vec3<u32>
 ) {
-  ${getBoundedInvocationIndexSource(dispatch, TRANSFER_WORKGROUP_SIZE)}
+  ${getAnalysisIndexWGSL(dispatch, TRANSFER_WORKGROUP_SIZE)}
   if (index >= ${elementCount}u) { return; }
   ${body}
 }`;
@@ -186,7 +188,8 @@ fn main(
         source: shaderSource
       }) satisfies GPUCommandGraphKernelMetadata;
       const nodeId = `${id}-${phase}`;
-      const node = createGPUComputeCommandNode<Parameters>({
+      const node = {
+        type: 'compute',
         id: nodeId,
         kernel: kernelDescription,
         ...(phase === 'scatter' && {dependsOn: [`${id}-clear`]}),
@@ -221,7 +224,7 @@ fn main(
             destroy: () => kernel.destroy()
           };
         }
-      });
+      } satisfies GPUCommandGraphComputeNode<Parameters>;
       if (recorder) {
         recordNodeAnnotations.push(() =>
           recorder.recordNode(

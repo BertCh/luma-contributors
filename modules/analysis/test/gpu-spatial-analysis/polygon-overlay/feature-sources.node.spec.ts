@@ -5,7 +5,7 @@
 import {Buffer} from '@luma.gl/core';
 import {GPUPolygonOverlay} from '../../../src/gpu-spatial-analysis/polygon-overlay/gpu-polygon-overlay';
 import {GPUBufferSurface} from '../../../src/gpu-spatial-analysis/polygon-buffer/gpu-buffer-surface';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {createOverlayFeatureSourceNodes} from '../../../src/gpu-spatial-analysis/polygon-overlay/overlay-feature-sources';
 import {

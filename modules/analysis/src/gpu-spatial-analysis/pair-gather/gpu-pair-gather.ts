@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUVisibilityWorkflow,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
+import {GPUReduction, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -727,40 +727,32 @@ const NO_FEATURE: u32 = ${NO_FEATURE}u;`,
       })
     );
 
-    // Stage 3: columns, copied as raw words by one local kernel for both formats. The published
-    // gather would write 0 instead of NaN for an unmatched float32 row.
-    const columnNode = (name: string, column: GPUPairGatherColumn, rows: GraphDataView<'uint32'>) =>
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-${name}`,
-        operation: OPERATION,
-        variant: 'column',
-        bindings: [
-          {name: 'rowsIn', view: rows, type: 'u32', access: 'read'},
-          {name: 'sourceIn', view: column.source as GraphDataView, type: 'u32', access: 'read'},
-          {
-            name: 'columnOut',
-            view: column.output as GraphDataView,
-            type: 'u32',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: capacity,
-        declarations: `const NO_ROW: u32 = ${GPU_PAIR_GATHER_NO_ROW}u;
-const SOURCE_LENGTH: u32 = ${column.source.length}u;
-const FILL: u32 = ${column.source.format === 'float32' ? '0x7fc00000u' : '0xffffffffu'};`,
-        body: `let row = rowsIn[rowsInOffset + index];
-  var value = FILL;
-  if (row != NO_ROW && row < SOURCE_LENGTH) {
-    value = sourceIn[sourceInOffset + row];
-  }
-  columnOut[columnOutOffset + index] = value;`
-      });
-    (props.leftColumns ?? []).forEach((column, index) =>
-      nodes.push(columnNode(`left-column-${index}`, column, output.leftRows))
-    );
-    (props.rightColumns ?? []).forEach((column, index) =>
-      nodes.push(columnNode(`right-column-${index}`, column, output.rightRows))
-    );
+    // Stage 3: copy scalar attributes as raw words. A float gather would replace missing
+    // rows with zero. Word views keep NaN payloads and allow a distinct quiet-NaN fill.
+    const words = (view: GPUPairGatherColumn['source']) =>
+      view.format === 'uint32'
+        ? view
+        : graph.createDataView(view.buffer, {
+            format: 'uint32',
+            length: view.length,
+            byteOffset: view.byteOffset
+          });
+    for (const [side, columns, indices] of [
+      ['left', props.leftColumns, output.leftRows],
+      ['right', props.rightColumns, output.rightRows]
+    ] as const) {
+      for (const [index, column] of (columns ?? []).entries()) {
+        const gather = new GPUUint32Gather({
+          id: `${id}-${side}-column-${index}`,
+          source: words(column.source),
+          indices,
+          output: words(column.output),
+          invalidValue: column.source.format === 'float32' ? 0x7fc00000 : GPU_PAIR_GATHER_NO_ROW
+        });
+        nodes.push(...gather.getCommandNodes(graph));
+      }
+    }
+    // Slot columns need the live matched count, independently of the output row IDs.
     (props.slotColumns ?? []).forEach((column, index) => {
       const slotBindings: WGSLKernelBinding[] = [
         {name: 'matchedIn', view: matched, type: 'u32', access: 'read'},

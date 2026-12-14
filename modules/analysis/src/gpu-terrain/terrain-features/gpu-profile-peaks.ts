@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
-  GPUCompaction,
-  doGraphDataViewsOverlap,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -26,7 +30,7 @@ import {
 } from '../../analysis-core/kernels/iteration-gate/index';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -324,8 +328,37 @@ export class GPUProfilePeaks implements GPUCommandNodeProducer {
   /** Compile-time cap on suppression rounds. */
   readonly maximumSuppressionIterations: number;
 
-  constructor(props: GPUProfilePeaksProps) {
-    this.id = props.id ?? 'profile-peaks';
+  constructor(inputProps: GPUProfilePeaksProps) {
+    const {id, props} = captureContributorProps(inputProps, 'profile-peaks', {
+      values: true,
+      validity: true,
+      offsets: true,
+      parameters: true,
+      window: true,
+      minimumSide: true,
+      suppressionRadius: true,
+      wrap: true,
+      maximumSuppressionIterations: true,
+      output: {
+        prominence: true,
+        refinedIndex: true,
+        refinedValue: true,
+        peakMask: true,
+        peaks: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.peaks.status'
+            )
+        },
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['converged', 'iterationLimitReached'])
+      }
+    });
+    this.id = id;
     this.props = props;
     this.minimumSide = props.minimumSide ?? 4;
     this.suppressionRadius = props.suppressionRadius ?? Math.max(2, Math.round(props.window / 4));
@@ -333,7 +366,6 @@ export class GPUProfilePeaks implements GPUCommandNodeProducer {
     this.maximumSuppressionIterations =
       props.maximumSuppressionIterations ??
       GPU_PROFILE_PEAKS_DEFAULT_MAXIMUM_SUPPRESSION_ITERATIONS;
-    const {id} = this;
     const {output} = props;
     const converged = output.status?.converged;
     const iterationLimitReached = output.status?.iterationLimitReached;
@@ -424,7 +456,7 @@ export class GPUProfilePeaks implements GPUCommandNodeProducer {
             output.peakMask,
             converged,
             iterationLimitReached
-          ].some(view => view && doGraphDataViewsOverlap(view, candidate)),
+          ].some(view => view && analysisViewsOverlap(view, candidate)),
         'output.peaks.status.candidateOverflow must not overlap other outputs'
       );
     }

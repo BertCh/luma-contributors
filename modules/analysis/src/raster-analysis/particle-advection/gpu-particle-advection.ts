@@ -6,17 +6,19 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
-  validatePackedUint32View,
-  validatePackedView,
+  validateAnalysisIndexView,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -201,34 +203,38 @@ export class GPUParticleAdvection implements GPUCommandNodeProducer {
         throw new Error(`${id} ${name} must be an integer in [1, 65535]`);
       }
     }
-    validatePackedView(props.velocities, ['float32x2'], `${id} velocities`);
+    validateSinglePackedView(props.velocities, ['float32x2'], `${id} velocities`);
     if (props.velocities.length !== fieldWidth * fieldHeight) {
       throw new Error(`${id} velocities must have fieldWidth * fieldHeight rows`);
     }
-    validatePackedView(props.parameters, ['float32'], `${id} parameters`);
+    validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     if (props.parameters.length < GPU_PARTICLE_ADVECTION_PARAMETER_LENGTH) {
       throw new Error(
         `${id} parameters must contain ${GPU_PARTICLE_ADVECTION_PARAMETER_LENGTH} float32 rows`
       );
     }
-    validatePackedUint32View(props.uint32Parameters, `${id} uint32Parameters`);
+    validateAnalysisIndexView(props.uint32Parameters, `${id} uint32Parameters`);
     if (props.uint32Parameters.length < GPU_PARTICLE_ADVECTION_UINT32_PARAMETER_LENGTH) {
       throw new Error(
         `${id} uint32Parameters must contain ${GPU_PARTICLE_ADVECTION_UINT32_PARAMETER_LENGTH} uint32 rows`
       );
     }
-    validatePackedView(state.positions, ['float32x2'], `${id} state.positions`);
+    validateSinglePackedView(state.positions, ['float32x2'], `${id} state.positions`);
     const particleCount = state.positions.length;
     if (particleCount < 1) {
       throw new Error(`${id} needs at least one particle`);
     }
-    validatePackedUint32View(state.ages, `${id} state.ages`);
-    validatePackedUint32View(state.generations, `${id} state.generations`);
+    validateAnalysisIndexView(state.ages, `${id} state.ages`);
+    validateAnalysisIndexView(state.generations, `${id} state.generations`);
     if (output.previousPositions) {
-      validatePackedView(output.previousPositions, ['float32x2'], `${id} output.previousPositions`);
+      validateSinglePackedView(
+        output.previousPositions,
+        ['float32x2'],
+        `${id} output.previousPositions`
+      );
     }
     if (output.speeds) {
-      validatePackedView(output.speeds, ['float32'], `${id} output.speeds`);
+      validateSinglePackedView(output.speeds, ['float32'], `${id} output.speeds`);
     }
     for (const [name, view] of [
       ['state.ages', state.ages],
@@ -244,7 +250,7 @@ export class GPUParticleAdvection implements GPUCommandNodeProducer {
       if (!Number.isInteger(trails.length) || trails.length < 1) {
         throw new Error(`${id} output.trails.length must be a positive integer`);
       }
-      validatePackedView(trails.positions, ['float32x2'], `${id} output.trails.positions`);
+      validateSinglePackedView(trails.positions, ['float32x2'], `${id} output.trails.positions`);
       if (trails.positions.length !== particleCount * trails.length) {
         throw new Error(
           `${id} output.trails.positions must have particleCount * trails.length rows`

@@ -143,7 +143,7 @@ import {
   type GPURasterMetadata,
   type GPURasterScalarFormat
 } from '@luma.gl/graph/gpu-raster';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE} from '../../gpu-raster/neural-cellular-automaton/neural-cellular-automaton-kernel-audit';
 import {RASTER_QUALITY_MASK_AUDIT_CASES} from '../../gpu-raster/quality-mask/raster-quality-mask-kernel-audit';
 import {RASTER_DIFFUSION_AUDIT_CASES} from '../../gpu-raster/raster-diffusion/raster-diffusion-kernel-audit';

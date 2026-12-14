@@ -5,9 +5,9 @@ import {Buffer, type CommandEncoder} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/contracts/network-topology';
 import {createPreparedGeometrySnapshot} from '../../../src/gpu-spatial-analysis/spatial-join/prepared-geometry-snapshot';

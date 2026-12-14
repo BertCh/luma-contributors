@@ -11,7 +11,7 @@ import {
   type CPURestrictedRegimeKernel
 } from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-restricted-regime-regression-operation';
 import {ROBUST_RESTRICTION_FIXTURE as fixture} from './robust-restriction-fixture';
-import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURestrictedRegimeRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-restricted-regime-regression';
 import {GPURestrictedRegimeRegressionOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-restricted-regime-regression-operation';

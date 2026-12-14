@@ -10,13 +10,12 @@ import {
 } from '../trajectory-analysis/trajectory-binding-validation';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   captureConstructionFields,
   captureWritableStatusFields,

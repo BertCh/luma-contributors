@@ -5,10 +5,10 @@
 import type {
   GPUCommandGraph,
   GPUCommandGraphNodeCondition,
-  GPUCommandNode,
-  GraphBufferUse,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferUse as GraphBufferUse,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -308,15 +308,15 @@ const ENDPOINT_IMPORTANCE: u32 = ${LINE_ENDPOINT_IMPORTANCE_BITS}u;`,
 /**
  * Returns the four gated nodes of one level-synchronous Douglas-Peucker round:
  *
- * 1. `reset`: every undecided row clears its interval's best key and best row;
+ * 1. `reset`: the first interior row clears its interval's best key and best row;
  * 2. `distance`: every undecided row measures its distance to the interval chord and raises the
  *    interval's best key with `atomicMax` on the f32 bits (non-negative, so bit order is value
  *    order);
  * 3. `argmax`: rows whose key equals the maximum lower the interval's best row with `atomicMin`, so
  *    ties go to the smallest row;
  * 4. `split`: the winner is decided with importance `min(distance, min(importance[a], importance[b]))`,
- *    which is the importance of the split that created the interval; other rows move to the half
- *    that holds them and raise the "rows remain" flag. An interval whose maximum distance is 0 is
+ *    which is the importance of the split that created the interval. The winner flags remaining
+ *    rows, which move to their respective halves. An interval whose maximum distance is 0 is
  *    decided at once with importance 0: every descendant would be clamped to 0 anyway.
  *
  * @internal
@@ -513,11 +513,11 @@ fn finishInterval(first: u32, last: u32) {
   if (!(leftAnchor < index && index < rightAnchor)) {
     return;
   }
+  if (index != leftAnchor + 1u) {
+    return;
+  }
   if (rightAnchor - leftAnchor - 1u <= FINISH_SPAN_LIMIT) {
-    // The first interior row finishes the whole interval; its siblings have nothing to reset.
-    if (index == leftAnchor + 1u) {
-      finishInterval(leftAnchor, rightAnchor);
-    }
+    finishInterval(leftAnchor, rightAnchor);
     return;
   }
   atomicStore(&bestKeys[bestKeysOffset + leftAnchor], 0u);
@@ -529,6 +529,9 @@ fn finishInterval(first: u32, last: u32) {
           variant: 'importance-reset',
           bindings: [...anchors, bestKeys, bestRows],
           body: `${UNDECIDED_WGSL('index')}
+  if (index != leftAnchor + 1u) {
+    return;
+  }
   atomicStore(&bestKeys[bestKeysOffset + leftAnchor], 0u);
   atomicStore(&bestRows[bestRowsOffset + leftAnchor], 0xffffffffu);`
         });
@@ -622,6 +625,10 @@ fn finishInterval(first: u32, last: u32) {
       importance[importanceOffset + rightAnchor]
     );
     importance[importanceOffset + index] = min(distanceKeys[distanceKeysOffset + index], parentImportance);
+    // Each open interval contains exactly the undecided rows between its anchors.
+    if (rightAnchor - leftAnchor > 2u) {
+      atomicStore(&status[statusOffset], 1u);
+    }
     leftAnchors[leftAnchorsOffset + index] = index;
     rightAnchors[rightAnchorsOffset + index] = index;
     return;
@@ -630,8 +637,7 @@ fn finishInterval(first: u32, last: u32) {
     rightAnchors[rightAnchorsOffset + index] = splitRow;
   } else {
     leftAnchors[leftAnchorsOffset + index] = splitRow;
-  }
-  atomicStore(&status[statusOffset], 1u);`
+  }`
     })
   ];
 }

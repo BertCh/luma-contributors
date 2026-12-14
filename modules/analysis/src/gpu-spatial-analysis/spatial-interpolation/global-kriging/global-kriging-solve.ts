@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUAdaptiveSpMV,
-  GPUJacobiPCG,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUAdaptiveSpMV, GPUJacobiPCG, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 
 export type GlobalKrigingSolveAudit = {

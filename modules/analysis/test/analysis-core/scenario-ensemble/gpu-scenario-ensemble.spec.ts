@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {
-  GPUCommandGraph,
-  createGPUCopyCommandNode,
-  type GPUCommandGraphComputeExecutable
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUCommandGraphComputeExecutable} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -500,7 +497,8 @@ it('attempts the remaining model releases and keeps a failed release available f
     maximumModelCommandNodes: 3,
     addModelNodes: context => [
       ...fixture.props.addModelNodes(context),
-      createGPUCopyCommandNode({
+      {
+        type: 'copy',
         id: 'cleanup-first',
         compile: () => ({
           encode: () => {},
@@ -509,8 +507,9 @@ it('attempts the remaining model releases and keeps a failed release available f
             if (attempts.length === 1) throw new Error('transient cleanup failure');
           }
         })
-      }),
-      createGPUCopyCommandNode({
+      } satisfies GPUCommandGraphCopyNode,
+      {
+        type: 'copy',
         id: 'cleanup-second',
         dependsOn: ['cleanup-first'],
         compile: () => ({
@@ -519,7 +518,7 @@ it('attempts the remaining model releases and keeps a failed release available f
             attempts.push('second');
           }
         })
-      })
+      } satisfies GPUCommandGraphCopyNode
     ]
   });
   try {

@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUAdaptiveSpMV,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUAdaptiveSpMV, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import type {GPUSpatialContext} from '../../../analysis-core/contracts/spatial-context';
 import {getBoundsReductionNodes} from '../../../analysis-core/graph-support/bounds-reduction';
 import {getPackedPredictionAccessors} from '../../../analysis-core/kernels/gpu-prediction-utils';

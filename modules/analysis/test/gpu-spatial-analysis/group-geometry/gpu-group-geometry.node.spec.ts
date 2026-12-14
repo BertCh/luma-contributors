@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUGroupGeometry} from '../../../src/gpu-spatial-analysis/group-geometry/gpu-group-geometry';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

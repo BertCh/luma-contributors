@@ -3,7 +3,7 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {runInNewContext} from 'node:vm';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, expectTypeOf, it, vi} from 'vitest';
 import {
   defineGPUSpatialParameterSchema,
@@ -483,6 +483,16 @@ describe('word-oriented helpers', () => {
       expect(() => getWGSLKernelBinding('words', narrow)).toThrow(/format/);
       const strided = graph.createDataView(buffer, {format: 'uint32', length: 2, byteStride: 8});
       expect(() => getWGSLKernelBinding('words', strided)).toThrow(/packed/);
+      const padded = graph.createDataView(buffer, {
+        format: 'float32x3',
+        length: 2,
+        rowByteLength: 16
+      });
+      expect(() => getWGSLKernelBinding('words', padded)).toThrow(
+        /packed float32x3 stride \(12 bytes\)/
+      );
+      const packed = graph.createDataView(buffer, {format: 'float32x3', length: 2});
+      expect(getWGSLKernelBinding('words', packed).type).toBe('f32');
       const fill = {id: 'fill', operation: 'fill', type: 'u32' as const, value: '0u'};
       expect(() => createFillNode(graph, {...fill, view: narrow})).toThrow(/format/);
       expect(() => createFillNode(graph, {...fill, view: strided})).toThrow(/packed/);

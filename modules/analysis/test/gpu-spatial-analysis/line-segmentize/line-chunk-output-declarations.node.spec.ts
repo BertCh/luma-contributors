@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {afterAll, expect, it} from 'vitest';
 import {describeOutputs} from '@luma-contributors/analysis/catalog';
 import {GPULineChunk} from '../../../src/gpu-spatial-analysis/line-segmentize/gpu-line-chunk';

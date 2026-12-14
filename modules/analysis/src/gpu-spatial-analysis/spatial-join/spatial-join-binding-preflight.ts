@@ -5,9 +5,9 @@
 import {
   getViewBindingRange,
   type GPUCommandGraph,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {

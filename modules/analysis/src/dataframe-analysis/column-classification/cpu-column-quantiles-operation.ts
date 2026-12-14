@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -135,7 +136,7 @@ export function computeColumnQuantilesOnCPU(
 }
 
 /** CPU twin; drops the GPU radix slot and float32 rank limits. */
-export class CPUColumnQuantilesOperation extends GPUCPUOperation {
+export class CPUColumnQuantilesOperation extends CPUAnalysisOperation {
   constructor(inputProps: ColumnQuantilesOperationProps) {
     const {props, inputs, outputs} = getColumnQuantilesOperationPorts(inputProps);
     const id = props.id ?? 'column-quantiles';
@@ -144,12 +145,7 @@ export class CPUColumnQuantilesOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const values = getCPUOperationFloat32Rows(id, inputs, 'values');
         if (values.length !== props.rowCount)

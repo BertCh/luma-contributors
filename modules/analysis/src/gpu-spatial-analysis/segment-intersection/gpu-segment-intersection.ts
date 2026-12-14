@@ -5,13 +5,13 @@ import {validateGPUMultipartGeometryPort} from '../../analysis-core/contracts/po
 
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -238,7 +238,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
               ['ringOffsets', geometry.ringOffsets] as const
             ];
       for (const [offsetName, view] of offsetViews) {
-        validatePackedUint32View(view, `${id} ${name}.${offsetName}`);
+        validateAnalysisIndexView(view, `${id} ${name}.${offsetName}`);
         if (view.length < 1) {
           throw new Error(`${id} ${name}.${offsetName} requires a terminal entry`);
         }
@@ -266,8 +266,8 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
       this.leafCapacity >= this.rightSlotCount || pairs.status.candidateOverflow !== undefined,
       'output.pairs.status.candidateOverflow is required when leafCapacity is below the right segment slot count'
     );
-    validatePackedUint32View(pairs.leftRows, `${id} pairs.leftRows`);
-    validatePackedUint32View(pairs.rightRows, `${id} pairs.rightRows`);
+    validateAnalysisIndexView(pairs.leftRows, `${id} pairs.leftRows`);
+    validateAnalysisIndexView(pairs.rightRows, `${id} pairs.rightRows`);
     this.pairCapacity = pairs.leftRows.length;
     if (this.pairCapacity < 1 || pairs.rightRows.length !== this.pairCapacity) {
       throw new Error(`${id} pairs.leftRows and pairs.rightRows must have equal nonzero length`);
@@ -280,7 +280,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
       ['status.uncertainCount', props.output.status?.uncertainCount]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
         if (view.length < 1) {
           throw new Error(`${id} ${name} must contain one uint32 row`);
         }
@@ -294,7 +294,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
       ['rightRings', props.output.rightRings]
     ] as const) {
       if (view) {
-        validatePackedUint32View(view, `${id} ${name}`);
+        validateAnalysisIndexView(view, `${id} ${name}`);
         if (view.length !== this.pairCapacity) {
           throw new Error(`${id} ${name} length must equal the pair capacity`);
         }

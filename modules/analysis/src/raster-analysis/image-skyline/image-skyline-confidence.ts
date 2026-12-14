@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {createTransientView, GPUSort, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPUImageSkylineOutput} from './gpu-image-skyline';
 import {
   SKYLINE_FLAG_SPIKES,

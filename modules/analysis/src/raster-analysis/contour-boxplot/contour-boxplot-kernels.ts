@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUMatMul,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUMatMul} from '@luma.gl/graph/gpu-primitives';
 import {fp64arithmetic} from '@luma.gl/shaders';
 import {
   createFillNode,

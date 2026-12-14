@@ -5,7 +5,7 @@
 import type {
   GPUCommandGraphNodePublication,
   GPUCommandGraphNodeWorkloadEstimate
-} from '@luma.gl/graph/gpu-graph';
+} from '@luma.gl/graph/api';
 import type {GPUComputationByteAccounting} from './byte-ledger/index';
 
 /**

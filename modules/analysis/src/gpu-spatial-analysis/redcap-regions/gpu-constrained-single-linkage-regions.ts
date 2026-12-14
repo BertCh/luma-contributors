@@ -13,12 +13,12 @@ import {validateRegionalizationWeightsCompleteness} from '../spatial-regionaliza
 import {getGraphOutputViews} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {createMaskedWeakComponentNodes} from '../../analysis-core/kernels/masked-weak-components';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

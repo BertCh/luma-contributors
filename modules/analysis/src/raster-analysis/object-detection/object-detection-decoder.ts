@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUSort, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GET_ORDERED_KEY_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   GPUNeuralDeformableConvolution,

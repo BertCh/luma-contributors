@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {GPULonLatPolygonPreparation} from '../../../src/gpu-spatial-analysis/lon-lat-polygons/index';
 import {TileFeatureMergePlan} from '../../../src/geospatial-analysis/index';
 import {GPUTileFeatureMerge} from '../../../src/gpu-spatial-analysis/index';

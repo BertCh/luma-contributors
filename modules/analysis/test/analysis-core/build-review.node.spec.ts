@@ -22,7 +22,7 @@ import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it} from 'vitest';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const MODULES = ['analysis', 'lenses', 'kepler'];
+const MODULES = ['analysis', 'acoustics', 'lenses'];
 const directories: string[] = [];
 
 function write(directory: string, file: string, contents: string) {

@@ -4,7 +4,8 @@
 
 import {snapshotRegressionOperationProps} from './regression-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -450,7 +451,7 @@ export function computeSpatialErrorMaximumLikelihoodOnCPU(
 }
 
 /** CPU whole-CSR operation; GPU-only size/search limits are dropped, with identical graph ports. */
-export class CPUSpatialErrorMaximumLikelihoodOperation extends GPUCPUOperation {
+export class CPUSpatialErrorMaximumLikelihoodOperation extends CPUAnalysisOperation {
   constructor(props: SpatialErrorMaximumLikelihoodOperationProps) {
     props = snapshotRegressionOperationProps(props);
     validateCompleteRegressionWeights(
@@ -470,12 +471,7 @@ export class CPUSpatialErrorMaximumLikelihoodOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

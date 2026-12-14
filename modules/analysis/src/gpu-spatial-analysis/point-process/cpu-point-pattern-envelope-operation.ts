@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {getPointPatternRejectionBudget} from './point-pattern-rejection-budget';
 import {
   getPointPatternDyadicInteger,
@@ -278,7 +279,7 @@ export function computePointPatternEnvelopeOnCPU(
 }
 
 /** CPU twin, without GPU-only curve-size or comparison-budget limits. */
-export class CPUPointPatternEnvelopeOperation extends GPUCPUOperation {
+export class CPUPointPatternEnvelopeOperation extends CPUAnalysisOperation {
   constructor(props: PointPatternEnvelopeOperationProps) {
     props = snapshotEnvelopeConstruction(props);
     const operation = new GPUPointPatternEnvelopeOperation(props);
@@ -295,12 +296,7 @@ export class CPUPointPatternEnvelopeOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const observed = getCPUOperationFloat32Rows(id, inputs, 'observed');
         if (observed.length !== props.curveRowCount)

@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {ComputePipeline} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {createGPULocalSpatialFrame} from '../../../src/analysis-core/contracts/spatial-frame';
 import {GPUPoissonDiskSampleOperation} from '../../../src/gpu-spatial-analysis/poisson-disk-sample/gpu-poisson-disk-sample-operation';

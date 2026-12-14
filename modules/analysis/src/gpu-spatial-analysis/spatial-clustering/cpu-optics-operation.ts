@@ -5,7 +5,7 @@
 // Xi extraction adapts gpu-optics-xi.ts, derived from scikit-learn 1.7.2 _xi_cluster.
 // Original BSD notice and disclaimer are reproduced in optics-xi-license.txt beside this file.
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -395,7 +395,7 @@ function computeOPTICSXiExtraction(
 }
 
 /** CPU twin; the visit budget binds, while GPU scheduling/candidate capacities do not apply. */
-export class CPUOPTICSOperation extends GPUCPUOperation {
+export class CPUOPTICSOperation extends CPUAnalysisOperation {
   constructor(inputProps: OPTICSOperationProps) {
     const props = snapshotOPTICSOperationProps(inputProps);
     const id = props.id ?? 'optics';
@@ -425,25 +425,25 @@ export class CPUOPTICSOperation extends GPUCPUOperation {
       id,
       inputs: {positions: props.positions, ...(props.times ? {times: props.times} : {})},
       outputs: {
-        [output.ordering]: gpuGraph.vector('uint32', shape),
-        [output.coreDistances]: gpuGraph.vector('float32', shape),
-        [output.reachability]: gpuGraph.vector('float32', shape),
-        [output.predecessors]: gpuGraph.vector('uint32', shape),
-        [output.labels]: gpuGraph.vector('uint32', shape),
+        [output.ordering]: {type: 'vector', format: 'uint32', ...shape},
+        [output.coreDistances]: {type: 'vector', format: 'float32', ...shape},
+        [output.reachability]: {type: 'vector', format: 'float32', ...shape},
+        [output.predecessors]: {type: 'vector', format: 'uint32', ...shape},
+        [output.labels]: {type: 'vector', format: 'uint32', ...shape},
         ...(output.clusterIntervals
-          ? {[output.clusterIntervals]: gpuGraph.vector('uint32x2', shape)}
+          ? {[output.clusterIntervals]: {type: 'vector', format: 'uint32x2', ...shape}}
           : {}),
         ...(output.clusterSummary
-          ? {[output.clusterSummary]: gpuGraph.vector('uint32', {length: 2})}
+          ? {[output.clusterSummary]: {type: 'vector', format: 'uint32', length: 2}}
           : {}),
         ...Object.fromEntries(
           OPTICS_NAMED_STATUS_FIELDS.filter(name => output.ports?.status[name]).map(name => [
             output.ports!.status[name]!,
-            gpuGraph.vector('uint32', {length: 1})
+            {type: 'vector', format: 'uint32', length: 1}
           ])
         ),
         ...(output.ports?.status.candidateOverflow
-          ? {[output.ports.status.candidateOverflow]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[output.ports.status.candidateOverflow]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Binding, type BindingDeclaration, type TextureView} from '@luma.gl/core';
-import {getPlatformInfo, Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type Binding, type BindingDeclaration} from '@luma.gl/core/api';
+import {getPlatformInfo, Kernel} from '@luma.gl/graph/api';
 import {
   fp64,
   fp64arithmetic,
@@ -13,22 +14,23 @@ import {
 } from '@luma.gl/shaders';
 import {maskWGSLComments} from '@luma.gl/shaders/wgsl';
 import {
-  createGPUComputeCommandNode,
   createTransientView,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewBindingRange,
   getViewElementOffset,
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
+  type GPUCommandGraphEncodeContext,
   type GPUCommandGraphGPUIndirectCondition,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView,
-  type GraphResourceUse,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphResourceUse,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
+import {getAnalysisWordLayout} from './analysis-word-layout';
+import {planAnalysisDispatch, type AnalysisDispatch} from './analysis-dispatch';
 import {createContributorTransientView} from './contributor-transient-view';
 import {validateKernelNamespace} from './kernel-namespace';
 import type {GPUCompactOutput} from './gpu-contributor-types';
@@ -88,9 +90,9 @@ export function createWGSLActiveCountDispatch<Parameters>(
   ) {
     throw new Error(`${props.operation}: invalid active-count dispatch topology`);
   }
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
-    Math.max(props.maximumItemCount * invocationsPerItem + additionalInvocationCount, 1),
+    props.maximumItemCount * invocationsPerItem + additionalInvocationCount,
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
@@ -198,9 +200,9 @@ export function createWGSLDispatchGate<Parameters>(
   const {id} = props;
   const maximumWorkgroupsPerDimension = graph.device.limits.maxComputeWorkgroupsPerDimension;
   const layouts = props.shapes.map(([invocationCount, workgroupSize]) =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       props.operation,
-      Math.max(invocationCount, 1),
+      invocationCount,
       workgroupSize ?? getAutomaticWGSLKernelWorkgroupSize(invocationCount),
       maximumWorkgroupsPerDimension
     )
@@ -375,6 +377,47 @@ export function createWGSLKernelNode<Parameters>(
   return buildWGSLKernelNode(graph, description, preflightWGSLKernelNode(graph, description));
 }
 
+/**
+ * An inner kernel of a composite command never passes through graph.add. Encode its gate
+ * directly with Kernel.dispatchIndirect and expose the argument view to the outer scheduler.
+ * Keep the gate in the recorded kernel description for inspection. @internal
+ */
+export function createEmbeddedWGSLKernelNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: WGSLKernelProps<Parameters>
+): GPUCommandNode<Parameters> {
+  const {condition} = props;
+  if (!condition) return createWGSLKernelNode(graph, props);
+  validateRequirement(
+    props.id,
+    condition.source === 'gpu',
+    'embedded condition must be GPU-driven'
+  );
+  const byteOffset = condition.byteOffset ?? 0;
+  validateRequirement(
+    props.id,
+    byteOffset % Uint32Array.BYTES_PER_ELEMENT === 0,
+    'condition.byteOffset must be a multiple of 4'
+  );
+  validateRequirement(
+    props.id,
+    (condition.buffer.usage & Buffer.INDIRECT) !== 0,
+    'condition.buffer must include Buffer.INDIRECT usage'
+  );
+  const indirect = graph.createDataView(condition.buffer, {
+    format: 'uint32',
+    length: 3,
+    byteOffset
+  });
+  const description = captureWGSLKernelDescription(props);
+  return buildWGSLKernelNode(
+    graph,
+    description,
+    preflightWGSLKernelNode(graph, description),
+    indirect
+  );
+}
+
 function captureWGSLKernelDescription<Parameters>(
   props: WGSLKernelProps<Parameters>
 ): Readonly<WGSLKernelProps<Parameters>> {
@@ -419,7 +462,11 @@ export function preflightWGSLKernelNode<Parameters>(
     | 'workgroupSize'
     | 'guardIndex'
   >
-) {
+): {
+  textures: readonly WGSLKernelTextureBinding[];
+  workgroupSize: number;
+  layout: AnalysisDispatch;
+} {
   validateKernelNamespace(props.id, props.bindings, props.textures ?? [], [
     'main',
     'INVOCATION_COUNT',
@@ -477,9 +524,9 @@ export function preflightWGSLKernelNode<Parameters>(
         `more than the device limit of ${sampledTextureLimit}`
     );
   }
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
-    Math.max(props.invocationCount, 1),
+    props.invocationCount,
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
@@ -504,7 +551,8 @@ function buildWGSLKernelNode<Parameters>(
   {
     workgroupSize,
     layout
-  }: Pick<ReturnType<typeof preflightWGSLKernelNode>, 'workgroupSize' | 'layout'>
+  }: Pick<ReturnType<typeof preflightWGSLKernelNode>, 'workgroupSize' | 'layout'>,
+  indirect?: GraphDataView<'uint32'>
 ): GPUCommandNode<Parameters> {
   const textures = description.textures ?? [];
   const storageDeclarations = description.bindings
@@ -587,7 +635,7 @@ fn main(
     bindings: Object.freeze(shaderBindings),
     source: kernelSource
   });
-  const resources: GraphResourceUse[] = description.bindings.map(binding => ({
+  const resources: GPUGraphResourceUse[] = description.bindings.map(binding => ({
     buffer: binding.view,
     usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
   }));
@@ -595,6 +643,7 @@ fn main(
     ...textures.map(binding => ({texture: binding.texture, usage: 'sampled' as const}))
   );
   resources.push(...(description.extraResources ?? []).map(resource => ({...resource})));
+  if (indirect) resources.push({buffer: indirect, usage: 'indirect'});
   let readByteLength = 0;
   let writeByteLength = 0;
   for (const binding of description.bindings) {
@@ -611,10 +660,11 @@ fn main(
     workgroupSize,
     layout
   };
-  const node = createGPUComputeCommandNode<Parameters>({
+  const node = {
+    type: 'compute',
     id: description.id,
     resources,
-    condition: description.condition,
+    condition: indirect ? undefined : description.condition,
     kernel: kernelDescription,
     workload: {
       operation: description.operation,
@@ -645,36 +695,18 @@ fn main(
           compileRecordedKernel
         );
       }
-      // The binding record is rebuilt only when a resolved buffer or texture view changes. That
-      // saves the JavaScript allocation of the `getViewBinding` records on every encode, nothing
-      // more: `Kernel.dispatch` passes the bindings to `ComputePass.setBindings`, which asks the
-      // bind-group factory without cache keys, so WebGPU creates a new bind group on every
-      // dispatch whatever the identity of these objects (luma.gl 10.0.0-alpha.13).
-      let resolvedBuffers: Buffer[] = [];
-      let resolvedTextureViews: TextureView[] = [];
-      let resolvedBindings: Record<string, Binding> = {};
+      const resolveBindings = createKernelBindingResolver(description.bindings, textures);
       return {
-        encode: ({computePass, getBuffer, getTextureView}) => {
-          const nextBuffers = description.bindings.map(binding => getBuffer(binding.view));
-          const nextTextureViews = textures.map(binding => getTextureView(binding.texture));
-          const bindingsChanged =
-            nextBuffers.some((buffer, index) => buffer !== resolvedBuffers[index]) ||
-            nextTextureViews.some((view, index) => view !== resolvedTextureViews[index]);
-          if (
-            bindingsChanged ||
-            nextBuffers.length !== resolvedBuffers.length ||
-            nextTextureViews.length !== resolvedTextureViews.length
-          ) {
-            resolvedBuffers = nextBuffers;
-            resolvedTextureViews = nextTextureViews;
-            resolvedBindings = {};
-            for (const [index, binding] of description.bindings.entries()) {
-              const buffer = nextBuffers[index]!;
-              resolvedBindings[binding.name] = getViewBinding(binding.view, () => buffer);
-            }
-            for (const [index, binding] of textures.entries()) {
-              resolvedBindings[binding.name] = nextTextureViews[index]!;
-            }
+        encode: context => {
+          const {computePass, getBuffer} = context;
+          const resolvedBindings = resolveBindings(context);
+          if (indirect) {
+            kernel.dispatchIndirect(computePass, {
+              bindings: resolvedBindings,
+              indirectBuffer: getBuffer(indirect),
+              indirectOffset: indirect.byteOffset
+            });
+            return;
           }
           kernel.dispatch(computePass, {
             bindings: resolvedBindings,
@@ -686,11 +718,54 @@ fn main(
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
   // One WeakMap lookup when the graph records nothing. When it does, the entry references only
   // values the node's compile and encode closures already hold.
   WGSL_KERNEL_NODE_RECORDS.get(graph)?.set(description.id, recordEntry);
   return node;
+}
+
+/**
+ * Resolve the captured bindings once per encode, copying the JavaScript record only on a
+ * rebind. Publish the new record after all resolutions succeed so an interrupted encode can
+ * be retried. The graph still owns the resources and the device owns bind-group creation.
+ * @internal
+ */
+export function createKernelBindingResolver(
+  bindings: readonly WGSLKernelBinding[],
+  textures: readonly WGSLKernelTextureBinding[],
+  fixedBindings: Record<string, Binding> = {}
+): (
+  context: Pick<GPUCommandGraphEncodeContext<unknown>, 'getBuffer' | 'getTextureView'>
+) => Record<string, Binding> {
+  let resolved = fixedBindings;
+  // The storage order is fixed at declaration. Compare by slot so the stable path
+  // needs no dynamic property lookups or temporary resource arrays.
+  let buffers: Buffer[] = [];
+  return ({getBuffer, getTextureView}) => {
+    let next = resolved;
+    let nextBuffers = buffers;
+    for (let index = 0; index < bindings.length; index++) {
+      const {name, view} = bindings[index];
+      const buffer = getBuffer(view);
+      if (buffers[index] === buffer) continue;
+      if (next === resolved) {
+        next = {...resolved};
+        nextBuffers = buffers.slice();
+      }
+      nextBuffers[index] = buffer;
+      next[name] = getViewBinding(view, () => buffer);
+    }
+    for (const {name, texture} of textures) {
+      const textureView = getTextureView(texture);
+      if (resolved[name] === textureView) continue;
+      if (next === resolved) next = {...resolved};
+      next[name] = textureView;
+    }
+    buffers = nextBuffers;
+    resolved = next;
+    return resolved;
+  };
 }
 
 /** Name of the published double-single arithmetic module and of its uniform block. */
@@ -1049,17 +1124,19 @@ export function getWGSLKernelBinding(
 
 /** Checks layouts that the scalar-component binding and fill helpers can address. */
 function validateWGSLKernelWordView(id: string, view: GraphDataView): 'u32' | 'i32' | 'f32' {
+  const layout = getAnalysisWordLayout(view.format);
   validateRequirement(
     id,
-    /^(?:float32|uint32|sint32)(?:x[234])?$/.test(view.format),
+    layout !== undefined,
     'view format must be a 32-bit scalar or vector of two to four components'
   );
-  validateSinglePackedView(view, [view.format], `${id} view`);
-  return view.format.startsWith('uint32')
-    ? 'u32'
-    : view.format.startsWith('sint32')
-      ? 'i32'
-      : 'f32';
+  validateSinglePackedView(view, [layout.format], `${id} view`);
+  validateRequirement(
+    id,
+    view.rowByteLength === layout.packedByteStride,
+    `view rowByteLength must equal the packed ${layout.format} stride (${layout.packedByteStride} bytes)`
+  );
+  return layout.scalarType;
 }
 
 /** Formats a JS number as a WGSL `f32` literal. */
@@ -1296,7 +1373,8 @@ export function createFillNode<Parameters>(
   const componentCount = props.componentCount ?? fullComponentCount;
   validateCapacity(props.id, 'componentCount', componentCount, 0, fullComponentCount);
   if (componentCount === 0) {
-    return createGPUComputeCommandNode<Parameters>({
+    return {
+      type: 'compute',
       id: props.id,
       resources: [],
       workload: {
@@ -1309,7 +1387,7 @@ export function createFillNode<Parameters>(
         writeByteLength: 0
       },
       compile: () => ({encode: () => {}})
-    });
+    } satisfies GPUCommandGraphComputeNode<Parameters>;
   }
   return createWGSLKernelNode<Parameters>(graph, {
     id: props.id,

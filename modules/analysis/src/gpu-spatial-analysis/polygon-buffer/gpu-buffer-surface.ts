@@ -16,13 +16,13 @@ import {
 import {validateOverlayFeatureSourceOutput} from '../polygon-overlay/overlay-feature-sources';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {CONVEX_BUFFER_INSET_WGSL} from './convex-buffer-inset-wgsl';
@@ -59,7 +59,7 @@ import {
 } from '../polygon-overlay/index';
 import type {GPUPolygonOverlayFillRule} from '../polygon-overlay/gpu-polygon-overlay';
 import {getGPUSnapRoundedNodingMaximumVertexCount} from '../geometry-topology/gpu-snap-rounded-noding';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -335,7 +335,7 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
       throw new Error(`${id} geometry.positions must not be empty`);
     }
     if (geometry.kind === 'lines') {
-      validatePackedUint32View(geometry.lineOffsets, `${id} geometry.lineOffsets`);
+      validateAnalysisIndexView(geometry.lineOffsets, `${id} geometry.lineOffsets`);
       if (geometry.lineOffsets.length < 2) {
         throw new Error(`${id} lineOffsets must contain at least two entries`);
       }
@@ -345,7 +345,7 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
         ['polygonOffsets', geometry.polygonOffsets],
         ['ringOffsets', geometry.ringOffsets]
       ] as const) {
-        validatePackedUint32View(view, `${id} geometry.${name}`);
+        validateAnalysisIndexView(view, `${id} geometry.${name}`);
         if (view.length < 2) {
           throw new Error(`${id} geometry.${name} must contain at least two entries`);
         }

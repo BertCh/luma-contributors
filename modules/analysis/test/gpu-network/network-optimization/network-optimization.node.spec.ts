@@ -6,8 +6,8 @@ import {expect, it} from 'vitest';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import type {VertexFormat} from '@luma.gl/core';
 import {WgslReflect} from 'wgsl_reflect';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';

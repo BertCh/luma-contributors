@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPU_STUDY_WINDOW_FLAG_ORIENTATION_UNCERTAIN,
   GPU_STUDY_WINDOW_SUMMARY,

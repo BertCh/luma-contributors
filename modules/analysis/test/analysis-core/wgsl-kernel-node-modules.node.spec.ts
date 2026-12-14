@@ -8,7 +8,7 @@
 // integer-controlled fp64 variant, and rejects what it cannot bind.
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {fp64, fp64arithmetic, type ShaderModule} from '@luma.gl/shaders';
 import {describe, expect, test} from 'vitest';
 import {

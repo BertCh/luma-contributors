@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import type {GPULineGeometryFields} from '../../analysis-core/contracts/index';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,

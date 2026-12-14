@@ -10,7 +10,7 @@ import {
   type GPUBuildingStructureGeometry
 } from './building-structures';
 import {validateProvidedRecipeViews} from '../landscape-ecology/urban-landscape-recipe-validation';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSharedPathsOutput} from '../line-clip/gpu-shared-paths';
 import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
 import type {GPUPolygonOverlayOutput} from '../polygon-overlay/index';

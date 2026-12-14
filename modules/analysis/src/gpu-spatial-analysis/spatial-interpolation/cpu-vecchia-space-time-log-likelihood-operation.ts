@@ -8,7 +8,8 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 
 import {snapshotVecchiaSpaceTimeLogLikelihoodOperationProps} from './interpolation-operation-snapshots';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -68,7 +69,7 @@ export function computeVecchiaSpaceTimeLogLikelihoodOnCPU(
 }
 
 /** CPU twin; GPU-only neighborhood capacity is dropped. Counts and contexts are compile-time. */
-export class CPUVecchiaSpaceTimeLogLikelihoodOperation extends GPUCPUOperation {
+export class CPUVecchiaSpaceTimeLogLikelihoodOperation extends CPUAnalysisOperation {
   constructor(props: VecchiaSpaceTimeLogLikelihoodOperationProps) {
     props = snapshotVecchiaLossProps(props, snapshotVecchiaSpaceTimeLogLikelihoodOperationProps);
     const id = props.id ?? 'vecchia-space-time-log-likelihood';
@@ -78,12 +79,7 @@ export class CPUVecchiaSpaceTimeLogLikelihoodOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         validateRequirement(

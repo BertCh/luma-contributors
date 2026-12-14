@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, GPUGridIndex, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
@@ -161,16 +162,16 @@ export function getFloat32GridCoordinate(
   return Math.min(Math.trunc(Math.fround(fraction * Math.fround(size))), size - 1);
 }
 
-/** Extract the public coordinate helper from a reader shader, including its overflow guard. */
+/** Extract the shared analysis coordinate helper from a reader shader, including its overflow guard. */
 export function getGridCoordinateFunction(source: string): string {
-  const start = source.indexOf('fn getCoordinate(');
-  if (start < 0) throw new Error('Reader shader has no getCoordinate');
+  const start = source.indexOf('fn getAnalysisGridCoordinate(');
+  if (start < 0) throw new Error('Reader shader has no getAnalysisGridCoordinate');
   let depth = 0;
   for (let index = source.indexOf('{', start); index < source.length; index++) {
     if (source[index] === '{') depth++;
     if (source[index] === '}' && --depth === 0) return source.slice(start, index + 1);
   }
-  throw new Error('Unterminated reader getCoordinate');
+  throw new Error('Unterminated reader getAnalysisGridCoordinate');
 }
 
 /** Real reader kernels plus a published index over the same uploaded point(s). No device acquisition. */
@@ -341,7 +342,7 @@ export function createGridCoordinateFixture(
 
 export const GRID_PROBE_COMPLETED = 0x51a7e001;
 
-/** Probe the public helper with uploaded positions, literal bounds and flow's active dimensions. */
+/** Probe the shared analysis helper with uploaded positions, literal bounds and flow's active dimensions. */
 export function createGridCoordinateReaderProbe(
   fixture: ReturnType<typeof createGridCoordinateFixture>,
   testCase: GridCoordinateCase,
@@ -371,7 +372,7 @@ const DOMAIN_MINIMUM: f32 = ${getWGSLFloatLiteral(testCase.minimum)};
 const DOMAIN_MAXIMUM: f32 = ${getWGSLFloatLiteral(testCase.maximum)};
 const GRID_COLUMNS: u32 = ${testCase.size}u;`,
     body: `let columns = ${fixture.activeGridSize ? `clamp(activeGridSize[activeGridSizeOffset], 1u, ${testCase.size + 1}u)` : 'GRID_COLUMNS'};
-  coordinate[coordinateOffset] = getCoordinate(positions[positionsOffset], DOMAIN_MINIMUM, DOMAIN_MAXIMUM, columns);
+  coordinate[coordinateOffset] = getAnalysisGridCoordinate(positions[positionsOffset], DOMAIN_MINIMUM, DOMAIN_MAXIMUM, columns);
   coordinate[coordinateOffset + 1u] = ${GRID_PROBE_COMPLETED}u;`
   });
 }
@@ -404,7 +405,7 @@ export function createRuntimeGridCoordinateDiagnostic(
     body: `let minimum = parameters[parametersOffset + 1u];
   let maximum = parameters[parametersOffset + 2u];
   let scale = max(abs(minimum), abs(maximum));
-  probeResults[probeResultsOffset] = getCoordinate(parameters[parametersOffset], minimum, maximum, u32(parameters[parametersOffset + 3u]));
+  probeResults[probeResultsOffset] = getAnalysisGridCoordinate(parameters[parametersOffset], minimum, maximum, u32(parameters[parametersOffset + 3u]));
   probeResults[probeResultsOffset + 1u] = ${GRID_PROBE_COMPLETED}u;
   probeResults[probeResultsOffset + 2u] = bitcast<u32>(minimum / scale);
   probeResults[probeResultsOffset + 3u] = bitcast<u32>(maximum / scale);

@@ -15,7 +15,7 @@ import {
   type GPURasterCellSizeMode
 } from '../../../src/analysis-core/contracts/raster-grid';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {RecipeTestFixture} from '../recipes/recipe-harness';
 import {expectUniformShearEdgeSlots} from './raster-resistance-shear.test-utils';

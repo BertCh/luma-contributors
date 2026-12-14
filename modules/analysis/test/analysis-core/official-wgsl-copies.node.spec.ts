@@ -11,7 +11,7 @@ import {expectGridCoordinateReaderSource} from '../utils/grid-coordinate-pins.te
 
 // Math correctness review, luma-official-02. AGENTS.md forbids copied luma.gl source. A few kernels
 // still hold a private copy of a WGSL function that published luma.gl does not export. The five
-// grid readers now interpolate the public export; their generated-source pins remain below.
+// grid readers now interpolate the shared analysis helper; their generated-source pins remain below.
 // Each remaining copy is a registered
 // workaround (`dev-docs/upstream-workarounds.md`, section 2) and needs a pin: a spec that compares
 // the copy with the text of the official kernel, so a luma.gl upgrade that changes one side fails a
@@ -229,10 +229,10 @@ describe('private copies of official WGSL', () => {
       'gpu-network/flow-aggregation/flow-aggregation-kernels.ts',
       'gpu-network/flow-aggregation/flow-aggregation-grid-coordinate-pin.node.spec.ts'
     ]
-  ] as const)('%s uses the upstream grid export without a second getCoordinate and retains its standalone pin', (reader, localFile, pinSpec) => {
+  ] as const)('%s uses the shared analysis coordinate helper without a second definition and retains its standalone pin', (reader, localFile, pinSpec) => {
     const source = readRepositoryFile(`modules/analysis/src/${localFile}`);
-    expect(source).toContain('${GPU_GRID_COORDINATE_WGSL}');
-    expect(source).not.toMatch(/\bfn\s+getCoordinate\s*\(/);
+    expect(source).toContain('${ANALYSIS_GRID_COORDINATE_WGSL}');
+    expect(source).not.toMatch(/\bfn\s+getAnalysisGridCoordinate\s*\(/);
     expect(readRepositoryFile(`modules/analysis/test/${pinSpec}`)).toContain(
       `testGridCoordinateReader('${reader}')`
     );

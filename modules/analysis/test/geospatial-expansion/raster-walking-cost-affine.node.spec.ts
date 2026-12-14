@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   computeRasterWalkingCostOnCPU,
@@ -211,6 +211,15 @@ it.each([
     const contributor = createWalkingContributor(props, graph);
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
+    expect(nodes[0].id).toBe('walking-prepare');
+    const calibrated = new GPURasterWalkingCost({
+      ...contributor.props,
+      id: 'calibrated',
+      elevation: {...contributor.props.elevation, scale: 2},
+      friction: {...contributor.props.friction, noDataValue: -1}
+    });
+    expect(calibrated.estimatedCommandNodeCount).toBe(nodes.length + 2);
+    expect(calibrated.getCommandNodes(graph)).toHaveLength(nodes.length + 2);
     const sources = getParsedKernelSources(nodes);
     for (const {source} of sources.getConfigurations('walking-prepare')) {
       expect(getStorageBindingCount(source)).toBe(7);

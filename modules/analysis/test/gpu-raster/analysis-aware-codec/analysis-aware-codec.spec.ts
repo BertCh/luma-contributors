@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {
@@ -1011,7 +1010,8 @@ it('selects on the maximum of three statistics and accounts for each independent
             ? inputs['decodedComplete']
             : undefined;
         return [
-          createGPUCopyCommandNode({
+          {
+            type: 'copy',
             id: `${id}-copy`,
             resources: [
               {buffer: values, usage: 'copy-source'},
@@ -1028,7 +1028,7 @@ it('selects on the maximum of three statistics and accounts for each independent
                 });
               }
             })
-          }),
+          },
           createWGSLKernelNode(graph, {
             id: `${id}-status`,
             operation: 'AnalysisAwareCodecFixtureTask',

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getColumnSumNodes} from '../../../src/gpu-spatial-analysis/permutation-inference/permutation-inference-kernels';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

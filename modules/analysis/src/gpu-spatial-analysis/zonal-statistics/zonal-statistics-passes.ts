@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createAnalysisScratchVector} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  createTransientVectorView,
   createTransientView,
-  GPUReduction,
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding,
@@ -143,7 +143,7 @@ export function createTransientFloat32Rows<Parameters>(
   template: GraphDataView<'float32'> | GraphVectorView<'float32'>
 ): GraphDataView<'float32'> | GraphVectorView<'float32'> {
   return isGraphVectorView(template)
-    ? createTransientVectorView(graph, id, template)
+    ? createAnalysisScratchVector(graph, id, template)
     : createTransientView(graph, id, 'float32', template.length);
 }
 

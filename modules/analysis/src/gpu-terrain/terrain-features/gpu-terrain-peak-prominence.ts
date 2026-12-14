@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -92,8 +95,13 @@ export class GPUTerrainPeakProminence implements GPUCommandNodeProducer {
   /** Validated construction properties. */
   readonly props: GPUTerrainPeakProminenceProps;
 
-  constructor(props: GPUTerrainPeakProminenceProps) {
-    this.id = props.id ?? 'terrain-peak-prominence';
+  constructor(inputProps: GPUTerrainPeakProminenceProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-peak-prominence', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      output: {prominence: true, keySaddle: true, parentPeak: true}
+    });
+    this.id = id;
     this.props = props;
     const count = validateRasterGrid(this.id, props.grid);
     for (const [name, view, format] of [

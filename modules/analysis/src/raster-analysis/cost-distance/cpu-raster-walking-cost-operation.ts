@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterGrid,
@@ -256,7 +256,7 @@ function validateWalkingOptions(id: string, options: CPURasterWalkingCostOptions
 }
 
 /** CPU directed walking cost with binding caller budgets and no GPU command-node cap. */
-export class CPURasterWalkingCostOperation extends GPUCPUOperation {
+export class CPURasterWalkingCostOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterWalkingCostOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -332,12 +332,12 @@ export class CPURasterWalkingCostOperation extends GPUCPUOperation {
         parameters: props.parameters
       },
       outputs: {
-        [props.output.costs]: gpuGraph.vector('float32', {length}),
-        [props.output.validity]: gpuGraph.vector('uint32', {length}),
+        [props.output.costs]: {type: 'vector', format: 'float32', length},
+        [props.output.validity]: {type: 'vector', format: 'uint32', length},
         ...Object.fromEntries(
           Object.values(props.output.status)
             .filter(value => value !== undefined)
-            .map(value => [value, gpuGraph.vector('uint32', {length: 1})])
+            .map(value => [value, {type: 'vector', format: 'uint32', length: 1}])
         )
       },
       execute({inputs}) {

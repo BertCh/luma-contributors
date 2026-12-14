@@ -10,11 +10,11 @@ import {snapshotInterpolationConstructionProps} from './interpolation-constructi
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphVectorView,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphVectorView as GraphVectorView,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,

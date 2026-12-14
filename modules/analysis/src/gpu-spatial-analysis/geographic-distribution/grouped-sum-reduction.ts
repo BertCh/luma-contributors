@@ -7,10 +7,10 @@ import {
   createTransientView,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,

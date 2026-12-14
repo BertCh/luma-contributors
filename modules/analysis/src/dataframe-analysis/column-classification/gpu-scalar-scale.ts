@@ -5,10 +5,10 @@
 import {createClassificationKernelNode as createWGSLKernelNode} from './classification-kernel-node';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   validateCommandNodeBudget,
@@ -69,7 +69,7 @@ export type GPUScalarScaleProps<
  * Linear and signed sqrt extrapolate; log accepts positive OR negative same-sign domains.
  * There is no log floor or implicit domain clamp. Uint32 sources are supported only for
  * point mode, with codes at most 2^24; larger codes are invalid before conversion. `identity`
- * implements Kepler's fixed linear scale with range=domain, including a constant domain.
+ * implements a fixed linear scale with range=domain, including a constant domain.
  * Its optional invert control reverses that GPU-derived range, matching native fixed-height
  * inversion (domain[0]+domain[1]-value, not negation); a constant domain remains constant.
  * `point` matches d3 scalePoint's default padding=0 and align=0.5, using the supplied ordinal

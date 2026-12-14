@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {computeLongitudeDelta} from '../../../src/analysis-core/kernels/cpu-geodesic';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -268,22 +268,26 @@ it('validates both operation contracts at construction and CPU context/options',
     expect(() => new Operation(props)).not.toThrow();
     expect(() => new Operation({...props, pairCount: 0})).toThrow(/^pair-check/);
     expect(() => new Operation({...props, output: {distances: 'origins'}})).toThrow(/^pair-check/);
+    expect(() => new Operation({...props, output: {}})).toThrow(/^pair-check.*output/);
+    expect(() => new Operation({...props, spatialContext: undefined as never})).toThrow(
+      /^pair-check/
+    );
+    expect(() => new Operation({...props, maximumIterations: 0})).toThrow(
+      /^pair-check.*maximumIterations/
+    );
+    expect(
+      () =>
+        new Operation({
+          ...props,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        })
+    ).toThrow(/^pair-check.*converged/);
+    expect(
+      () =>
+        new Operation({
+          ...props,
+          spatialContext: {coordinateSpace: 'planar', metric: 'native'}
+        })
+    ).toThrow(/^pair-check/);
   }
-  expect(() => new CPUGeodesicPairsOperation({...props, maximumIterations: 0})).toThrow(
-    /^pair-check.*maximumIterations/
-  );
-  expect(
-    () =>
-      new CPUGeodesicPairsOperation({
-        ...props,
-        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-      })
-  ).toThrow(/^pair-check.*converged/);
-  expect(
-    () =>
-      new CPUGeodesicPairsOperation({
-        ...props,
-        spatialContext: {coordinateSpace: 'planar', metric: 'native'}
-      })
-  ).toThrow(/^pair-check/);
 });

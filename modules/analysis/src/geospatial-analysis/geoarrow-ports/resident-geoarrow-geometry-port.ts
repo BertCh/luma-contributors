@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {makeArrowFixedSizeListVector, makeGPUVectorFromArrow} from '@luma.gl/graph/arrow';
-import type {GPUCommandGraph, GraphBufferHandle, GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {
+  GPUCommandGraph,
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVector} from '@luma.gl/graph/api';
 import {Float32, makeVector, type Vector} from 'apache-arrow';
 import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import type {

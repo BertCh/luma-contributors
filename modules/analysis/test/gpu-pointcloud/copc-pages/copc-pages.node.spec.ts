@@ -4,7 +4,7 @@
 
 import type {COPCTileContent} from '@loaders.gl/tiles-3d/copc';
 import {makeArrowVectorFromArray} from '@luma.gl/graph/arrow';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {projectionEngine} from '@math.gl/geospatial/projection';
 import {Float64} from 'apache-arrow';
 import {expect, it} from 'vitest';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPU_WARD_MUTUAL_SELECTION_RADIX_BIN_COUNT} from '../../../src/gpu-spatial-analysis/spatial-regionalization/ward-mutual-selection';
 import {

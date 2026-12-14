@@ -7,7 +7,11 @@ import {
   getWGSLKernelNodeRecord
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createHash} from 'node:crypto';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUNetworkCostTableResult} from '@luma-contributors/analysis/gpu-network';
 import {getResourceBuffer} from '../network-resource-buffers';
 import {expect, it} from 'vitest';

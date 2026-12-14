@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS} from '../../../src/gpu-spatial-analysis/spatial-regression/geographically-weighted-regression-parameters';
 import type {GPUGeographicallyTemporallyWeightedRegressionProps} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-geographically-temporally-weighted-regression';

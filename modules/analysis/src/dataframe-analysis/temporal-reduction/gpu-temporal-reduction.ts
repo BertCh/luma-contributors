@@ -7,14 +7,14 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {
   createTransientView,
-  GPUVisibilityWorkflow,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLActiveCountDispatch,
   createWGSLKernelNode,

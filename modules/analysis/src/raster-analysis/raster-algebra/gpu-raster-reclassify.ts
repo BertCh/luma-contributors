@@ -2,21 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
 import {getGraphOutputViews as getRasterPreflightOutputViews} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createFillNode,
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getBreakSearchWGSL,
   getRasterAlgebraValueWGSL,
@@ -30,6 +32,7 @@ import {GPU_RASTER_RECLASSIFY_PARAMETER_LENGTH} from './reclassify-parameters';
 import type {RasterAlgebraAtLeastOne} from './raster-algebra-output';
 
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   getNamedRasterAlgebraInputViews,
@@ -108,10 +111,21 @@ export class GPURasterReclassify implements GPUCommandNodeProducer {
   /** Compile-time maximum break count (`breaks.length`). */
   readonly maximumBreakCount: number;
 
-  constructor(props: GPURasterReclassifyProps) {
-    this.id = props.id ?? 'raster-reclassify';
+  constructor(inputProps: GPURasterReclassifyProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-reclassify', {
+      values: captureRasterAlgebraInput,
+      grid: snapshotRasterGrid,
+      rowCount: true,
+      mask: true,
+      noDataValue: true,
+      breaks: true,
+      classValues: true,
+      parameters: true,
+      activeBreakCount: true,
+      output: {classes: true, reclassified: true, classCounts: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const inputLength = validateRasterAlgebraInput(id, 'values', props.values, props.grid);
     this.rowCount = props.rowCount ?? inputLength;

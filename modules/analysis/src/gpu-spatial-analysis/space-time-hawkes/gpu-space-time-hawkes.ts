@@ -7,13 +7,13 @@ import {createHawkesDecayProfileNodes, HAWKES_PROFILE_LENGTH} from './hawkes-dec
 import {HAWKES_DECAY_REFINEMENTS, HAWKES_LIKELIHOOD_DECREASE_SLACK} from './hawkes-finite-window';
 import {
   createTransientView,
-  GPUSort,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,

@@ -64,7 +64,6 @@ describe('analysis release package', () => {
     expect(changelog).not.toMatch(/`@luma-contributors\/analysis`\s*\(published\)/);
     expect(changelog).toContain('excludedFromRuns');
     expect(changelog).toContain('excludedFromTypecheck');
-    expect(changelog).not.toMatch(/without the \d+ kepler specs/);
   });
 
   it.each([

@@ -3,10 +3,10 @@
 
 import {
   createTransientView,
-  GPUGallopingSearch,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGallopingSearch} from '@luma.gl/graph/gpu-primitives';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 const OPERATION = 'GPURasterFractionalCategoricalStatistics';

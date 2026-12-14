@@ -8,7 +8,7 @@
 // check of delaunay-reference.ts (BigInt on the f32 inputs).
 
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {GPUDelaunayTessellation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/index';
 import {getDelaunayStepCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';

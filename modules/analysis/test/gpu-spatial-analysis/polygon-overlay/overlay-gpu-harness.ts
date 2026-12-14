@@ -7,7 +7,7 @@
 // converts it to lattice integers for exact comparison with the shapely fixtures.
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPolygonOverlay,
   type GPUPolygonOverlayFillRule,

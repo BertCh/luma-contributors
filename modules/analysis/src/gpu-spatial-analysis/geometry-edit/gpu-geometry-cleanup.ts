@@ -4,15 +4,16 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {
   GPULineGeometryFields,
@@ -322,9 +323,7 @@ export class GPUGeometryCleanup implements GPUCommandNodeProducer {
     ] as const) {
       if (scalar) {
         validateSinglePackedView(scalar, ['uint32'], `${id} output.status.${name}`);
-        if (scalar.length < 1) {
-          throw new Error(`${id} output.status.${name} must contain one uint32 row`);
-        }
+        validateViewLength(id, `output.status.${name}`, scalar, 1);
       }
     }
     validateGraphOutputsDisjointFromInputs(

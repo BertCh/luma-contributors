@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CAMERA_RANGE_QUANTISATION_WGSL} from '../../../src/analysis-core/kernels/camera-range-quantisation-wgsl';
 import {getVirtualDepthCameraTraceDeclarations} from '../../../src/gpu-terrain/virtual-depth-camera/virtual-depth-camera-kernels';

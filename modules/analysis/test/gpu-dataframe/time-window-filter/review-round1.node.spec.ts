@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
-import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {ScalarData, WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {getTimeWindowClassifyNodes} from '../../../src/dataframe-analysis/time-window-filter/time-window-classify-node';
@@ -20,8 +24,8 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 
 const foreign = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 
 for (const port of ['selection', 'outputMask', 'sourceIds', 'trackIds'] as const) {
   it(`normalizes foreign ${port} vector wrappers at upstream boundaries (B1)`, () => {
@@ -34,7 +38,7 @@ for (const port of ['selection', 'outputMask', 'sourceIds', 'trackIds'] as const
       const vector = <Format extends 'float32' | 'uint32'>(format: Format) =>
         createVectorView(`vector-${serial++}`, format, [packed(format, 2), packed(format, 3)]);
       const local = vector('uint32');
-      const foreignPort = new foreign.GraphVectorView({...local}) as GraphVectorView<'uint32'>;
+      const foreignPort = new foreign.GPUGraphVectorView({...local}) as GraphVectorView<'uint32'>;
       const props = {
         timestamps: vector('float32'),
         window: packed('float32', 8),

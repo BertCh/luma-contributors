@@ -10,16 +10,14 @@ import type {InterpolationNeighborhoodWeights} from './interpolation-neighborhoo
 
 import {snapshotInterpolationConstructionProps} from './interpolation-construction-snapshot';
 
+import {GPUFFT2D, GPUReduction, makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUFFT2D,
-  GPUReduction,
-  makeGPUFFT2DStats,
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import type {GPUApproximationStatusPort} from '../../analysis-core/contracts/status';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {

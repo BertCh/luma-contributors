@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {GPUCommandGraph, createTransientView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createNullWebGPUDevice,
@@ -188,7 +192,7 @@ it('S1 rejects zero-length slice loss and counts invalid live timestamp rows', (
     executeCommandNodesOnCPU([classify], memory);
     const rowOutput = (
       classify.resources as {
-        buffer: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
+        buffer: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
         usage: string;
       }[]
     ).find(resource => resource.usage === 'storage-read-write')!.buffer;

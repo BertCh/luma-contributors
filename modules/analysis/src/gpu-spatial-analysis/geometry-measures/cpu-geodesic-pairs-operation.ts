@@ -3,12 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EllipsoidGeodesicExact} from '@math.gl/geospatial/geodesics';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
-import {
-  validateCapacity,
-  validateRequirement
-} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {
   wrapLongitude,
@@ -24,8 +23,7 @@ import {
 } from './geodesic-kernels';
 import {GPU_RHUMB_MAX_LATITUDE} from './rhumb-wgsl';
 import {
-  GPUGeodesicPairsOperation,
-  captureGeodesicPairsOperationProps,
+  prepareGeodesicPairsOperation,
   type GeodesicPairsOperationProps
 } from './gpu-geodesic-pairs-operation';
 
@@ -401,42 +399,15 @@ export function computeGeodesicPairsOnCPU(
 }
 
 /** CPU geodesic twin; explicit inverse budgets suppress the exact solve on exhaustion. */
-export class CPUGeodesicPairsOperation extends GPUCPUOperation {
-  constructor(props: GeodesicPairsOperationProps) {
-    props = captureGeodesicPairsOperationProps(props);
-    const id = props.id ?? 'geodesic-pairs';
-    validateCapacity(id, 'pairCount', props.pairCount);
-    validateCapacity(
-      id,
-      'maximumIterations',
-      props.maximumIterations ?? 16,
-      1,
-      GPU_GEODESIC_MAXIMUM_ITERATIONS
-    );
-    const {model} = resolveGeodesicSpatialContext(id, props.spatialContext);
-    validateRequirement(
-      id,
-      Object.values(props.output).some(value => typeof value === 'string') ||
-        props.output.status?.converged !== undefined ||
-        props.output.status?.approximation !== undefined ||
-        props.output.status?.iterationLimitReached !== undefined,
-      'output requires at least one column'
-    );
-    validateRequirement(
-      id,
-      props.output.status?.converged === undefined || model === 'wgs84',
-      "output.status.converged requires metric 'ellipsoidal'"
-    );
-    const operation = new GPUGeodesicPairsOperation(props);
+export class CPUGeodesicPairsOperation extends CPUAnalysisOperation {
+  constructor(input: GeodesicPairsOperationProps) {
+    const {props, declaration} = prepareGeodesicPairsOperation(input);
+    const operation = new GPUContributorOperation(declaration);
+    const {id} = declaration;
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const origins = getCPUOperationFloat32Rows(id, inputs, 'origins', 'float32x2');
         const targets = getCPUOperationFloat32Rows(id, inputs, 'targets', 'float32x2');

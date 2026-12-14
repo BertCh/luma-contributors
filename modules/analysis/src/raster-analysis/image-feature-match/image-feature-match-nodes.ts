@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUCompaction,
-  GPUReduction,
-  GPUSort,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {GPUSimilaritySearch} from '@luma.gl/graph/gpu-vector-search';
 import {
   createWGSLKernelNode,

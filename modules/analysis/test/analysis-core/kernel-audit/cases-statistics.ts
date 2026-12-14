@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUGridIndexView} from '@luma.gl/graph/gpu-core';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUAssuncaoReisStandardization,
   GPUBYM2ConditionalMode,
@@ -1174,7 +1174,7 @@ function regionProps(
   } as GPURegionStatisticsProps;
 }
 
-function gridIndex(view: View, rows: number): GPUGridIndexView {
+function gridIndex(view: View, rows: number): GPURegionStatisticsGridIndex['index'] {
   return {
     gridSize: [64, 64],
     bounds: [0, 0, 10, 10],

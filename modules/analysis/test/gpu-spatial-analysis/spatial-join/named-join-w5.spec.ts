@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createSpatialPredicateJoinOperation} from '../../../src/gpu-spatial-analysis/spatial-join/feature-join-operation';

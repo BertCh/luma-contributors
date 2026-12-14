@@ -8,7 +8,11 @@ import {
   validateCapacity,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {GraphDataView, GraphVectorView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  GPUCommandGraph
+} from '@luma.gl/graph/api';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges,

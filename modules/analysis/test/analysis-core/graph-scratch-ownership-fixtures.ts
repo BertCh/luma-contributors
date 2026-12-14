@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getGPUSpatialCorrelogramParameterValues} from '../../src/dataframe-analysis/pair-statistics/spatial-correlogram-parameters';
 import {getGPUVariogramParameterValues} from '../../src/dataframe-analysis/pair-statistics/variogram-parameters';
 import {createTopologyOutput} from '../gpu-spatial-analysis/geometry-refinement/topology-output';

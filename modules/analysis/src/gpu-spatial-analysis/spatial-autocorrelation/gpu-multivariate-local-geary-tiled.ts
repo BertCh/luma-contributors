@@ -7,11 +7,11 @@ import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-
 
 import {
   createTransientView,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createSpatialStatisticsCollectiveNode} from '../spatial-weights/spatial-statistics-collective-node';
 import {SPATIAL_STATISTICS_COUNTS_WGSL} from '../spatial-weights/spatial-statistics-counts-wgsl';

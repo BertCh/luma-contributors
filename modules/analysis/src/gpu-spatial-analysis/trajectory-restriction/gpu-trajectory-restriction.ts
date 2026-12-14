@@ -8,13 +8,13 @@ import {
   validateTrajectoryOutputRanges,
   validateTrajectoryWritableDispatches
 } from '../trajectory-analysis/trajectory-binding-validation';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  doGraphDataViewsOverlap,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   getEffectiveMaximumGapWGSL,
   resolveGPUTrajectoryTemporalContext,
@@ -368,7 +368,7 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
     for (const [index, output] of outputs.entries()) {
       validateRequirement(
         this.id,
-        !outputs.slice(0, index).some(previous => doGraphDataViewsOverlap(previous, output)),
+        !outputs.slice(0, index).some(previous => analysisViewsOverlap(previous, output)),
         'output views must not overlap'
       );
     }

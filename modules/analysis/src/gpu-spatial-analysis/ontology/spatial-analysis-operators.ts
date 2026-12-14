@@ -10,7 +10,7 @@ import {
   LOCAL_PERMUTATION_STATUS
 } from './spatial-analysis-ontology';
 import {freezeCatalog} from './freeze-catalog';
-import {KEPLER_ANALYSIS_OPERATOR_OVERRIDES} from './kepler-analysis-catalog';
+import {SPATIAL_RECIPE_OPERATOR_OVERRIDES} from './spatial-recipes-catalog';
 import {COVERAGE_EXPANSION_OPERATOR_OVERRIDES} from './coverage-expansion-catalog';
 import {
   getGPUAnalysisOperatorKindRecord,
@@ -283,7 +283,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
     tests: `${TEST_ROOT}/spatial-clustering/space-time-hdbscan.spec.ts`,
     contract: 'GPUHDBSCANProps'
   },
-  ...KEPLER_ANALYSIS_OPERATOR_OVERRIDES,
+  ...SPATIAL_RECIPE_OPERATOR_OVERRIDES,
   ...COVERAGE_EXPANSION_OPERATOR_OVERRIDES,
   GPUTrackSimilaritySearch: {
     ...COVERAGE_EXPANSION_OPERATOR_OVERRIDES['GPUTrackSimilaritySearch'],
@@ -1116,9 +1116,16 @@ export const GPU_SPATIAL_ANALYSIS_OPERATORS: readonly GPUSpatialAnalysisOperator
   )
 );
 
-const OPERATOR_BY_NAME = new Map(
-  GPU_SPATIAL_ANALYSIS_OPERATORS.map(operator => [operator.exportName, operator])
-);
+export function getAnalysisCommandName(exportName: string): string | undefined {
+  return /^add[A-Z]/.test(exportName) ? exportName.replace(/^add(GPU)?/, 'gpu') : undefined;
+}
+
+const OPERATOR_BY_NAME = new Map<string, GPUSpatialAnalysisOperator>();
+for (const operator of GPU_SPATIAL_ANALYSIS_OPERATORS) {
+  OPERATOR_BY_NAME.set(operator.exportName, operator);
+  const command = getAnalysisCommandName(operator.exportName);
+  if (command) OPERATOR_BY_NAME.set(command, operator);
+}
 
 /** Returns one public operator descriptor. */
 export function getGPUSpatialAnalysisOperator(
@@ -1146,6 +1153,7 @@ export function queryGPUSpatialAnalysisOperators(
     if (!search) return true;
     return [
       operator.exportName,
+      getAnalysisCommandName(operator.exportName),
       operator.summary ?? '',
       operator.primaryCapability,
       ...operator.tags,

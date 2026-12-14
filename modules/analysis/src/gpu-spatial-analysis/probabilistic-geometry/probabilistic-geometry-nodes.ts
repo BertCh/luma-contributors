@@ -6,15 +6,14 @@ import {
   GPU_POINT_IN_POLYGON_CLASSIFICATION,
   GPUPairwisePointDistance,
   GPUPairwisePointInPolygon
-} from '@luma.gl/graph/geospatial';
+} from '@luma.gl/graph/gpu-geospatial';
 import {
   createTransientView,
-  GPUReduction,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {COUNTER_RANDOM_STREAM_WGSL} from '../../analysis-core/counter-random-stream/counter-random-stream-kernels';
 import {captureGraphCommandNodes} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {

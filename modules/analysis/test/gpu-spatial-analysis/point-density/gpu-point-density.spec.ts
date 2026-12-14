@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Texture, type Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, getGPUConvolutionSupport} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {getAnalysisConvolutionSupport} from '../../../src/analysis-core/kernels/analysis-spectral-limits';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPURasterTextureToBuffer} from '@luma.gl/graph/gpu-raster';
@@ -380,7 +381,7 @@ it('GPUPointDensity gives identical results for chunked positions', async () => 
 it('GPUPointDensity smooths the field with a per-frame kernel', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const support = getGPUConvolutionSupport(device, {
+  const support = getAnalysisConvolutionSupport(device, {
     width: 5,
     height: 5,
     kernelWidth: 3,
@@ -480,7 +481,7 @@ it('GPUPointDensity separable smoothing matches the dense kernel within 1e-5', a
   ];
   for (const {radius, sigma} of cases) {
     const size = 2 * radius + 1;
-    const support = getGPUConvolutionSupport(device, {
+    const support = getAnalysisConvolutionSupport(device, {
       width,
       height,
       kernelWidth: size,

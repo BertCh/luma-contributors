@@ -2,21 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
   createTransientView,
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   getViewBindingRange,
-  doGraphDataViewsOverlap,
-  GPUBVH,
-  GPUSort,
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -24,8 +24,8 @@ import {
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialJoinOutputGroups} from './spatial-join-output-validation';
 import type {GraphChunkDispatchViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {Buffer, type Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Buffer, type Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
@@ -93,7 +93,7 @@ export function validateDisjointOutputs(
   if (dispatchGroups) validateSpatialJoinOutputGroups(id, fields, dispatchGroups);
   else validateDisjointWritableViews(id, fields);
   for (const output of outputChunks) {
-    if (inputChunks.some(input => doGraphDataViewsOverlap(input, output))) {
+    if (inputChunks.some(input => analysisViewsOverlap(input, output))) {
       throw new Error(`${id} outputs must not overlap inputs or each other`);
     }
   }
@@ -1661,13 +1661,14 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   if (index >= chunkSettings[0][1]) { return; }
   ${body}
 }`;
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(1, props.invocationCount),
     SPATIAL_JOIN_CHUNK_WORKGROUP_SIZE,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     condition: props.condition,
     resources: props.bindings.map(binding => ({
@@ -1714,5 +1715,5 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

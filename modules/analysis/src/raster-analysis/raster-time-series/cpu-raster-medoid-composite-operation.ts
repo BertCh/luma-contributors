@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   getCPUOperationFloat32Rows,
@@ -111,7 +111,7 @@ export function computeRasterMedoidCompositeOnCPU(
 }
 
 /** CPU medoid twin, without the GPU's packed-mask and band-loop caps. */
-export class CPURasterMedoidCompositeOperation extends GPUCPUOperation {
+export class CPURasterMedoidCompositeOperation extends CPUAnalysisOperation {
   constructor(props: RasterMedoidCompositeOperationProps) {
     const id = props.id ?? 'raster-medoid-composite';
     validateOperationGraphNames(
@@ -132,11 +132,13 @@ export class CPURasterMedoidCompositeOperation extends GPUCPUOperation {
         ...(props.mask !== undefined ? {mask: props.mask} : {})
       },
       outputs: {
-        [props.output.composite]: gpuGraph.vector('float32', {
+        [props.output.composite]: {
+          type: 'vector',
+          format: 'float32',
           length: props.cellCount * props.bandCount
-        }),
-        [props.output.sliceIndex]: gpuGraph.vector('uint32', {length: props.cellCount}),
-        [props.output.status]: gpuGraph.vector('uint32', {length: props.cellCount})
+        },
+        [props.output.sliceIndex]: {type: 'vector', format: 'uint32', length: props.cellCount},
+        [props.output.status]: {type: 'vector', format: 'uint32', length: props.cellCount}
       },
       execute({inputs}) {
         const result = computeRasterMedoidCompositeOnCPU(

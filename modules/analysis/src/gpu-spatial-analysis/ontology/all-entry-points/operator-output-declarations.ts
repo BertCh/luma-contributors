@@ -7,9 +7,23 @@ import type {
   GPUAnalysisOutputDeclaration,
   GPUAnalysisOutputDescription
 } from '../spatial-analysis-ontology';
+import {ENVIRONMENTAL_RASTER_OPERATORS} from './environmental-raster-metadata';
+
+const environmentalRasterBands = new Map<
+  string,
+  {outputs: readonly string[]; integerOutput?: string}
+>(
+  Object.entries(ENVIRONMENTAL_RASTER_OPERATORS).map(
+    ([exportName, operator]) =>
+      [`@luma-contributors/analysis/raster-analysis:${exportName}`, operator] as const
+  )
+);
 
 /** Modes with audited output layouts; absent keys are explicitly undisclosed. */
 export const OPERATOR_OUTPUT_MODES = freezeCatalog({
+  ...Object.fromEntries(
+    Array.from(environmentalRasterBands.keys(), identity => [identity, ['default']])
+  ),
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUOrdinaryLeastSquares': ['default'],
   '@luma-contributors/analysis/raster-analysis:GPUTiledInference': ['default'],
   '@luma-contributors/analysis/gpu-spatial-analysis:GPULineChunk': ['chunk', 'substring']
@@ -63,7 +77,25 @@ export function describeOutputs(
       ...(meaning ? {meaning} : {})
     });
   };
-  if (identity.exportName === 'GPUTiledInference') {
+  const bands = environmentalRasterBands.get(key);
+  if (bands) {
+    const cellCount = size('cellCount');
+    for (const path of bands.outputs) {
+      add(path, 'float32', cellCount, 'cellCount', ['output.validity'], false, cellCount);
+    }
+    if (bands.integerOutput) {
+      add(
+        bands.integerOutput,
+        'uint32',
+        cellCount,
+        'cellCount',
+        ['output.validity'],
+        false,
+        cellCount
+      );
+    }
+    add('validity', 'uint32', cellCount, 'cellCount', [], false, cellCount);
+  } else if (identity.exportName === 'GPUTiledInference') {
     const cellCount = size('cellCount');
     // MAXIMUM_TILED_INFERENCE_CHANNEL_COUNT in tiled-inference-parameters.ts.
     const predictionChannelCount = size('predictionChannelCount', 1, 384);

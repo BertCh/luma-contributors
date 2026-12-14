@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {computeRasterFillHolesOnCPU} from '../../src/raster-analysis/raster-morphology/cpu-raster-fill-holes-operation';
 import {computeRasterReconstructionOnCPU} from '../../src/raster-analysis/raster-morphology/cpu-raster-reconstruction-operation';

@@ -4,7 +4,8 @@
 
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -537,7 +538,7 @@ export function computeVectorStraightSkeletonOnCPU(
 }
 
 /** CPU twin; maximumEvents bounds both event work and historical offset slots. */
-export class CPUVectorStraightSkeletonOperation extends GPUCPUOperation {
+export class CPUVectorStraightSkeletonOperation extends CPUAnalysisOperation {
   constructor(props: VectorStraightSkeletonOperationProps) {
     props = snapshotRefinementOperationProps(props, 'vector');
     const id = props.id ?? 'vector-straight-skeleton';
@@ -547,12 +548,7 @@ export class CPUVectorStraightSkeletonOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const polygonOffsets = getCPUOperationUint32Rows(id, inputs, 'polygonOffsets');
         if (polygonOffsets.length !== props.polygonCount + 1)

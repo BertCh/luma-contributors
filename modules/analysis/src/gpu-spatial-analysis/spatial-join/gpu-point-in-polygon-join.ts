@@ -21,13 +21,13 @@ import {validateGPURepresentationFrameCompatibility} from '../../analysis-core/r
 import {
   createTransientView,
   getViewBindingRange,
-  type GPUBVH,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {GPU_POINT_IN_POLYGON_CLASSIFICATION} from '@luma.gl/graph/geospatial';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {type GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPU_POINT_IN_POLYGON_CLASSIFICATION} from '@luma.gl/graph/gpu-geospatial';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {
   GPU_LINEAR_EDGE_MODELS,
@@ -58,7 +58,7 @@ import type {
   GPUMultipartPointGeometryPort,
   GPUPolygonGeometryPort
 } from '../../analysis-core/contracts/index';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   isGraphVectorView,
@@ -102,7 +102,7 @@ import {
   validateSpatialJoinReadWriteBindings
 } from './spatial-join-binding-preflight';
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   SPATIAL_JOIN_PAGE_QUERY_WORD_COUNT,
   planSpatialJoinCandidatePages

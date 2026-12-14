@@ -68,16 +68,21 @@ function createValidator() {
       }
     }
   };
-  const unique = (values: DataObject[], path: string): Set<unknown> => {
-    const ids = new Set<unknown>();
+  // Keep the first occurrence so diagnostics on malformed duplicate IDs resolve consistently.
+  const unique = (values: DataObject[], path: string): Map<unknown, number> => {
+    const ids = new Map<unknown, number>();
     values.forEach((value, index) => {
       strings(value, ['id'], `${path}[${index}]`);
       if (ids.has(value['id'])) issue(`${path}[${index}].id`, 'Duplicate id');
-      ids.add(value['id']);
+      else ids.set(value['id'], index);
     });
     return ids;
   };
-  const reference = (value: unknown, ids: Set<unknown>, path: string): void => {
+  const reference = (
+    value: unknown,
+    ids: Pick<ReadonlySet<unknown>, 'has'>,
+    path: string
+  ): void => {
     if (typeof value !== 'string' || !ids.has(value)) issue(path, 'Unknown reference');
   };
   return {
@@ -254,7 +259,8 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
                 `${nodePath}.bindings[${index}].bindingByteLength`,
                 'Expected a positive binding window length'
               );
-            const resource = resources?.find(candidate => candidate['id'] === binding['resource']);
+            const resourceIndex = resourceIds?.get(binding['resource']);
+            const resource = resourceIndex === undefined ? undefined : resources?.[resourceIndex];
             if (
               resource?.['bytesKind'] === 'logical' &&
               typeof resource['bytes'] === 'number' &&
@@ -330,9 +336,9 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
             try {
               if (typeof ref !== 'string') throw new Error();
               const parsed = parseGPUComputationNodeRef(ref);
-              const originIndex = graphs.findIndex(origin => origin['id'] === parsed.graph);
+              const originIndex = graphIds.get(parsed.graph);
               if (
-                originIndex < 0 ||
+                originIndex === undefined ||
                 originIndex >= graphIndex ||
                 !nodeIdsByGraph[originIndex].has(parsed.node)
               ) {
@@ -373,6 +379,10 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
         )
           issue(`${edgePath}.kind`, 'Invalid edge kind');
       });
+      const allocationLifetimes = new Map<
+        unknown,
+        {latestEnd: number; ranges: {first: number; last: number}[]}
+      >();
       resources?.forEach((resource, index) => {
         const resourcePath = `${path}.resources[${index}]`;
         strings(resource, ['kind', 'ownership'], resourcePath);
@@ -389,25 +399,27 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
           if (resource[endpoint] !== undefined)
             reference(resource[endpoint], nodeIds, `${resourcePath}.${endpoint}`);
         }
-        const first = nodes.findIndex(node => node['id'] === resource['firstNode']);
-        const last = nodes.findIndex(node => node['id'] === resource['lastNode']);
-        if (first >= 0 && last >= 0 && first > last)
-          issue(`${resourcePath}.lastNode`, 'Lifetime ends before it starts');
-        if (resource['allocation'] === undefined || resource['retained'] || first < 0 || last < 0)
+        const first = nodeIds.get(resource['firstNode']);
+        const last = nodeIds.get(resource['lastNode']);
+        if (first === undefined || last === undefined) return;
+        if (first > last) issue(`${resourcePath}.lastNode`, 'Lifetime ends before it starts');
+        const allocation = resource['allocation'];
+        if (allocation === undefined || resource['retained']) return;
+        const previous = allocationLifetimes.get(allocation);
+        if (!previous) {
+          allocationLifetimes.set(allocation, {latestEnd: last, ranges: [{first, last}]});
           return;
-        resources.slice(0, index).forEach(previous => {
-          if (previous['allocation'] !== resource['allocation'] || previous['retained']) return;
-          const previousFirst = nodes.findIndex(node => node['id'] === previous['firstNode']);
-          const previousLast = nodes.findIndex(node => node['id'] === previous['lastNode']);
-          if (
-            previousFirst >= 0 &&
-            previousLast >= 0 &&
-            first <= previousLast &&
-            previousFirst <= last
-          ) {
-            issue(`${resourcePath}.allocation`, 'Aliased resource lifetimes overlap');
+        }
+        // Ordered, disjoint reuse needs no scan. For out-of-order declarations report
+        // every intersecting pair, including resources that share an endpoint.
+        if (first <= previous.latestEnd) {
+          for (const range of previous.ranges) {
+            if (first <= range.last && range.first <= last)
+              issue(`${resourcePath}.allocation`, 'Aliased resource lifetimes overlap');
           }
-        });
+        }
+        previous.latestEnd = Math.max(previous.latestEnd, last);
+        previous.ranges.push({first, last});
       });
     });
     objects(root['decisions'], 'decisions').forEach((decision, index) => {

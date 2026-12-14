@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device, ComputePipeline, type ComputePass} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {Kernel} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 

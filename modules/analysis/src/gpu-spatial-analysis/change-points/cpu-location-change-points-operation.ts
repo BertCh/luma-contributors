@@ -12,7 +12,7 @@ import {
   validateLocationChangeOperationPorts
 } from './change-point-shape';
 import {snapshotChangePointProps} from './change-point-construction';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {
@@ -260,7 +260,7 @@ export function computeLocationChangePointsOnCPU(
 }
 
 /** CPU twin; full partitioning without the GPU private-array and integer-time limits. */
-export class CPULocationChangePointsOperation extends GPUCPUOperation {
+export class CPULocationChangePointsOperation extends CPUAnalysisOperation {
   constructor(inputProps: LocationChangePointsOperationProps) {
     const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'location-change-points';
@@ -270,22 +270,36 @@ export class CPULocationChangePointsOperation extends GPUCPUOperation {
       id,
       inputs: {values: props.values, parameters: props.parameters},
       outputs: {
-        [props.output.changePointCount]: gpuGraph.vector('uint32', {length: props.cellCount}),
-        [props.output.changePoints]: gpuGraph.vector('uint32', {
+        [props.output.changePointCount]: {
+          type: 'vector',
+          format: 'uint32',
+          length: props.cellCount
+        },
+        [props.output.changePoints]: {
+          type: 'vector',
+          format: 'uint32',
           length: props.cellCount * props.maximumChangePoints
-        }),
+        },
         ...(props.output.requiredChangePointCounts !== undefined
           ? {
-              [props.output.requiredChangePointCounts]: gpuGraph.vector('uint32', {
+              [props.output.requiredChangePointCounts]: {
+                type: 'vector',
+                format: 'uint32',
                 length: props.cellCount
-              })
+              }
             }
           : {}),
         ...(props.output.optimalCost !== undefined
-          ? {[props.output.optimalCost]: gpuGraph.vector('float32', {length: props.cellCount})}
+          ? {
+              [props.output.optimalCost]: {
+                type: 'vector',
+                format: 'float32',
+                length: props.cellCount
+              }
+            }
           : {}),
         ...(props.output.status !== undefined
-          ? {[props.output.status.overflow]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[props.output.status.overflow]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

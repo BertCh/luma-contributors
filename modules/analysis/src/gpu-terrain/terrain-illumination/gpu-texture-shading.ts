@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainOutputSelection} from './terrain-output-selection';
 
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {
   GPURasterBufferToTexture,
   type GPURasterBand,
@@ -23,13 +24,15 @@ import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   captureGraphCommandNodes,
   validateRequirement,
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -241,10 +244,19 @@ export class GPUTextureShading implements GPUCommandNodeProducer, GPURasterHaloS
   /** Source-pixel radius including blur and reconstruction; decimated tiles also require origins aligned to the largest grid scale in both axes. See getCommandNodesForTile. */
   readonly requiredHalo: number;
 
-  constructor(props: GPUTextureShadingProps) {
-    this.id = props.id ?? 'texture-shading';
+  constructor(inputProps: GPUTextureShadingProps) {
+    const {id, props} = captureContributorProps(inputProps, 'texture-shading', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      parameters: true,
+      output: {textureShade: true, validity: true, textureShadeTexture: true},
+      levelCount: true,
+      baseSigma: true,
+      hasNodata: true,
+      downsampleLevels: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const levelCount = props.levelCount ?? 6;

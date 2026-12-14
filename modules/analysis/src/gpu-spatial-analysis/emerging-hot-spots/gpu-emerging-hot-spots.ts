@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
@@ -493,7 +493,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
       `parameters length must be at least ${GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH}; received ${props.parameters.length}`
     );
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       validateRequirement(
         id,
         props.mask.length === cellCount,
@@ -526,7 +526,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
       `multiple testing bins must be less than ${GPU_MULTIPLE_TESTING_MAXIMUM_ROWS}; received ${binCount}`
     );
     if (output.lastValidSlice) {
-      validatePackedUint32View(output.lastValidSlice, `${id} lastValidSlice`);
+      validateAnalysisIndexView(output.lastValidSlice, `${id} lastValidSlice`);
       validateRequirement(
         id,
         output.lastValidSlice.length === cellCount,
@@ -536,9 +536,9 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
     validateSinglePackedView(output.trendZ, ['float32'], `${id} trendZ`);
     validateSinglePackedView(output.trendP, ['float32'], `${id} trendP`);
     validateSinglePackedView(output.trendS, ['sint32'], `${id} trendS`);
-    validatePackedUint32View(output.category, `${id} category`);
-    validatePackedUint32View(output.hotSliceCount, `${id} hotSliceCount`);
-    validatePackedUint32View(output.coldSliceCount, `${id} coldSliceCount`);
+    validateAnalysisIndexView(output.category, `${id} category`);
+    validateAnalysisIndexView(output.hotSliceCount, `${id} hotSliceCount`);
+    validateAnalysisIndexView(output.coldSliceCount, `${id} coldSliceCount`);
     for (const [name, view] of [
       ['trendZ', output.trendZ],
       ['trendP', output.trendP],
@@ -562,7 +562,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
       );
     }
     if (output.includedCount) {
-      validatePackedUint32View(output.includedCount, `${id} output.includedCount`);
+      validateAnalysisIndexView(output.includedCount, `${id} output.includedCount`);
       validateCapacity(id, 'output.includedCount length', output.includedCount.length, 1, 1);
     }
     validateDisjointWritableViews(id, output);

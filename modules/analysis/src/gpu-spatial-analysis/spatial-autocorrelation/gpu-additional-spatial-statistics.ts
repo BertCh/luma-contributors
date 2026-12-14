@@ -10,12 +10,12 @@ import {clamp} from '@math.gl/core/matrix';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createStatisticsKernelNode as createWGSLKernelNode} from '../spatial-weights/statistics-kernel-node';
 import {
@@ -516,7 +516,7 @@ function validateEdgeAssociationProps(id: string, props: GPUEdgeAssociationProps
     throw new Error(`${id} secondValues length must equal weights rows`);
   }
   if (props.mask) {
-    validatePackedUint32View(props.mask, `${id} mask`);
+    validateAnalysisIndexView(props.mask, `${id} mask`);
     if (props.mask.length !== rows) throw new Error(`${id} mask length must equal weights rows`);
   }
   validateSinglePackedView(props.output.statistic, ['float32'], `${id} output.statistic`);

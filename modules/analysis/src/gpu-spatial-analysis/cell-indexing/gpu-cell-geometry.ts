@@ -8,14 +8,14 @@ import {
   type GPUSpatialContext,
   type GPUSpatialEdgeModel
 } from '../../analysis-core/contracts/spatial-context';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {dggs} from '@luma.gl/shaders';
 
 import {createCellRowKernelNode} from '../cell-aggregation/cell-row-kernel';
@@ -321,7 +321,7 @@ export class GPUCellGeometry implements GPUCommandNodeProducer {
     validateGraphChunkBindingRanges(graph, id, {boundaries: output.boundaries});
     // Resolve every dispatch before the upload helper declares its parameter scratch.
     for (const chunk of this.chunkPlan.chunks) {
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length, 1),
         CHUNK_WORKGROUP_SIZE,

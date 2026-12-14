@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import typescript from 'typescript';
 import {resolve} from 'node:path';
@@ -116,7 +120,7 @@ it('typechecks selected generated catalog examples against public raster exports
       resolve(import.meta.dirname, `raster-api-${entry.symbol}.virtual.ts`),
       `declare const device: import('@luma.gl/core').Device;\n` +
         (entry.symbol === 'GPURasterBlockCodec'
-          ? `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+          ? `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 declare const graph: GPUCommandGraph<void>;
 declare const band: GPURasterBand<'float32'>;

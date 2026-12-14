@@ -3,7 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, GPUGridIndex, type GPUGridIndexView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUParameterBuffer,
   importGraphBuffer
@@ -237,7 +239,7 @@ export class GridStatisticsHarness {
     const gridInputs = createGraph('grid');
     const gridContributor = createContributor('grid', gridInputs);
     this.grid = gridContributor.buffers;
-    let index: GPUGridIndexView;
+    let index: GPURegionStatisticsGridIndex['index'];
     if (options.indexMode === 'same-graph') {
       const gridIndex = new GPUGridIndex({
         id: `${id}-index`,
@@ -334,7 +336,7 @@ export class GridStatisticsHarness {
           'uint32',
           1
         )
-      } as GPUGridIndexView;
+      } as GPURegionStatisticsGridIndex['index'];
     }
     gridInputs.graph.add(
       new GPURegionStatistics({

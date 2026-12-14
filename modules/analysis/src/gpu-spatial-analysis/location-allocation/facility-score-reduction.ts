@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
   createTransientView,
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {Kernel} from '@luma.gl/graph/api';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
@@ -60,7 +60,7 @@ export function createFacilityScoreReductionNodes<Parameters>(
   let level = 0;
   while (candidateCount > 1) {
     const groupCount = Math.ceil(candidateCount / 64);
-    const layout = getBoundedDispatchLayout(
+    const layout = planAnalysisDispatch(
       props.operation,
       groupCount * 64,
       64,
@@ -81,50 +81,49 @@ export function createFacilityScoreReductionNodes<Parameters>(
     // Dispatch dimensions belong to the node. Neither shader text nor specialization constants
     // depend on the reduction level, including the first level's possibly unaligned source.
     const input = source;
-    nodes.push(
-      createGPUComputeCommandNode<Parameters>({
-        id: `${props.id}-${level}`,
-        resources: [
-          {buffer: input, usage: 'storage-read'},
-          {buffer: parameters.parameters, usage: 'storage-read'},
-          {buffer: destination, usage: 'storage-read-write'}
-        ],
-        workload: {
-          operation: props.operation,
-          variant: 'candidate-reduction',
-          commandCount: 1,
-          maximumWorkgroupCount: layout.x * layout.y * layout.z,
-          maximumInvocationCount: groupCount * 64
-        },
-        compile: ({device}) => {
-          const kernel = new Kernel(device, {
-            id: `${props.id}-reduction`,
-            source: FACILITY_SCORE_REDUCTION_WGSL,
-            shaderLayout: {
-              bindings: [
-                {name: 'candidateScores', type: 'read-only-storage', group: 0, location: 0},
-                {name: 'parameters', type: 'read-only-storage', group: 0, location: 1},
-                {name: 'reducedScores', type: 'storage', group: 0, location: 2}
-              ]
-            }
-          });
-          return {
-            encode: ({computePass, getBuffer}) =>
-              kernel.dispatch(computePass, {
-                bindings: {
-                  candidateScores: getViewBinding(input, getBuffer),
-                  parameters: getViewBinding(parameters.parameters, getBuffer),
-                  reducedScores: getViewBinding(destination, getBuffer)
-                },
-                x: layout.x,
-                y: layout.y,
-                z: layout.z
-              }),
-            destroy: () => kernel.destroy()
-          };
-        }
-      })
-    );
+    nodes.push({
+      type: 'compute',
+      id: `${props.id}-${level}`,
+      resources: [
+        {buffer: input, usage: 'storage-read'},
+        {buffer: parameters.parameters, usage: 'storage-read'},
+        {buffer: destination, usage: 'storage-read-write'}
+      ],
+      workload: {
+        operation: props.operation,
+        variant: 'candidate-reduction',
+        commandCount: 1,
+        maximumWorkgroupCount: layout.x * layout.y * layout.z,
+        maximumInvocationCount: groupCount * 64
+      },
+      compile: ({device}) => {
+        const kernel = new Kernel(device, {
+          id: `${props.id}-reduction`,
+          source: FACILITY_SCORE_REDUCTION_WGSL,
+          shaderLayout: {
+            bindings: [
+              {name: 'candidateScores', type: 'read-only-storage', group: 0, location: 0},
+              {name: 'parameters', type: 'read-only-storage', group: 0, location: 1},
+              {name: 'reducedScores', type: 'storage', group: 0, location: 2}
+            ]
+          }
+        });
+        return {
+          encode: ({computePass, getBuffer}) =>
+            kernel.dispatch(computePass, {
+              bindings: {
+                candidateScores: getViewBinding(input, getBuffer),
+                parameters: getViewBinding(parameters.parameters, getBuffer),
+                reducedScores: getViewBinding(destination, getBuffer)
+              },
+              x: layout.x,
+              y: layout.y,
+              z: layout.z
+            }),
+          destroy: () => kernel.destroy()
+        };
+      }
+    } satisfies GPUCommandGraphComputeNode<Parameters>);
     source = destination;
     candidateCount = groupCount;
     level++;

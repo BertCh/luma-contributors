@@ -5,7 +5,7 @@
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/temporal-context';
 import {getGPUHDBSCANParameterValues} from '../../../src/gpu-spatial-analysis/spatial-clustering/index';
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUHDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/index';
 import {

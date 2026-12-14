@@ -13,8 +13,8 @@ import {
   getViewBindingRange,
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUDorlingCartogram} from '../../../src/gpu-spatial-analysis/dorling-cartogram/gpu-dorling-cartogram';
 import {GPUSpatialKMeans} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-kmeans';

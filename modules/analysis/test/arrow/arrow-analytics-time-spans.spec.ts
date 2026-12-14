@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {makeCPUVectorFromGPUVector} from '@luma.gl/graph/gpu-data';
+import {makeCPUVectorFromGPUVector} from '@luma.gl/graph/api';
 import * as arrow from 'apache-arrow';
 import {expect, it} from 'vitest';
 import {prepareArrowTableForGPUAnalytics} from '../../src/analysis-core/graph-support/arrow-analytics-normalization';

@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUScan,
-  GPUScanUint64,
-  GPUTranspose,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUScanUint64, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,

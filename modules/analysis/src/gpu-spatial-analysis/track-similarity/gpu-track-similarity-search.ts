@@ -16,13 +16,13 @@ import {
 } from '../trajectory-analysis/trajectory-binding-validation';
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUGreatCircleRadius,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
@@ -317,7 +317,7 @@ export class GPUTrackSimilaritySearch implements GPUCommandNodeProducer {
     for (const [index, output] of outputs.entries()) {
       validateRequirement(
         this.id,
-        !outputs.slice(0, index).some(previous => doGraphDataViewsOverlap(previous, output)),
+        !outputs.slice(0, index).some(previous => analysisViewsOverlap(previous, output)),
         'outputs must not overlap each other'
       );
     }

@@ -4,14 +4,14 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import typescript from 'typescript';
-import {Buffer} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUHistogram,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import * as graphData from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
+import * as graphData from '@luma.gl/graph/api';
 import {
   addGPUGraphAlgorithmsDegree,
   GPUGraphAlgorithmsBreadthFirstSearch
@@ -225,7 +225,7 @@ it('R5 distinguishes the physical degree class, published helper and proposed vi
   const unannotated = example.replace(/^\s*\/\/ @ts-expect-error.*\n/gm, '');
   expect(checkTypes(unannotated)).toHaveLength(2);
   const widened = unannotated
-    .replace(/import type \{GraphDataView\}[^\n]*\n/, '')
+    .replace(/import type \{GPUGraphDataView as GraphDataView\}[^\n]*\n/, '')
     .replace(
       /import type \{GPUGraphAlgorithmsDegreeProps\}[^\n]*\n/,
       'type GPUGraphAlgorithmsDegreeProps = GPUGraphAlgorithmsViewDegreeProps;\n'
@@ -370,5 +370,33 @@ it('R6 rejects a cached first snapshot and accepts live snapshots on repeated be
     expect(live.invocations).toBe(7);
   } finally {
     output.mockRestore();
+  }
+});
+
+it('draft 06 measures aligned bindings for packed, strided and empty logical views', () => {
+  const [example] = getExamples('06-supported-external-kernel-helpers.md');
+  expect(example).toBeDefined();
+  expect(
+    checkTypes(example).map(diagnostic =>
+      typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
+    )
+  ).toEqual([]);
+  const device = createNullWebGPUDevice();
+  try {
+    const {inspectBindingRanges} = executeExample(example, {
+      '@luma.gl/core/api': {Buffer},
+      '@luma.gl/graph/api': graphData
+    }) as {inspectBindingRanges: (device: Device) => unknown};
+    expect(inspectBindingRanges(device)).toEqual({
+      ranges: [
+        {offset: 256, size: 516, prefixWords: 0},
+        {offset: 256, size: 520, prefixWords: 1},
+        {offset: 256, size: 16, prefixWords: 1},
+        {offset: 256, size: 8, prefixWords: 1}
+      ],
+      resolutions: 4
+    });
+  } finally {
+    device.destroy();
   }
 });

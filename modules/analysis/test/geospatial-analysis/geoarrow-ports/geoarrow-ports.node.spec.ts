@@ -6,7 +6,7 @@ import * as arrow from 'apache-arrow';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {readParquet} from 'parquet-wasm/node';
 import {describe, expect, it} from 'vitest';
 import {

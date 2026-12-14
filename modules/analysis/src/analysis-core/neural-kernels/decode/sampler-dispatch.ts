@@ -3,17 +3,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {Buffer, type ComputePass} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer, type ComputePass} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   type GPUCommandGraph,
   type GPUCommandGraphComputeExecutable,
   type GPUCommandGraphEncodeContext,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GPUComputeDispatchWorkgroups,
-  type GraphBufferUse
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
+import {type AnalysisWorkgroups} from '../../kernels/analysis-dispatch';
 import {createContributorTransientView} from '../../kernels/contributor-transient-view';
 import {
   validateCapacity,
@@ -41,8 +41,8 @@ export function isSamplerPrimitiveDispatch<Parameters>(node: GPUCommandNode<Para
 export function recordSamplerDispatch(
   id: string,
   encode: (pass: ComputePass) => void
-): GPUComputeDispatchWorkgroups {
-  const recorded: {workgroups?: GPUComputeDispatchWorkgroups} = {};
+): AnalysisWorkgroups {
+  const recorded: {workgroups?: AnalysisWorkgroups} = {};
   const dispatchRequirement = 'must record exactly one direct compute dispatch';
   const recorder: Pick<
     ComputePass,
@@ -63,8 +63,8 @@ export function recordSamplerDispatch(
 
 /** Plan compact slots in fixed-slot order, then add the concrete shapes of delegated leaves. */
 export function packSamplerDispatchGeometry(
-  fixed: readonly GPUComputeDispatchWorkgroups[],
-  delegated: readonly GPUComputeDispatchWorkgroups[]
+  fixed: readonly AnalysisWorkgroups[],
+  delegated: readonly AnalysisWorkgroups[]
 ) {
   const slots = new Map<string, number>();
   // One leading word carries the number of occupied slots. The allocation is made before
@@ -118,7 +118,7 @@ function capturePrimitiveWorkgroups<Parameters>(
 export function createSamplerPrimitiveGate<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  fixed: readonly GPUComputeDispatchWorkgroups[],
+  fixed: readonly AnalysisWorkgroups[],
   delegated: readonly GPUComputeCommandNode<Parameters>[]
 ) {
   const {device} = graph;
@@ -148,7 +148,8 @@ export function createSamplerPrimitiveGate<Parameters>(
     {usage: Buffer.STORAGE | Buffer.INDIRECT}
   );
   let plan: ReturnType<typeof packSamplerDispatchGeometry> | undefined;
-  const upload = createGPUCopyCommandNode<Parameters>({
+  const upload = {
+    type: 'copy',
     id: `${id}-upload-sampler-geometry`,
     resources: [{buffer: geometry, usage: 'copy-destination'}],
     workload: {
@@ -180,7 +181,7 @@ export function createSamplerPrimitiveGate<Parameters>(
         destroy: () => source?.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphCopyNode<Parameters>;
   const indirect: GraphBufferUse = {buffer: dispatch, usage: 'indirect'};
   const gatePrimitive = (
     node: GPUComputeCommandNode<Parameters>

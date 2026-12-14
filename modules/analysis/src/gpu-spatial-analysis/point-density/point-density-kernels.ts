@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {
-  GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUGridBinningBounds,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {type AnalysisGridBinningBounds} from '../../analysis-core/kernels/analysis-port-types';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -61,7 +61,7 @@ export function createPointDensityHexagonKeysNode<Parameters>(
     keys: GraphDataView<'uint32'>;
     keyStart: number;
     gridSize: readonly [number, number];
-    bounds: GPUGridBinningBounds;
+    bounds: AnalysisGridBinningBounds;
     radius: number | GraphDataView<'float32'>;
     assignment?: GPUPointDensityHexagonAssignment;
     overflow?: GraphDataView<'uint32'>;
@@ -247,7 +247,7 @@ export function createPointDensityGridKeysNode<Parameters>(
     keys: GraphDataView<'uint32'>;
     keyStart: number;
     gridSize: readonly [number, number];
-    bounds: GPUGridBinningBounds;
+    bounds: AnalysisGridBinningBounds;
   }
 ): GPUCommandNode<Parameters> {
   const bindings: WGSLKernelBinding[] = [
@@ -283,7 +283,7 @@ export function createPointDensityGridKeysNode<Parameters>(
     declarations: `const COLUMNS: u32 = ${props.gridSize[0]}u;
 const ROWS: u32 = ${props.gridSize[1]}u;
 ${IS_FINITE_BITS_WGSL}
-${GPU_GRID_COORDINATE_WGSL}
+${ANALYSIS_GRID_COORDINATE_WGSL}
 ${RECTANGULAR_GRID_COORDINATE_WGSL}`,
     body: `${boundsSource}
   let x = positions[positionsOffset + index * 2u];

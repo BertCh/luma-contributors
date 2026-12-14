@@ -282,10 +282,10 @@ function getVocabularyFindings(
         !statement.name
       )
         continue;
-      if (!['GraphDataView', 'GraphVectorView', 'GPUParameterBuffer'].includes(statement.name.text))
-        continue;
+      const viewKind = statement.name.text.replace(/^GPU(?=Graph(?:Data|Vector)View$)/, '');
+      if (!['GraphDataView', 'GraphVectorView', 'GPUParameterBuffer'].includes(viewKind)) continue;
       const symbol = checker.getSymbolAtLocation(statement.name);
-      if (symbol) frameworkViews.set(symbol, statement.name.text);
+      if (symbol) frameworkViews.set(symbol, viewKind);
     }
   const getViewKind = (type: typescript.Type): string | undefined => {
     const symbol = type.getNonNullableType().getSymbol();

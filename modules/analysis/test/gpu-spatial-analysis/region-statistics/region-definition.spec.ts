@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGridIndex, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, test} from 'vitest';
 import {GPURegionStatistics} from '../../../src/gpu-spatial-analysis/region-statistics/gpu-region-statistics';
 import {GPURegionMask} from '../../../src/gpu-spatial-analysis/region-statistics/gpu-region-mask';

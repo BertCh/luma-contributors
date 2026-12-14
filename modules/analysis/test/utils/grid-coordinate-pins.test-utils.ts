@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../src/analysis-core/kernels/analysis-grid';
 import {expect, it} from 'vitest';
 import {createNullWebGPUDevice, getGPUCommandNodeKernelSources} from './gpu-contributor-test-utils';
 import {
@@ -19,18 +19,18 @@ import {
   computeRegionStatistics
 } from '../gpu-spatial-analysis/region-statistics/region-statistics-fixtures';
 
-/** Assert the actual compiled reader sources use the public helper once, without private reads. */
+/** Assert the actual compiled reader sources use the shared analysis helper once, without private reads. */
 export function expectGridCoordinateReaderSource(reader: GridCoordinateReader): void {
   const device = createNullWebGPUDevice();
   const fixture = createGridCoordinateFixture(device, reader, GRID_COORDINATE_CASES[0]);
   try {
     const sources = getGPUCommandNodeKernelSources(fixture.readerNodes).filter(kernel =>
-      kernel.source.includes('fn getCoordinate(')
+      kernel.source.includes('fn getAnalysisGridCoordinate(')
     );
     expect(sources.length).toBeGreaterThan(0);
     for (const {source} of sources) {
-      expect(source).toContain(GPU_GRID_COORDINATE_WGSL);
-      expect(source.match(/\bfn\s+getCoordinate\s*\(/g)).toHaveLength(1);
+      expect(source).toContain(ANALYSIS_GRID_COORDINATE_WGSL);
+      expect(source.match(/\bfn\s+getAnalysisGridCoordinate\s*\(/g)).toHaveLength(1);
     }
     // Validate the actual headless fixture's resource declarations and scheduling on a null device.
     Object.defineProperty(device, 'props', {
@@ -49,7 +49,7 @@ export function expectGridCoordinateReaderSource(reader: GridCoordinateReader): 
 
 /** Retain one pin per reader, against generated shader text rather than private upstream files. */
 export function testGridCoordinateReader(reader: GridCoordinateReader): void {
-  it(`${reader} includes the public grid coordinate export verbatim and defines it exactly once`, () => {
+  it(`${reader} includes the shared analysis coordinate helper verbatim and defines it exactly once`, () => {
     expectGridCoordinateReaderSource(reader);
   });
 

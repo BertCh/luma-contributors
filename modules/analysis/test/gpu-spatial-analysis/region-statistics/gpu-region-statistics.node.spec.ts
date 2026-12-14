@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {
@@ -435,16 +439,16 @@ import {createRequire} from 'node:module';
 import {GPULatticeWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-lattice-weights';
 it('ENT-02 preserves CommonJS view chunks and recognizes a view-valued lattice cellSize', () => {
   const foreign = createRequire(import.meta.url)(
-    '@luma.gl/graph/gpu-core'
-  ) as typeof import('@luma.gl/graph/gpu-core');
+    '@luma.gl/graph/api'
+  ) as typeof import('@luma.gl/graph/api');
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
     const props = createProps(graph, 'mixed-');
     const foreignData = <Format extends 'float32' | 'float32x2'>(view: GraphDataView<Format>) =>
-      new foreign.GraphDataView(view.buffer, {...view});
+      new foreign.GPUGraphDataView(view.buffer, {...view});
     const vector = <Format extends 'float32' | 'float32x2'>(format: Format) =>
-      new foreign.GraphVectorView({
+      new foreign.GPUGraphVectorView({
         id: `foreign-${format}`,
         name: format,
         format,
@@ -469,7 +473,7 @@ it('ENT-02 preserves CommonJS view chunks and recognizes a view-valued lattice c
     expect(nodes.map(node => node.id)).toContain('foreign-count-chunk-0');
     expect(nodes.map(node => node.id)).toContain('foreign-count-chunk-1');
     const maskGraph = new GPUCommandGraph(device);
-    const maskPositions = new foreign.GraphVectorView({
+    const maskPositions = new foreign.GPUGraphVectorView({
       id: 'mask-vector',
       name: 'positions',
       format: 'float32x2',

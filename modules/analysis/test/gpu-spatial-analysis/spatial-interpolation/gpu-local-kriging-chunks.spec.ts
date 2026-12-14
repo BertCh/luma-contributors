@@ -5,7 +5,7 @@
 import type {Buffer, Device} from '@luma.gl/core';
 import {createLocalKrigingForTesting} from './local-kriging-test-assembly';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPULocalKriging} from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

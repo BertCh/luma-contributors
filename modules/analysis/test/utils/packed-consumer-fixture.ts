@@ -107,8 +107,9 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
       }
     }
     function createWGSLKernelNode(graph, props) {
-      const layout = getBoundedDispatchLayout(props.operation, props.invocationCount,
-        props.workgroupSize, graph.device.limits.maxComputeWorkgroupsPerDimension);
+      const groups = Math.ceil(props.invocationCount / props.workgroupSize);
+      if (groups > graph.device.limits.maxComputeWorkgroupsPerDimension) throw new Error('fixture exceeds one dispatch dimension');
+      const layout = {x: groups, y: 1, z: 1};
       if (!(${mode === 'foreign-record' ? 'true' : mode === 'reverse-foreign-record' ? "moduleFormat === 'require'" : 'false'})) {
         graph[kernelRecordsKey]?.set(props.id, {...props,
         source: '@compute @workgroup_size(' + props.workgroupSize + ') fn main() {' + props.body + '}',
@@ -117,13 +118,13 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
       return {id: props.id};
     }
     function getWGSLKernelNodeRecord(graph, id) {return graph[kernelRecordsKey]?.get(id);}
-    class GPUContributorOperation extends GPUCommandOperation {
+    class GPUContributorOperation {
       constructor(props) {
         const ports = Object.fromEntries(Object.entries(props.outputs).map(([port, output]) => [port, output.value]));
         const outputs = Object.fromEntries(Object.values(props.outputs).map(output => [
           output.value, gpuGraph.vector(output.format, {length: output.length})
         ]));
-        super({
+        return Object.assign(gpuCommand[gpuGraphOperationConfiguration]({
           id: props.id,
           ports: {...props.inputs, ...ports},
           contract: {
@@ -150,9 +151,8 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
             });
             return ${mode === 'operation-skips-copy' ? '{getCommandNodes: () => []}' : 'contributor'};
           }
-        });
+        }), {destroy() {}});
       }
-      destroy() {}
     }`;
   const declarationSource = `${[
     'CPUTerrainCatchmentSummaryOperationProps',
@@ -183,10 +183,10 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     publicEntryKeys,
     exportNames,
     declarationSource,
-    esmSource: `import {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+    esmSource: `import {gpuCommand, gpuGraphOperationConfiguration, gpuGraph} from '@luma.gl/graph/api';
       import * as arrow from 'apache-arrow';
       const moduleFormat = 'import';\n${source}`,
-    commonjsSource: `const {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} = require('@luma.gl/graph/gpu-core');
+    commonjsSource: `const {gpuCommand, gpuGraphOperationConfiguration, gpuGraph} = require('@luma.gl/graph/api');
       const arrow = require('apache-arrow');
       const moduleFormat = 'require';\n${source}`
   };

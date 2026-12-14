@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUScan, GPUSort, type GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {GPU_CAMERA_GEOMETRY_WGSL} from '../../analysis-core/contracts/camera-geometry';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';

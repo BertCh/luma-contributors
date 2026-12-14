@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   captureConstructionFields,
@@ -109,11 +109,11 @@ export function getAdaptiveS2PredicateCPUOperationProps(
     id: band === undefined ? id : `${id}-resolve`,
     inputs: {...inputs, ...(band === undefined ? {} : {band})},
     outputs: {
-      [names.relation]: gpuGraph.vector('sint32', {length: rowCount}),
-      [names.validity]: gpuGraph.vector('uint32', {length: rowCount}),
-      [names.uncertainCount]: gpuGraph.vector('uint32', {length: 1}),
-      [names.invalidCount]: gpuGraph.vector('uint32', {length: 1})
-    },
+      [names.relation]: {type: 'vector', format: 'sint32', length: rowCount},
+      [names.validity]: {type: 'vector', format: 'uint32', length: rowCount},
+      [names.uncertainCount]: {type: 'vector', format: 'uint32', length: 1},
+      [names.invalidCount]: {type: 'vector', format: 'uint32', length: 1}
+    } as const,
     execute({inputs: values}: {inputs: CPUOperationInputs}) {
       const result = classifyAdaptiveS2PredicateRows(
         id,
@@ -141,7 +141,7 @@ export function getAdaptiveS2PredicateCPUOperationProps(
 }
 
 /** CPU-only twin for inputs that are already on the CPU. */
-export class CPUAdaptiveS2PredicateOperation extends GPUCPUOperation {
+export class CPUAdaptiveS2PredicateOperation extends CPUAnalysisOperation {
   constructor(props: CPUAdaptiveS2PredicateOperationProps) {
     super(getAdaptiveS2PredicateCPUOperationProps(prepareAdaptiveS2PredicateOperation(props)));
   }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -87,7 +87,7 @@ export function computeSpatialWeightsValidationOnCPU(
 }
 
 /** CPU twin for whole packed CSR. Optional flags are computed internally when omitted. */
-export class CPUSpatialWeightsValidationOperation extends GPUCPUOperation {
+export class CPUSpatialWeightsValidationOperation extends CPUAnalysisOperation {
   constructor(props: SpatialWeightsValidationOperationProps) {
     const {columnCount, diagonal} = props;
     props = Object.freeze({
@@ -115,8 +115,10 @@ export class CPUSpatialWeightsValidationOperation extends GPUCPUOperation {
       id,
       inputs: operation.inputs,
       outputs: {
-        [outputInvalidCount]: gpuGraph.vector('uint32', {length: 1}),
-        ...(outputFlags ? {[outputFlags]: gpuGraph.vector('uint32', {length: rowCount})} : {})
+        [outputInvalidCount]: {type: 'vector', format: 'uint32', length: 1},
+        ...(outputFlags
+          ? {[outputFlags]: {type: 'vector', format: 'uint32', length: rowCount}}
+          : {})
       },
       execute({inputs}) {
         const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');

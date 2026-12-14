@@ -12,8 +12,8 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUEmpiricalBayesRates, GPUSpatialEmpiricalBayesRates} from '../rate-smoothing/index';
 import type {GPUFloat32OrUint32Values} from '../spatial-weights/float32-values';
 import {createFloat32ValuesNodes} from '../spatial-weights/float32-values';

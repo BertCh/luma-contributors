@@ -8,11 +8,11 @@ import {getGPUGreatCircleRadius} from '../../analysis-core/contracts/spatial-con
 import {
   createTransientView,
   getViewBindingRange,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {createTiledWGSLKernelNodes} from '../../analysis-core/kernels/wgsl-kernel-tiles';
 import {
   createWGSLKernelNode,

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {computeBudgetedNetworkDistances} from '../network-accessibility/network-budgeted-search';
 import {
@@ -313,7 +314,7 @@ function popDistance(heap: [number, number][]): [number, number] {
 }
 
 /** CPU centrality twin retaining explicit search/dependency budgets without GPU storage caps. */
-export class CPUNetworkCentralityOperation extends GPUCPUOperation {
+export class CPUNetworkCentralityOperation extends CPUAnalysisOperation {
   constructor(props: NetworkCentralityOperationProps) {
     const id = props.id ?? 'network-centrality';
     validateCapacity(id, 'nodeCount', props.nodeCount);
@@ -356,12 +357,7 @@ export class CPUNetworkCentralityOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const getTopology = (
           prefix: 'topology' | 'reverseTopology',

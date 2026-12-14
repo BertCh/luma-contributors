@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   CPUData,
   CPUVector,
   GPUVector,
   getGPUVectorFormatInfo,
   makeGPUVectorFromCPUVector
-} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
 import type {NetworkMultimodalTransferResult} from './multimodal-transfer-parameters';
 
 type MultimodalColumnFormats = NetworkMultimodalTransferResult['formats'];
@@ -58,34 +58,34 @@ export function uploadGPUNetworkMultimodalTransfer(
   ): GPUVector<Format> {
     const {byteLength} = getGPUVectorFormatInfo(format);
     const length = values.byteLength / byteLength;
-    const cpuData = new CPUData({
-      buffer: length === 0 ? new Uint8Array(byteLength) : values,
-      format,
-      length: Math.max(1, length)
-    });
+    if (!length) {
+      const buffer = device.createBuffer({
+        byteLength,
+        usage: Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC
+      });
+      try {
+        const empty = new GPUVector({
+          type: 'buffer',
+          name,
+          format,
+          buffer,
+          length: 0,
+          ownsBuffer: true
+        });
+        allocated.push(empty);
+        return empty;
+      } catch (error) {
+        buffer.destroy();
+        throw error;
+      }
+    }
+    const cpuData = new CPUData({buffer: values, format, length});
     const vector = makeGPUVectorFromCPUVector(
       device,
       new CPUVector({name, format, data: [cpuData]}),
       {usage: Buffer.STORAGE}
     );
-    if (length > 0) {
-      allocated.push(vector);
-      return vector;
-    }
-
-    try {
-      const empty = new GPUVector({
-        type: 'buffer',
-        name,
-        format,
-        buffer: vector.data[0].buffer,
-        length: 0
-      });
-      vector.transferBufferOwnership(empty);
-      allocated.push(empty);
-      return empty;
-    } finally {
-      vector.destroy();
-    }
+    allocated.push(vector);
+    return vector;
   }
 }

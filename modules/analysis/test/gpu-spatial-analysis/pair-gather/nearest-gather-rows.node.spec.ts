@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {getStorageTopKNodeRecord} from '../../../src/analysis-core/kernels/storage-backed-top-k';
@@ -102,10 +102,10 @@ for (const sourceIds of [undefined, [1, 0], [100, 200]]) {
         neighborRows: buffers['neighborRows'],
         leftOut: new Uint32Array(3),
         rightOut: new Uint32Array(3),
-        sourceIn: Uint32Array.of(10, 20),
-        columnOut: new Uint32Array(3)
+        sourceWords: Uint32Array.of(10, 20),
+        outputWords: new Uint32Array(3)
       };
-      gatherBuffers['rowsIn'] = gatherBuffers['rightOut'];
+      gatherBuffers['indices'] = gatherBuffers['rightOut'];
       for (const kernel of kernels) {
         const kernelBindings = Object.fromEntries(
           new WgslReflect(kernel.source).storage.map(declaration => [
@@ -117,7 +117,7 @@ for (const sourceIds of [undefined, [1, 0], [100, 200]]) {
           new WgslParser().parse(kernel.source.replace(/^\s*_ = &\w+;$/gm, ''))
         ).dispatchWorkgroups('main', [1, 1, 1], {0: kernelBindings}, {constants: kernel.constants});
       }
-      expect(Array.from(gatherBuffers['columnOut'])).toEqual([10, 20, 0xffffffff]);
+      expect(Array.from(gatherBuffers['outputWords'])).toEqual([10, 20, 0xffffffff]);
       expect(Array.from(gatherBuffers['rightOut'])).toEqual([0, 1, 0xffffffff]);
       expect(Array.from(buffers['neighborIds'])).toEqual([...(sourceIds ?? [0, 1]), 0xffffffff]);
       expect(Array.from(buffers['neighborRows'])).toEqual([0, 1, 0xffffffff]);

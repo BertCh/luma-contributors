@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';

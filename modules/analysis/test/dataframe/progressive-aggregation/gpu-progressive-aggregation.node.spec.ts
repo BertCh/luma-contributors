@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {ComputePipeline} from '@luma.gl/core';
-import {addGPUCommandNodes, createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {addGPUCommandNodes, createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {

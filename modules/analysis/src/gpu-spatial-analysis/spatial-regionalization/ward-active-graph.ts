@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,
@@ -87,7 +87,7 @@ export class WardActiveGraph<Parameters> {
       operation: 'GPUWardRegions',
       shapes: [[this.capacity, 256]]
     });
-    const layout = getBoundedDispatchLayout(
+    const layout = planAnalysisDispatch(
       'GPUWardRegions',
       this.capacity,
       256,

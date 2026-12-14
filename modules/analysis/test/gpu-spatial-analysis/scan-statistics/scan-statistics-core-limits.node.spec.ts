@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphBufferHandle,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {
   GPUSpatialScanStatistic,

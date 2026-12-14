@@ -5,12 +5,12 @@
 import {
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../../contracts/spatial-context';
-import {getGraphViewBufferIdentity} from '../../graph-support/buffer-identity';
+import {getGraphViewPhysicalBufferIdentity} from '../../graph-support/buffer-identity';
 import {captureConstructionFields} from '../construction-snapshot';
 import {
   validateCommandNodeBudget,
@@ -122,7 +122,7 @@ export class GPUPoseLeastSquares implements GPUCommandNodeProducer {
     const outputs = Object.values(output);
     validateRequirement(
       id,
-      new Set(outputs.map(getGraphViewBufferIdentity)).size === outputs.length,
+      new Set(outputs.map(getGraphViewPhysicalBufferIdentity)).size === outputs.length,
       'output.step, output.diagnostics and output.flags must use distinct buffers'
     );
     validateGraphOutputsDisjointFromInputs(

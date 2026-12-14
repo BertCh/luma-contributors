@@ -12,9 +12,9 @@ import {
   createTransientView,
   GPUCommandGraph,
   getViewBindingRange,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {GPUGeographicallyWeightedRegressionNonstationarityTest} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-geographically-weighted-regression-nonstationarity-test';
 import {

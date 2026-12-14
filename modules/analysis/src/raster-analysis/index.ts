@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export * from './command-definitions/index';
+export * from './hydroclimate/index';
+export * from './river-hydraulics/index';
+export * from './water-optics/index';
+export * from './landscape-windows/index';
+export * from './radar-deformation/index';
 export {describeRasterWindow, GPURasterWindow} from './raster-window/index';
 export type {
   GPURasterWindowBandOutput,
@@ -953,7 +959,8 @@ export {
   GPUImageMultiviewDepth,
   GPUImageMultiviewDepthOperation,
   packMultiviewDepthCameraPoses,
-  packMultiviewDepthSafetensors
+  packMultiviewDepthSafetensors,
+  prepareMultiviewDepthCameras
 } from './multiview-depth/index';
 export type {
   GPUImageMultiviewDepthImage,
@@ -2351,6 +2358,7 @@ export {
   GPUVolumeVoxelization
 } from './voxelization/index';
 export type {
+  GPUOccupiedVolumeRegionsOutput,
   GPUVolumeVoxelizationExtrudedPolygons,
   GPUVolumeVoxelizationGrid,
   GPUVolumeVoxelizationOutput,

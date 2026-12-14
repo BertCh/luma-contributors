@@ -4,7 +4,7 @@
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import type {RasterFillHolesOperationProps} from './gpu-raster-fill-holes-operation';
@@ -91,7 +91,7 @@ export function computeRasterFillHolesOnCPU(
 }
 
 /** CPU boundary flood with the same distance budget and verification count as the GPU. */
-export class CPURasterFillHolesOperation extends GPUCPUOperation {
+export class CPURasterFillHolesOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterFillHolesOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -133,13 +133,15 @@ export class CPURasterFillHolesOperation extends GPUCPUOperation {
       id,
       inputs: {input: props.input},
       outputs: {
-        [props.output.values]: gpuGraph.vector('uint32', {
+        [props.output.values]: {
+          type: 'vector',
+          format: 'uint32',
           length: props.grid.width * props.grid.height
-        }),
+        },
         ...Object.fromEntries(
           Object.values(props.output.status)
             .filter(value => value !== undefined)
-            .map(value => [value, gpuGraph.vector('uint32', {length: 1})])
+            .map(value => [value, {type: 'vector', format: 'uint32', length: 1}])
         )
       },
       execute({inputs}) {

@@ -18,14 +18,14 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
-  type GPUBVH,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {type GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -261,7 +261,7 @@ export class GPUPolygonOverlay implements GPUCommandNodeProducer {
       ['operandIds', boundary.operandIds],
       ['sourceFeatureIds', boundary.sourceFeatureIds]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.boundary.${name}`);
+      validateAnalysisIndexView(view, `${id} output.boundary.${name}`);
       if (view.length !== boundary.endpoints.length) {
         throw new Error(`${id} output.boundary.${name} length must equal endpoints length`);
       }

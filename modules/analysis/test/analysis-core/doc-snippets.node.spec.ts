@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {expect, it} from 'vitest';
 import typescript from 'typescript';
 import type {Device} from '@luma.gl/core';
-import * as graphCore from '@luma.gl/graph/gpu-core';
+import * as graphCore from '@luma.gl/graph/api';
 import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
 import * as splatAnalysis from '@luma-contributors/analysis/splat-analysis';
 import {
@@ -110,7 +110,7 @@ it('DOC-110 requires explicit public bindings and typed fragment inputs at the o
     ),
     ...extractSnippets(
       'retired-prop.md',
-      "```ts\nimport type {GPURasterBand} from '@luma.gl/graph/gpu-raster';\ndeclare const elevation: import('@luma.gl/graph').GraphDataView<'float32'>;\nconst band: GPURasterBand = {id: 'elevation', format: 'float32', storage: {kind: 'buffer', view: elevation}};\n```"
+      "```ts\nimport type {GPURasterBand} from '@luma.gl/graph/gpu-raster';\ndeclare const elevation: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;\nconst band: GPURasterBand = {id: 'elevation', format: 'float32', storage: {kind: 'buffer', view: elevation}};\n```"
     )
   ];
   const failures = getSnippetDiagnostics(snippets).map(({page, line, code}) => ({
@@ -361,7 +361,7 @@ it('round 1 S2 declares the inspected resource once and rejects declaring its pr
     const graph = new graphCore.GPUCommandGraph<void>(createNullWebGPUDevice());
     let declarations = 0;
     let inspections = 0;
-    const producer: graphCore.GPUCommandNodeProducer<void> = {
+    const producer: graphCore.GPUCommandGraphNodeProducer<void> = {
       getCommandNodes(target) {
         declarations++;
         graphCore.createTransientView(target, 'inspection-scratch', 'uint32', 1);
@@ -501,7 +501,7 @@ it('round 1 B2 declares the documented prepared polygon on its own graph', () =>
     }
   }).outputText;
   const requirePublic = (specifier: string) =>
-    specifier === '@luma.gl/graph/gpu-core' ? graphCore : {GPUSpatialJoinPrepared};
+    specifier === '@luma.gl/graph/api' ? graphCore : {GPUSpatialJoinPrepared};
   expect(() =>
     new Function(
       'require',

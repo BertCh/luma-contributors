@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURasterLaggedCorrelation} from '../../../src/raster-analysis/raster-time-series/gpu-raster-lagged-correlation';
 import {GPURasterMedoidComposite} from '../../../src/raster-analysis/raster-time-series/gpu-raster-medoid-composite';
 import {GPURasterPhenologyMetrics} from '../../../src/raster-analysis/raster-time-series/gpu-raster-phenology-metrics';

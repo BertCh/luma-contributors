@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from './analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewBindingRange,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {validateGPUStorageBindingByteLength, validateRequirement} from './gpu-contributor-utils';
 import type {WGSLKernelBinding, WGSLKernelProps} from './wgsl-kernel-nodes';
 
@@ -126,13 +126,14 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   let batchIndex = selectionSettings[2].z;
   ${body}
 }`;
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(1, props.invocationCount),
     TOP_K_WORKGROUP_SIZE,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
-  const node = createGPUComputeCommandNode<Parameters>({
+  const node = {
+    type: 'compute',
     id: props.id,
     resources: props.bindings.map(binding => ({
       buffer: binding.view,
@@ -191,7 +192,7 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
   TOP_K_NODE_RECORDS.set(node, {source, settings, bindings: props.bindings, layout});
   return node;
 }

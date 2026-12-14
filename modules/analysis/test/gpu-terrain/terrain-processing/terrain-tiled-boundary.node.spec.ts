@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   GPUTerrainTiledFlow,
@@ -45,14 +45,15 @@ it('declares the union of packed caller input ranges in a tile scheduling node',
       {
         repetitions: 1,
         nodes: [
-          createGPUComputeCommandNode({
+          {
+            type: 'compute',
             id: 'read-packed-inputs',
             resources: [
               {buffer: first, usage: 'storage-read'},
               {buffer: second, usage: 'storage-read'}
             ],
             compile: () => ({encode() {}})
-          })
+          } satisfies GPUCommandGraphComputeNode
         ]
       }
     ]);

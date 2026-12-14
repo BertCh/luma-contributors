@@ -11,7 +11,7 @@ import {
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSpaceTimeHawkes} from '../../../src/gpu-spatial-analysis/space-time-hawkes/gpu-space-time-hawkes';
 import {getSpaceTimeHawkesEventWGSL} from '../../../src/gpu-spatial-analysis/space-time-hawkes/space-time-hawkes-wgsl';

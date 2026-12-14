@@ -5,7 +5,7 @@
 import {addPreparedRecipe} from '../../gpu-spatial-analysis/recipes/prepared-recipe';
 
 import {getRecipeView as getOrCreateView} from '../../gpu-spatial-analysis/recipes/expansion-recipe-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryMetrics,
   type GPUTrajectoryMetricsProps

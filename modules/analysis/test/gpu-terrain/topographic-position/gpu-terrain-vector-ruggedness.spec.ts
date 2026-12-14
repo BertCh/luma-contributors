@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -311,12 +311,14 @@ it('GPUTerrainVectorRuggedness serves every per-frame radius from one pipeline s
     );
     // A radius above the maximum written to the buffer directly clamps to the maximum.
     const oversized = Float32Array.from(explicit);
-    oversized[5] = maximumRadius + 7;
-    fixture.settings.write(oversized);
-    submitGraph(device, compiled, undefined);
-    expect(Array.from(await readFloat32(fixture.vrm, PIXEL_COUNT))).toEqual(
-      Array.from(omittedValues)
-    );
+    for (const word of [maximumRadius + 7, 2 ** 31, 1e38, Infinity, NaN]) {
+      oversized[5] = word;
+      fixture.settings.write(oversized);
+      submitGraph(device, compiled, undefined);
+      expect(Array.from(await readFloat32(fixture.vrm, PIXEL_COUNT))).toEqual(
+        Array.from(omittedValues)
+      );
+    }
     compiled.destroy();
     destroyFixture(fixture);
   }

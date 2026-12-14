@@ -3,19 +3,23 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateNetworkViewBindings,
   getNetworkPhysicalBuffer,
   validateNetworkOutputsDisjointFromInputs
 } from '../network-view-utils';
 import {
   createTransientView,
-  GPUVisibilityWorkflow,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {createFillNode, createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -135,11 +139,44 @@ export class GPUNetworkNeighborhood implements GPUCommandNodeProducer {
    * @throws If a view has the wrong format or length, `maximumHops` or a numeric `startCount` is
    * out of range, or an output shares a buffer with an input or another output.
    */
-  constructor(props: GPUNetworkNeighborhoodProps) {
-    this.id = props.id ?? 'network-neighborhood';
+  constructor(inputProps: GPUNetworkNeighborhoodProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-neighborhood', {
+      topology: {offsets: true, neighbors: true, nodePositions: true, weights: true},
+      startNodes: true,
+      startCount: true,
+      hops: true,
+      maximumHops: true,
+      nodeIds: true,
+      edgeIds: true,
+      output: {
+        hopDistances: true,
+        nodeMask: true,
+        edgeMask: true,
+        nodes: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.nodes.status'
+            )
+        },
+        edges: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.edges.status'
+            )
+        }
+      }
+    });
+    this.id = id;
     this.props = props;
     this.maximumHops = props.maximumHops ?? DEFAULT_MAXIMUM_HOPS;
-    const {id} = this;
     const {output} = props;
     const {nodeCount: networkNodeCount, edgeCount} = validateGPUNetworkTopology(id, props.topology);
     for (const [name, view] of [

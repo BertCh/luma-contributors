@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURegionPartitionEvaluation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-region-partition-evaluation';
 import {
   getWGSLKernelNodeRecord,

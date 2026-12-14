@@ -4,7 +4,7 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/index';
 import type {ArrowAnalyticsTimeUnit} from '../../../src/analysis-core/graph-support/arrow-analytics-normalization';

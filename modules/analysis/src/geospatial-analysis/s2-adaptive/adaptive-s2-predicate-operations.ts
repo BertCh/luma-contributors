@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   GPUContributorOperation,
   validateOperationGraphNames
@@ -26,7 +26,7 @@ export type AdaptiveS2PredicateOperationProps = CPUAdaptiveS2PredicateOperationP
  */
 export function createAdaptiveS2PredicateOperations(
   props: AdaptiveS2PredicateOperationProps
-): readonly [GPUContributorOperation, GPUCPUOperation] {
+): readonly [GPUContributorOperation, CPUAnalysisOperation] {
   const band = props.band;
   const prepared = prepareAdaptiveS2PredicateOperation(props);
   const {id, predicate, spatialContext, rowCount, inputs, names} = prepared;
@@ -47,5 +47,8 @@ export function createAdaptiveS2PredicateOperations(
         output: getView<'sint32'>('band')
       })
   });
-  return [filter, new GPUCPUOperation(getAdaptiveS2PredicateCPUOperationProps(prepared, band))];
+  return [
+    filter,
+    new CPUAnalysisOperation(getAdaptiveS2PredicateCPUOperationProps(prepared, band))
+  ];
 }

@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
-import type {GPUVector, GPUVectorFormat, GPUVectorLike} from '@luma.gl/graph/gpu-data';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import type {GPUVector, GPUVectorFormat, GPUVectorLike} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '../../analysis-core/kernels/analysis-dispatch';
 import {WIDE_NUMERIC_WGSL_HELPERS} from './wide-numeric-gpu-wgsl';
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -194,7 +196,7 @@ export class GPUWideNumericScan implements GPUCommandNodeProducer {
         globalRow += chunk.length;
         if (!chunk.length) continue;
         const valid = validity?.data[chunkIndex];
-        const dispatch = getBoundedDispatchLayout(
+        const dispatch = planAnalysisDispatch(
           this.id,
           chunk.length,
           WORKGROUP_SIZE,
@@ -207,7 +209,7 @@ ${helperSource ?? ''}
 @group(0) @binding(1) var<storage,read_write> result: array<atomic<u32>>;
 ${valid ? '@group(0) @binding(2) var<storage,read> validity: array<u32>;' : ''}
 @compute @workgroup_size(${WORKGROUP_SIZE}) fn main(@builtin(local_invocation_index) localInvocationIndex: u32, @builtin(workgroup_id) workgroupId: vec3<u32>) {
-  ${getBoundedInvocationIndexSource(dispatch, WORKGROUP_SIZE)}
+  ${getAnalysisIndexWGSL(dispatch, WORKGROUP_SIZE)}
   if (index >= ${chunk.length}u) {return;}
   let wordOffset = ${chunk.byteOffset / 4}u + index * ${wordsPerRow}u;
   let globalRow = ${chunkRowBase}u + index;
@@ -223,32 +225,31 @@ ${valid ? '@group(0) @binding(2) var<storage,read> validity: array<u32>;' : ''}
             ? [{name: 'validity', location: 2, group: 0, type: 'read-only-storage' as const}]
             : [])
         ];
-        nodes.push(
-          createGPUComputeCommandNode<Parameters>({
-            id: `${this.id}-phase-${phaseIndex}-chunk-${chunkIndex}`,
-            resources: [
-              {buffer: chunk, usage: 'storage-read'},
-              {buffer: result, usage: 'storage-read-write'},
-              ...(valid ? [{buffer: valid, usage: 'storage-read' as const}] : [])
-            ],
-            kernel: {entryPoint: 'main', workgroupSize: [WORKGROUP_SIZE, 1, 1], bindings, source},
-            compile: ({device: compileDevice}) => {
-              const kernel = new Kernel(compileDevice, {source, shaderLayout: {bindings}});
-              return {
-                encode: ({computePass, getBuffer}) =>
-                  kernel.dispatch(computePass, {
-                    bindings: {
-                      words: getBuffer(chunk.buffer),
-                      result: getBuffer(result.buffer),
-                      ...(valid ? {validity: getBuffer(valid.buffer)} : {})
-                    },
-                    ...dispatch
-                  }),
-                destroy: () => kernel.destroy()
-              };
-            }
-          })
-        );
+        nodes.push({
+          type: 'compute',
+          id: `${this.id}-phase-${phaseIndex}-chunk-${chunkIndex}`,
+          resources: [
+            {buffer: chunk, usage: 'storage-read'},
+            {buffer: result, usage: 'storage-read-write'},
+            ...(valid ? [{buffer: valid, usage: 'storage-read' as const}] : [])
+          ],
+          kernel: {entryPoint: 'main', workgroupSize: [WORKGROUP_SIZE, 1, 1], bindings, source},
+          compile: ({device: compileDevice}) => {
+            const kernel = new Kernel(compileDevice, {source, shaderLayout: {bindings}});
+            return {
+              encode: ({computePass, getBuffer}) =>
+                kernel.dispatch(computePass, {
+                  bindings: {
+                    words: getBuffer(chunk.buffer),
+                    result: getBuffer(result.buffer),
+                    ...(valid ? {validity: getBuffer(valid.buffer)} : {})
+                  },
+                  ...dispatch
+                }),
+              destroy: () => kernel.destroy()
+            };
+          }
+        } satisfies GPUCommandGraphComputeNode<Parameters>);
       }
     }
     return nodes;

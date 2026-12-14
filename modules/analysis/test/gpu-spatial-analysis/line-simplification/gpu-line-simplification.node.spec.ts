@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getGPULineSimplificationParameterValues,
@@ -99,6 +99,12 @@ it('GPULineSimplification parameter helper packs and validates the tolerance', (
 });
 
 it('GPULineSimplification validates props', () => {
+  for (const name of ['converged', 'iterationCount'] as const) {
+    expectThrows(
+      graph => ({output: {status: {[name]: createTransientView(graph, name, 'uint32', 2)}}}),
+      new RegExp(`output\\.status\\.${name} must have 1`)
+    );
+  }
   expectThrows(() => ({maximumIterations: 0}), /maximumIterations/);
   expectThrows(() => ({maximumIterations: 1025}), /maximumIterations/);
   expectThrows(() => ({finishSpanLimit: -1}), /finishSpanLimit/);
@@ -159,7 +165,7 @@ it('GPULineSimplification emits deterministic node IDs and five nodes per round'
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const contributor = new GPULineSimplification(
-    createProps(graph, {id: 'simplify', maximumIterations: 3})
+    createProps(graph, {id: 'simplify', maximumIterations: 3, finishSpanLimit: 0})
   );
   const nodes = contributor.getCommandNodes(graph);
   const ids = nodes.map(node => node.id);
@@ -249,7 +255,12 @@ it('GPULineSimplification rounds are gated on the GPU and share pipelines (rules
     const buildNodes = (maximumIterations: number) => {
       const graph = new GPUCommandGraph(createNullWebGPUDevice());
       return new GPULineSimplification(
-        createProps(graph, {id: `rounds-${method}-${maximumIterations}`, method, maximumIterations})
+        createProps(graph, {
+          id: `rounds-${method}-${maximumIterations}`,
+          method,
+          maximumIterations,
+          finishSpanLimit: 0
+        })
       ).getCommandNodes(graph);
     };
     const nodes = buildNodes(3);
@@ -263,6 +274,33 @@ it('GPULineSimplification rounds are gated on the GPU and share pipelines (rules
     expect(countDistinctPipelines(buildNodes(4))).toBe(countDistinctPipelines(buildNodes(3)));
     expect(countDistinctPipelines(buildNodes(6))).toBe(countDistinctPipelines(buildNodes(4)));
   }
+});
+
+it('unrolls only rounds reachable by the longest possible line', () => {
+  const device = createNullWebGPUDevice();
+  for (const [method, rowCount, finishSpanLimit, rounds] of [
+    ['douglas-peucker', 1, 0, 1],
+    ['douglas-peucker', 10, 0, 8],
+    ['douglas-peucker', 10, 1, 8],
+    ['douglas-peucker', 10, 3, 6],
+    ['douglas-peucker', 34, 32, 1],
+    ['douglas-peucker', 35, 32, 2],
+    ['visvalingam', 2, 32, 1],
+    ['visvalingam', 10, 32, 8]
+  ] as const) {
+    const graph = new GPUCommandGraph(device);
+    const contributor = new GPULineSimplification({
+      method,
+      finishSpanLimit,
+      positions: createTransientView(graph, 'positions', 'float32x2', rowCount),
+      lineOffsets: createTransientView(graph, 'offsets', 'uint32', 2),
+      importance: createTransientView(graph, 'importance', 'float32', rowCount)
+    });
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.filter(node => node.id.endsWith('-gate'))).toHaveLength(rounds);
+    expect(contributor.estimatedCommandNodeCount).toBe(nodes.length);
+  }
+  device.destroy();
 });
 
 it('GPULineSimplification estimatedCommandNodeCount matches the unrolled importance nodes', () => {

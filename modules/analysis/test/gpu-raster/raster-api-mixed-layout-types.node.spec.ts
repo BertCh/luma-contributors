@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPURasterHANTS} from '../../src/raster-analysis/raster-time-series/gpu-raster-hants';
 import {GPURasterTemporalResample} from '../../src/raster-analysis/raster-time-series/gpu-raster-temporal-resample';

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCapacity,
@@ -103,7 +103,7 @@ function validatePathOptions(id: string, grid: GPURasterMetadata, capacity: numb
 }
 
 /** CPU twin with the same graph ports and no additional GPU size restrictions. */
-export class CPUCostDistancePathOperation extends GPUCPUOperation {
+export class CPUCostDistancePathOperation extends CPUAnalysisOperation {
   constructor(inputProps: CostDistancePathOperationProps) {
     const props = captureConstructionFields(inputProps, [
       'id',
@@ -146,17 +146,17 @@ export class CPUCostDistancePathOperation extends GPUCPUOperation {
       id,
       inputs: {backLinks: props.backLinks, target: props.target},
       outputs: {
-        [path.ids]: gpuGraph.vector('uint32', {length: props.capacity}),
-        [path.status.count]: gpuGraph.vector('uint32', {length: 1}),
-        [path.status.overflow]: gpuGraph.vector('uint32', {length: 1}),
+        [path.ids]: {type: 'vector', format: 'uint32', length: props.capacity},
+        [path.status.count]: {type: 'vector', format: 'uint32', length: 1},
+        [path.status.overflow]: {type: 'vector', format: 'uint32', length: 1},
         ...(requiredCount !== undefined
-          ? {[requiredCount]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[requiredCount]: {type: 'vector', format: 'uint32', length: 1}}
           : {}),
         ...(candidateOverflow !== undefined
-          ? {[candidateOverflow]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[candidateOverflow]: {type: 'vector', format: 'uint32', length: 1}}
           : {}),
         ...(iterationLimitReached !== undefined
-          ? {[iterationLimitReached]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[iterationLimitReached]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

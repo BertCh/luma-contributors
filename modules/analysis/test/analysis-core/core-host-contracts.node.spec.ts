@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUVector} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
 import {createRequire} from 'node:module';
 import type {Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {describe, expect, expectTypeOf, test} from 'vitest';
 import {createGPULocalFrame} from '../../src/analysis-core/contracts/local-frame';
 import {validateGPURecipeStatusPort} from '../../src/analysis-core/contracts/status';
@@ -561,10 +565,10 @@ describe('ENT-02: graph views across module conditions', () => {
       const otherGraph = new GPUCommandGraph(device);
       const first = createTransientView(graph, 'first', 'float32', 1);
       const second = createTransientView(graph, 'second', 'float32', 2);
-      const {GraphVectorView: ForeignVector} = createRequire(import.meta.url)(
-        '@luma.gl/graph/gpu-core'
+      const {GPUGraphVectorView: ForeignVector} = createRequire(import.meta.url)(
+        '@luma.gl/graph/api'
       ) as {
-        GraphVectorView: new (
+        GPUGraphVectorView: new (
           props: ConstructorParameters<typeof GraphVectorView>[0]
         ) => GraphVectorView;
       };
@@ -909,10 +913,8 @@ describe('review round 1 shared host boundaries', () => {
     try {
       const graph = new GPUCommandGraph(device);
       const chunk = createTransientView(graph, 'constant-shape', 'float32', 1);
-      const {GraphVectorView: Vector} = createRequire(import.meta.url)(
-        '@luma.gl/graph/gpu-core'
-      ) as {
-        GraphVectorView: new (
+      const {GPUGraphVectorView: Vector} = createRequire(import.meta.url)('@luma.gl/graph/api') as {
+        GPUGraphVectorView: new (
           props: ConstructorParameters<typeof GraphVectorView>[0]
         ) => GraphVectorView;
       };

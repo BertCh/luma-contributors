@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import typeScript from 'typescript';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {computeNetworkPathExtractionOnCPU} from '../../../src/gpu-network/network-analysis/cpu-network-path-extraction-operation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {formatNetworkPathReadout} from '../../../../../examples/deck/spatial-analysis-shared/network-path-readout';

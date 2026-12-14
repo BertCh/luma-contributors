@@ -161,7 +161,6 @@ const treeScans = new Map([
       ].map(name => `${ontology}/${name}.node.spec.ts`),
       `${analysisTests}/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts`,
       `${analysisTests}/utils/philox-random.node.spec.ts`,
-      'modules/kepler/test/curated/curated-analyses.node.spec.ts',
       `${lensesTests}/computation-lenses/gpu-spatial-analysis/s2-lens-contract.node.spec.ts`
     ]
   ],
@@ -183,7 +182,7 @@ const treeScans = new Map([
       `${administration}/upstream-first-guard.node.spec.ts`
     ]
   ],
-  ['modules/kepler', [publicSurface]],
+  ['modules/react', [publicSurface]],
   [
     analysisTests,
     [
@@ -238,16 +237,17 @@ beforeAll(async () => {
   for (const prefix of wgslRoots) addTreeScanner(prefix, reservedIdentifiers);
   for (const prefix of [
     ...moduleSources,
+    'modules/acoustics/test',
+    'modules/react/test',
     analysisTests,
     lensesTests,
-    'modules/kepler/test',
     'examples/deck'
   ]) {
     addTreeScanner(prefix, upstreamGuard);
   }
   for (const prefix of ['docs', 'examples', 'website']) addTreeScanner(prefix, publicSurface);
   // Wholesale re-exports are checked across every package's source tree.
-  for (const prefix of ['modules/analysis/src', 'modules/lenses/src', 'modules/kepler/src']) {
+  for (const prefix of moduleSources) {
     addTreeScanner(prefix, `${administration}/public-export-inventory.node.spec.ts`);
   }
   for (const prefix of ['docs/api', 'docs/lens-records']) {
@@ -543,18 +543,15 @@ it('escalates runner configuration and shared test harness changes', () => {
   expect(plan(harness!).tier).toBe('affected');
 });
 
-// The sprint added a raster audit importer, Kepler workflow consumers and a source inventory rule.
+// The sprint added a raster audit importer, and a source inventory rule.
 const distanceFieldAddedNodeSpecs = [
   `${administration}/kernel-audit/rejection-migration.node.spec.ts`,
-  'modules/kepler/test/curated/workflow-emerging-capture.node.spec.ts',
   `${lensesTests}/computation-lenses/website-generated-metadata.node.spec.ts`,
   // Imports every family barrel to review qualified operator contracts (BL landing).
   `${ontology}/qualified-operator-contracts-review.node.spec.ts`
 ];
 const distanceFieldAddedHeadlessSpecs = [
-  `${analysisTests}/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.spec.ts`,
-  'modules/kepler/test/curated/workflow-emerging-capture.spec.ts',
-  'modules/kepler/test/workflows/workflow-resident-surface.spec.ts'
+  `${analysisTests}/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.spec.ts`
 ];
 // With unknown old export names, the structural plan also follows the lens-directive source watch.
 const distanceFieldAddedStructuralSpecs = [
@@ -564,30 +561,44 @@ const distanceFieldAddedStructuralSpecs = [
   // Lists the checkout's test files to check that the perception example suites are planned.
   `${administration}/verify-chunk-planning.node.spec.ts`
 ];
-const distanceFieldAddedSpecCount =
-  distanceFieldAddedNodeSpecs.length + distanceFieldAddedHeadlessSpecs.length;
 const distanceFieldAddedTypecheckRoots = [
   ...distanceFieldAddedNodeSpecs,
   ...distanceFieldAddedHeadlessSpecs,
   // Spatial perception uses the distance field to find an interior point in a mask.
   'modules/analysis/src/raster-analysis/text-pointing/text-pointing-mask.ts'
 ];
+// The React pass enrolled the rainfall example and added consumers of the catchment recipe
+// and resident interpolation. Keep their runtime import paths in the focused inventory.
+const distanceFieldReactNodeSpecs = [
+  'examples/deck/react-spatial-analysis/src/rainfall-inspector.node.spec.ts',
+  'modules/react/test/engines-gv-8.node.spec.ts',
+  'modules/react/test/threshold.node.spec.ts'
+];
+const distanceFieldReactHeadlessSpecs = [
+  'modules/react/test/assistant.spec.ts',
+  'modules/react/test/atlas-resident-interpolation.spec.ts',
+  'modules/react/test/atlas-sql-selection.spec.ts',
+  'modules/react/test/atlas-surface.spec.ts',
+  'modules/react/test/engines-gv-8.spec.ts',
+  'modules/react/test/interpolation.spec.ts'
+];
 
 it('keeps the distance-field content edit focused on its importers', () => {
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const result = plan(path, 'focused', false);
   expect(result.tier).toBe('focused');
-  // 72 after the release pass of 2026-12-01 added importers (explorer contour seed, recipe stages);
-  // 73 after GN tranche 2 of 2026-12-03.
-  expect(result.node.length).toBeLessThanOrEqual(73 + distanceFieldAddedNodeSpecs.length);
-  expect(result.node).toEqual(expect.arrayContaining(distanceFieldAddedNodeSpecs));
+  expect(result.node.length).toBeLessThanOrEqual(65 + distanceFieldReactNodeSpecs.length);
+  expect(result.node).toEqual(
+    expect.arrayContaining([...distanceFieldAddedNodeSpecs, ...distanceFieldReactNodeSpecs])
+  );
   expect(result.node).toContain(`${ontology}/catalog-status-source.node.spec.ts`);
   expect(result.headless).toEqual(
     expect.arrayContaining([
       'modules/lenses/test/computation-lenses/forest-field-raster-lenses.spec.ts',
       'modules/lenses/test/computation-lenses/scalar-field-ridges.spec.ts',
       'modules/lenses/test/computation-lenses/showcase-join-readouts.spec.ts',
-      ...distanceFieldAddedHeadlessSpecs
+      ...distanceFieldAddedHeadlessSpecs,
+      ...distanceFieldReactHeadlessSpecs
     ])
   );
   const directSpecs = [
@@ -607,11 +618,9 @@ it('keeps the distance-field content edit focused on its importers', () => {
     `${analysisTests}/gpu-network/network-isochrones/isochrones-showcase-summary.node.spec.ts`
   ];
   expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(directSpecs));
-  expect(result.headless.length).toBeLessThanOrEqual(11 + distanceFieldAddedHeadlessSpecs.length);
+  expect(result.headless.length).toBeLessThanOrEqual(10 + distanceFieldReactHeadlessSpecs.length);
   expect(result.typecheckRoots).toEqual(expect.arrayContaining(distanceFieldAddedTypecheckRoots));
-  expect(result.typecheckRoots.length).toBeLessThanOrEqual(
-    92 + distanceFieldAddedTypecheckRoots.length
-  );
+  expect(result.typecheckRoots.length).toBeLessThanOrEqual(93);
   expect(result.checks).toEqual([]);
   expect(result.typecheckRoots.some(root => /^(scripts|website)\//.test(root))).toBe(false);
   expect(
@@ -668,32 +677,6 @@ it('keeps a content-only color-scale spec edit focused', () => {
   expect(result.headless).toContain(spec);
   expect(result.node.length).toBeLessThanOrEqual(12);
   expect(result.deferredStructure).toContain(`${administration}/doc-publication.node.spec.ts`);
-});
-
-it('keeps focused Kepler aggregation imports through the example runtime', () => {
-  const result = plan(
-    'modules/analysis/src/dataframe-analysis/column-classification/gpu-color-scale.ts',
-    'focused',
-    false
-  );
-  const runtime = 'examples/deck/kepler-compute/src/aggregation-runtime.ts';
-  const direct = [
-    'aggregation-bin-order',
-    'aggregation-scale-lookup.node',
-    'aggregation-statistics-plan.node',
-    'host-aggregation.node',
-    'host-aggregation'
-  ].map(name => `modules/kepler/test/${name}.spec.ts`);
-  expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(direct));
-  expect(
-    result.headless.filter(path => path.startsWith('modules/kepler/')).length
-  ).toBeGreaterThanOrEqual(17);
-  for (const spec of direct) {
-    expect(
-      result.explanations[spec]?.some(line => line.includes(` <- ${runtime} <- ${spec}`))
-    ).toBe(true);
-  }
-  expect(result.typecheckRoots).not.toContain(runtime);
 });
 
 it('selects the real website scripts and const-imported scene consumers', () => {
@@ -791,7 +774,6 @@ it('keeps tier run lists, candidates and typecheck roots monotone over both seed
     'modules/analysis/test/gpu-spatial-analysis/spatial-regionalization/regionalization-audit-twins-fixtures.ts',
     'modules/analysis/test/gpu-spatial-analysis/geometry-predicates/gpu-geometry-predicates-harness.ts',
     'modules/analysis/test/gpu-spatial-analysis/trajectory-cleaning/trajectory-output-oracle-utils.ts',
-    'modules/kepler/test/workflows/workflow-raster-handoff-fixtures.ts',
     'modules/analysis/test/gpu-spatial-analysis/dot-density/dot-density-cpu.ts',
     'modules/analysis/src/gpu-network/adjacency-matrix/index.ts',
     'modules/analysis/src/dataframe-analysis/pair-statistics/index.ts',
@@ -825,8 +807,6 @@ it('keeps tier run lists, candidates and typecheck roots monotone over both seed
     'modules/analysis/src/raster-analysis/raster-morphology/index.ts',
     'modules/analysis/src/raster-analysis/raster-zonal-statistics/cpu-raster-fractional-zonal-distribution-operation.ts',
     'modules/analysis/src/raster-analysis/raster-zonal-statistics/raster-zonal-fused-statistics.ts',
-    'modules/kepler/src/curated/samples/regional-raster-change.ts',
-    'modules/kepler/src/workflows/workflow-analysis-search.ts',
     'modules/lenses/src/computation-lenses/scenarios/gpu-spatial-analysis/spatial-lag.example.ts',
     'modules/lenses/src/computation-views/views/timing-view.ts',
     'modules/lenses/src/gpu-spatial-analysis/computation-pack/views/moran-scatter.ts'
@@ -883,19 +863,22 @@ it('bounds the focused structural distance-field edit with unknown old names', (
     expect.arrayContaining([...distanceFieldAddedNodeSpecs, ...distanceFieldAddedStructuralSpecs])
   );
   expect(structural.headless).toEqual(expect.arrayContaining(distanceFieldAddedHeadlessSpecs));
-  const addedSpecs = distanceFieldAddedSpecCount + distanceFieldAddedStructuralSpecs.length;
-  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(167 + addedSpecs);
+  // The pre-pass plan selected 162 specs. The nine runtime importers also apply here.
+  const addedSpecs = distanceFieldReactNodeSpecs.length + distanceFieldReactHeadlessSpecs.length;
+  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(162 + addedSpecs);
   expect(structural.typecheckRoots).toEqual(
     expect.arrayContaining([
       ...distanceFieldAddedTypecheckRoots,
       ...distanceFieldAddedStructuralSpecs
     ])
   );
-  const addedTypecheckRootCount =
-    distanceFieldAddedTypecheckRoots.length + distanceFieldAddedStructuralSpecs.length;
-  expect(structural.typecheckRoots.length - addedTypecheckRootCount).toBeLessThanOrEqual(
-    2 * (content.typecheckRoots.length - distanceFieldAddedTypecheckRoots.length)
-  );
+  // Bound extra roots independently of the number of content importers. Removing a
+  // consumer should not reduce the allowance for repository-wide structure checks.
+  const contentRoots = new Set(content.typecheckRoots);
+  const structuralOnly = structural.typecheckRoots.filter(root => !contentRoots.has(root));
+  // This fixture copies gate scripts and must not watch unrelated analysis sources.
+  expect(structuralOnly).not.toContain('modules/react/test/package-exports-gates.node.spec.ts');
+  expect(structuralOnly.length).toBeLessThanOrEqual(84 + distanceFieldAddedStructuralSpecs.length);
 });
 
 it('walks the terrain-illumination barrel inline type reference at affected', () => {

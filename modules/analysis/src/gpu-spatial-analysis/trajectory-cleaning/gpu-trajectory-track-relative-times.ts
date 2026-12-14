@@ -3,15 +3,19 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateTrajectoryBindings,
   validateTrajectoryOutputRanges
 } from '../trajectory-analysis/trajectory-binding-validation';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {getTrackSearchSource} from '../trajectory-analysis/trajectory-metrics-kernels';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/index';
@@ -53,10 +57,15 @@ export class GPUTrajectoryTrackRelativeTimes implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUTrajectoryTrackRelativeTimesProps;
 
-  constructor(props: GPUTrajectoryTrackRelativeTimesProps) {
-    this.id = props.id ?? 'trajectory-track-relative-times';
+  constructor(inputProps: GPUTrajectoryTrackRelativeTimesProps) {
+    const {id, props} = captureContributorProps(inputProps, 'trajectory-track-relative-times', {
+      timestamps: true,
+      trackOffsets: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      output: true
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     validateSinglePackedView(props.timestamps, ['uint32x2'], `${id} timestamps`);
     validateSinglePackedView(props.trackOffsets, ['uint32'], `${id} trackOffsets`);
     validateSinglePackedView(props.output, ['float32'], `${id} output`);

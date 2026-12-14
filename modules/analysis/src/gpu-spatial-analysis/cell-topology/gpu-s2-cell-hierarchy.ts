@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {createCellRowKernelNode} from '../cell-aggregation/cell-row-kernel';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -183,7 +183,7 @@ export class GPUS2CellHierarchy implements GPUCommandNodeProducer {
     validateGraphChunkBindingRanges(graph, id, {'output.cells': props.output.cells});
     const invocationsPerRow = 1;
     for (const chunk of this.chunkPlan.chunks) {
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length, 1),
         CHUNK_WORKGROUP_SIZE,

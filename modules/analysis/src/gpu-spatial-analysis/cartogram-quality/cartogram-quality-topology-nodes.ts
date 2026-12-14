@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUGridIndex,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLKernelNode,

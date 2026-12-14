@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph, type GPUCPUOperationProps} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
+import {type CPUCallbackProps} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -194,7 +195,7 @@ export type CPUResistanceConnectivityRecipeResult = {
 };
 
 /** CPU resistance stage in a mixed GPUGraph. The declared input vectors supply values each run. */
-export class CPUResistanceConnectivityOperation extends GPUCPUOperation {
+export class CPUResistanceConnectivityOperation extends CPUAnalysisOperation {
   readonly result: CPUResistanceConnectivityRecipeResult;
 
   constructor(props: ResistanceConnectivityOperationProps) {
@@ -209,13 +210,13 @@ export function createLegacyResistanceConnectivityStage(
   props: ResistanceConnectivityOperationProps
 ) {
   const {operationProps, result} = getConnectivityOperation(props, 'legacy');
-  return {operation: new GPUCPUOperation(operationProps), result};
+  return {operation: new CPUAnalysisOperation(operationProps), result};
 }
 
 function getConnectivityOperation(
   props: ResistanceConnectivityOperationProps,
   limits: 'cpu' | 'legacy'
-): {operationProps: GPUCPUOperationProps; result: CPUResistanceConnectivityRecipeResult} {
+): {operationProps: CPUCallbackProps; result: CPUResistanceConnectivityRecipeResult} {
   const captured = captureConstructionFields(props, [
     'id',
     'vertexCount',
@@ -275,10 +276,10 @@ function getConnectivityOperation(
       id,
       inputs,
       outputs: {
-        [potentials]: gpuGraph.vector('float32', {length: vertexCount}),
-        [currents]: gpuGraph.vector('float32', {length: edgeCount}),
-        [diagnostics]: gpuGraph.vector('float32x4', {length: 1}),
-        [status]: gpuGraph.vector('uint32x4', {length: 1})
+        [potentials]: {type: 'vector', format: 'float32', length: vertexCount},
+        [currents]: {type: 'vector', format: 'float32', length: edgeCount},
+        [diagnostics]: {type: 'vector', format: 'float32x4', length: 1},
+        [status]: {type: 'vector', format: 'uint32x4', length: 1}
       },
       execute({inputs: values}) {
         const edges = getCPUOperationUint32Rows(id, values, 'edges', 'uint32x2');

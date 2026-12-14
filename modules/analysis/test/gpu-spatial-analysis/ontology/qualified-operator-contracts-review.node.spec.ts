@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
 import * as gpuNetwork from '../../../src/gpu-network/index';
@@ -35,7 +35,7 @@ import {
   getGPUAnalysisOperatorForms,
   describeOutputs,
   searchGPUAnalysisTasks
-} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+} from '@luma-contributors/analysis/catalog';
 
 const SPATIAL = '@luma-contributors/analysis/gpu-spatial-analysis' as const;
 const lineIdentity = {package: SPATIAL, exportName: 'GPULineChunk'};

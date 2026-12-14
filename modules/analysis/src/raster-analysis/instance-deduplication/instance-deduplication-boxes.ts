@@ -4,10 +4,11 @@
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {fp64arithmetic} from '@luma.gl/shaders';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -35,17 +36,51 @@ fn rectangleArea(span: vec2<f32>) -> f32 {
   return positiveSpan.x * positiveSpan.y;
 }
 
-fn boxIntersectionOverUnion(left: vec4<f32>, right: vec4<f32>) -> f32 {
-  let leftSpan = left.zw - left.xy;
-  let rightSpan = right.zw - right.xy;
+fn boxAreaScale(leftSpan: vec2<f32>, rightSpan: vec2<f32>) -> f32 {
   let maximumArea = max(rectangleArea(leftSpan), rectangleArea(rightSpan));
   // A common power of two on both axes preserves the ratio. Cap the span shift at 63
   // (spans are at most 2^61) and reserve exponent headroom to sum the scaled areas.
-  let scale = ldexp(1.0, min(63, (125 - frexp(maximumArea).exp) / 2));
+  return ldexp(1.0, min(63, (125 - frexp(maximumArea).exp) / 2));
+}
+
+fn boxIntersectionOverUnion(left: vec4<f32>, right: vec4<f32>) -> f32 {
+  let leftSpan = left.zw - left.xy;
+  let rightSpan = right.zw - right.xy;
+  let scale = boxAreaScale(leftSpan, rightSpan);
   // Scale before subtracting the overlap endpoints so a narrow span can also survive flushing.
   let intersection = rectangleArea(min(left.zw, right.zw) * scale - max(left.xy, right.xy) * scale);
   let unionArea = rectangleArea(leftSpan * scale) + rectangleArea(rightSpan * scale) - intersection;
   return min(1.0, intersection / unionArea);
+}
+`;
+
+const HARD_CUTOFF_WGSL = /* wgsl */ `
+fn preciseBoxArea(lower: vec2<f32>, upper: vec2<f32>) -> vec2<f32> {
+  let width = sub_fp64(vec2f(upper.x, 0.0), vec2f(lower.x, 0.0));
+  let height = sub_fp64(vec2f(upper.y, 0.0), vec2f(lower.y, 0.0));
+  return mul_fp64(width, height);
+}
+
+fn exceedsBoxCutoff(left: vec4<f32>, right: vec4<f32>, threshold: f32) -> bool {
+  if (threshold == 1.0) { return false; }
+  let lower = max(left.xy, right.xy);
+  let upper = min(left.zw, right.zw);
+  if (any(upper <= lower)) { return false; }
+  if (threshold == 0.0) { return true; }
+  let overlap = boxIntersectionOverUnion(left, right);
+  // Only revisit close decisions. Subtracting endpoints, multiplying spans,
+  // forming the union and dividing can each round near a strict cutoff.
+  let comparisonBand = threshold * ${getWGSLFloatLiteral(8 * 2 ** -23)};
+  if (abs(overlap - threshold) > comparisonBand) {
+    return overlap > threshold;
+  }
+  let scale = boxAreaScale(left.zw - left.xy, right.zw - right.xy);
+  let intersection = preciseBoxArea(lower * scale, upper * scale);
+  let leftArea = preciseBoxArea(left.xy * scale, left.zw * scale);
+  let rightArea = preciseBoxArea(right.xy * scale, right.zw * scale);
+  let unionArea = sub_fp64(sum_fp64(leftArea, rightArea), intersection);
+  let difference = sub_fp64(intersection, mul_fp64(vec2f(threshold, 0.0), unionArea));
+  return difference.x > 0.0;
 }
 `;
 
@@ -189,7 +224,8 @@ ${rows ? 'rows[rowsOffset + index] = index;' : ''}`
           ...(hard ? [binding('parameters', props.parameters)] : []),
           binding('matrix', matrix, 'read_write')
         ],
-        declarations: BOX_WGSL,
+        modules: hard ? [fp64arithmetic] : undefined,
+        declarations: hard ? BOX_WGSL + HARD_CUTOFF_WGSL : BOX_WGSL,
         body: hard
           ? /* wgsl */ `
 let leftRank = index / ${wordCount}u;
@@ -205,7 +241,7 @@ if (firstRank + 31u > leftRank && orderKeys[orderKeysOffset + leftRank] != 0xfff
     if (rightRank >= ${count}u) { break; }
     if (rightRank <= leftRank || orderKeys[orderKeysOffset + rightRank] == 0xffffffffu) { continue; }
     let rightRow = orderedRows[orderedRowsOffset + rightRank];
-    if ((${classTest}) && boxIntersectionOverUnion(leftBox, readBox(rightRow)) > threshold) {
+    if ((${classTest}) && exceedsBoxCutoff(leftBox, readBox(rightRow), threshold)) {
       suppressionWord |= 1u << bit;
     }
   }

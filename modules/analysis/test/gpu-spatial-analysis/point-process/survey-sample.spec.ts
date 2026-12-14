@@ -284,6 +284,22 @@ it('uses combined ticket totals and keeps an invalid oversampled stratum out of 
     fixture.writeInput('tickets', inclusionTickets);
     expect(await fixture.run()).toEqual(result);
 
+    // Keep six tickets and a step of two. Reject a zero mass and a mass that could
+    // otherwise select the same site twice, even with a valid total in both cases.
+    for (const invalidMasses of [
+      [0, 2, 2, 2],
+      [3, 1, 1, 1]
+    ]) {
+      const invalidMassTickets = inclusionTickets.slice();
+      invalidMasses.forEach((mass, index) => {
+        invalidMassTickets[2 * index] = mass;
+      });
+      fixture.writeInput('tickets', invalidMassTickets);
+      expect(await fixture.run()).toEqual(invalid);
+    }
+    fixture.writeInput('tickets', inclusionTickets);
+    expect(await fixture.run()).toEqual(result);
+
     const secondStratumShortfall = response.slice();
     secondStratumShortfall[second.sourceRows[0]] = 0;
     secondStratumShortfall[second.oversampleRows[0]] = 0;

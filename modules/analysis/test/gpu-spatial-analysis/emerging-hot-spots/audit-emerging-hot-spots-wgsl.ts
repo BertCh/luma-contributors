@@ -5,8 +5,8 @@ import {
   createTransientView,
   getViewBindingRange,
   GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {GPUEmergingHotSpots} from '../../../src/gpu-spatial-analysis/emerging-hot-spots/gpu-emerging-hot-spots';
 import {

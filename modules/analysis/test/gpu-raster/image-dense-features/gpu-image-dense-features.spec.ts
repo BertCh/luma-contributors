@@ -5,7 +5,7 @@
 /// <reference types="vite/client" />
 
 import type {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core';

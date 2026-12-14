@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -442,7 +442,7 @@ rowMetrics[rowMetricsOffset + ROWS * 4u + 2u] = bitcast<f32>(0u);`
         const layout =
           level === result.length - 1
             ? {x: 1, y: 1, z: 1}
-            : getBoundedDispatchLayout(
+            : planAnalysisDispatch(
                 'Dorling reduction',
                 inputLength,
                 REDUCTION_WORKGROUP_SIZE,

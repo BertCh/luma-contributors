@@ -9,7 +9,11 @@
 // run on the CPU WGSL executor; the expectations are the documented sentinels (NaN for float
 // results, 0 for counts), not a second run of the same code.
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getWGSLKernelNodeRecord,

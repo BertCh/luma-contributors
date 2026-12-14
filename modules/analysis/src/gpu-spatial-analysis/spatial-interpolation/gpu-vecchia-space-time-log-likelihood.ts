@@ -24,10 +24,10 @@ import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/g
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   resolveGPUTemporalContext,
   type GPUTemporalContext

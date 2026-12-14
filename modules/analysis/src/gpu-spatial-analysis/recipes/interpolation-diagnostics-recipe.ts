@@ -7,7 +7,7 @@ import {resolveRecipeDestinations} from './recipe-utils';
 import {addPreparedRecipe} from './prepared-recipe';
 
 import {validateRecipeBoundary, getRecipeView as getOrCreateView} from './recipe-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {

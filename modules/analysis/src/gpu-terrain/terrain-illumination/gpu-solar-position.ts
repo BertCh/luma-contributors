@@ -2,19 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainOutputSelection} from './terrain-output-selection';
 
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
@@ -117,10 +118,15 @@ export class GPUSolarPosition implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUSolarPositionProps;
 
-  constructor(props: GPUSolarPositionProps) {
-    this.id = props.id ?? 'solar-position';
+  constructor(inputProps: GPUSolarPositionProps) {
+    const {id, props} = captureContributorProps(inputProps, 'solar-position', {
+      positions: true,
+      parameters: true,
+      output: {azimuth: true, altitude: true, daylight: true},
+      refraction: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
     const rowCount = props.positions.length;

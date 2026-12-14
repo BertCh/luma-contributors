@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 import {GPURasterEmbeddingSimilarity} from '../../../src/raster-analysis/raster-embeddings/gpu-raster-embedding-similarity';
 import {GPURasterEmbeddingCovariance} from '../../../src/raster-analysis/raster-embeddings/gpu-raster-embedding-covariance';
 import {
@@ -206,25 +206,24 @@ it('STA-11 explicit and graph-owned KMeans stopping views report the same budget
     const source = contributor.getResult(harness.graph).status;
     harness.graph.add(contributor);
     if (!explicit)
-      harness.graph.add(
-        createGPUCopyCommandNode({
-          id: 'read-stopping',
-          resources: [
-            {buffer: source, usage: 'copy-source'},
-            {buffer: statusRead, usage: 'copy-destination'}
-          ],
-          compile: () => ({
-            encode: ({commandEncoder, getBuffer}) =>
-              commandEncoder.copyBufferToBuffer({
-                sourceBuffer: getBuffer(source),
-                sourceOffset: source.byteOffset,
-                destinationBuffer: getBuffer(statusRead),
-                destinationOffset: statusRead.byteOffset,
-                size: 12
-              })
-          })
+      harness.graph.add({
+        type: 'copy',
+        id: 'read-stopping',
+        resources: [
+          {buffer: source, usage: 'copy-source'},
+          {buffer: statusRead, usage: 'copy-destination'}
+        ],
+        compile: () => ({
+          encode: ({commandEncoder, getBuffer}) =>
+            commandEncoder.copyBufferToBuffer({
+              sourceBuffer: getBuffer(source),
+              sourceOffset: source.byteOffset,
+              destinationBuffer: getBuffer(statusRead),
+              destinationOffset: statusRead.byteOffset,
+              size: 12
+            })
         })
-      );
+      } satisfies GPUCommandGraphCopyNode);
     const result = await harness.run([]);
     expect(result['labels']).toEqual([0, 0, 1, 1, 1]);
     expect(result['counts']).toEqual([2, 3]);

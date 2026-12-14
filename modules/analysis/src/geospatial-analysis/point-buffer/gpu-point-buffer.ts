@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
-  validatePackedView,
   type GPUCommandGraph,
   type GPUCommandGraphKernelMetadata,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
-import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {Kernel} from '@luma.gl/graph/api';
+import type {
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   getGPULengthUnits,
@@ -335,7 +338,7 @@ ${GUARDED_ATAN2_WGSL}`,
       return [createWGSLKernelNode(graph, kernelProps)];
     const offsetChunks = getGraphViewChunks(offsets);
     const layouts = offsetChunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         this.id,
         chunk.length,
         POINT_BUFFER_CHUNK_WORKGROUP_SIZE,
@@ -388,7 +391,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           const chunkParameters = slots[chunk.chunkIndex];
           const pointValues = chunk.views['points'];
           const offsetValues = offsetChunks[chunk.chunkIndex];
-          return createGPUComputeCommandNode<Parameters>({
+          return {
+            type: 'compute',
             id: `${this.id}-offsets-${chunk.chunkIndex}`,
             kernel: kernelDescription,
             workload: {
@@ -427,7 +431,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
                 destroy: () => kernel.destroy()
               };
             }
-          });
+          } satisfies GPUCommandGraphComputeNode<Parameters>;
         })
     ];
   }

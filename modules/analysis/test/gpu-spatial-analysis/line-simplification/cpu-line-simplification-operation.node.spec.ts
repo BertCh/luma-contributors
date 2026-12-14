@@ -269,6 +269,27 @@ it('matches hand-computed sequential Visvalingam removal, row ties and strict to
   expect(result.iterationCount[0]).toBe(2);
 });
 
+it('preserves each sequential removal prefix as neighboring triangle areas rise and fall', () => {
+  const heights = [3, 9, 1, 5, 3, 9, 0, 2, 8, 8, 8, 4, 9, 1, 8];
+  const positions = Float32Array.from([99, 99, ...heights.flatMap((height, row) => [row, height])]);
+  const lineOffsets = Uint32Array.of(1, 16);
+  // Direct triangle scans in ascending row order. Removing row 12 drops row 11's
+  // raw area to 0.5, but its effective area inherits the floor of 6.5.
+  const order = [9, 7, 3, 10, 4, 12, 11, 1, 2, 6, 8, 13, 5];
+  const areas = [0, 2, 3, 4, 5, 6.5, 6.5, 7, 11, 13, 13, 32, 32];
+  const expected = new Float32Array(16).fill(Infinity, 1);
+  for (const [index, row] of order.entries()) {
+    expected[row + 1] = areas[index];
+    const result = computeLineSimplificationOnCPU(
+      {positions, lineOffsets},
+      {method: 'visvalingam', maximumIterations: index + 1}
+    );
+    expect(result.importance).toEqual(expected);
+    expect(result.iterationCount[0]).toBe(index + 1);
+    expect(result.converged[0]).toBe(Number(index + 1 === order.length));
+  }
+});
+
 it('honors time interpolation, extrapolation and nonpositive-duration fallback', () => {
   const positions = new Float32Array([0, 0, 2, 0, 4, 0]);
   for (const [timestamps, expected] of [

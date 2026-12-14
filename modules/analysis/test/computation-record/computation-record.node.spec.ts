@@ -151,6 +151,23 @@ describe('computation record validation', () => {
         .issues
     ).toContainEqual(expect.objectContaining({path: 'graphs[1].resources[1].lastNode'}));
   });
+  it('checks out-of-order reuse against every earlier lifetime of the same allocation', () => {
+    const [first, second, output] = record.graphs[1].resources!;
+    const changed = replacePath(record, 'graphs[1].resources', [
+      second,
+      {...first, id: 'isolated', allocation: 'another'},
+      {...first, id: 'retained', retained: true},
+      first,
+      {...output, allocation: 'scratch', firstNode: 'step:0', lastNode: 'step:1'}
+    ]);
+    expect(validateGPUComputationRecord(changed).issues).toEqual(
+      Array(2).fill({
+        level: 'error',
+        path: 'graphs[1].resources[4].allocation',
+        message: 'Aliased resource lifetimes overlap'
+      })
+    );
+  });
   it.each(['sources', 'formulas'] as const)('rejects duplicate refs in %s', table => {
     const changed = replacePath(record, `refs.${table}`, [
       record.refs[table][0],
@@ -217,19 +234,23 @@ describe('record construction and references', () => {
   });
   it('SEAM-113: dependency revisions distinguish runs and preserve explicit IDs and legacy records', () => {
     const inputs = {...props, graphs: []};
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8')
+    );
+    const revision = `@luma.gl/graph@${manifest.devDependencies['@luma.gl/graph']}`;
     const first = createGPUComputationRecord({
       ...inputs,
-      dependencyRevision: '@luma.gl/graph@10.0.0'
+      dependencyRevision: revision
     });
     const same = createGPUComputationRecord({
       ...inputs,
-      dependencyRevision: '@luma.gl/graph@10.0.0'
+      dependencyRevision: revision
     });
     const changed = createGPUComputationRecord({
       ...inputs,
-      dependencyRevision: '@luma.gl/graph@10.0.0-alpha.17'
+      dependencyRevision: '@luma.gl/graph@10.0.0'
     });
-    expect(first.dependencyRevision).toBe('@luma.gl/graph@10.0.0');
+    expect(first.dependencyRevision).toBe(revision);
     expect(createGPUComputationRecord(inputs).dependencyRevision).toBe(first.dependencyRevision);
     expect(same.runId).toBe(first.runId);
     expect(same.executionId).not.toBe(first.executionId);
@@ -358,7 +379,7 @@ describe('record construction and references', () => {
     // The revision is pinned so the expected hash does not move when the default revision changes.
     const pinned = {...props, implementationRevision: 'analysis-2026-11-18-review-1'};
     const runId = getGPUComputationRunId(pinned);
-    expect(runId).toBe('run-68af678e');
+    expect(runId).toBe('run-94bf9662');
     expect(createGPUComputationRecord(pinned).runId).toBe(runId);
     expect(getGPUComputationRunId({...pinned, graphs: [...props.graphs].reverse()})).not.toBe(
       runId

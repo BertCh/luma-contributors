@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURasterGaussianBlur, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {captureGraphCommandNodes} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {

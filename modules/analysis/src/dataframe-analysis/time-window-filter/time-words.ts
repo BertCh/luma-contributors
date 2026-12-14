@@ -19,7 +19,10 @@
  * f32 above (relative error below 2^-23, two roundings), with the correct sign for any two values.
  */
 
-import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {validateRequirement} from '../../analysis-core/kernels/analysis-validation-error';
 import {packTimeWindowFadeDuration} from './time-window-parameters';
 

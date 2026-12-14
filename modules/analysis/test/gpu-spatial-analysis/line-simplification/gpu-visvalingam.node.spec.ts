@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPULineSimplification} from '../../../src/gpu-spatial-analysis/line-simplification/index';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -90,6 +90,13 @@ it('GPULineSimplification validates Visvalingam options', async () => {
   expect(() => create({method: 'other'})).toThrow(/method/);
   expect(create({}).maximumIterations).toBe(256);
   expect(create({maximumIterations: 8}).maximumIterations).toBe(8);
-  const nodes = create({}).getCommandNodes(graph);
-  expect(nodes.length).toBeGreaterThan(256 * 4);
+  // Three fixed nodes and four per reachable round. A five-row line has three interior rows.
+  expect(create({}).getCommandNodes(graph)).toHaveLength(3 + 3 * 4);
+  const longLine = create({
+    id: 'long-line',
+    positions: view('float32x2', 300),
+    importance: view('float32', 300)
+  });
+  expect(longLine.getCommandNodes(graph)).toHaveLength(3 + 256 * 4);
+  device.destroy();
 });

@@ -7,7 +7,7 @@
 // which still verifies that its adapter registry starts empty.
 import {Buffer, luma} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointDensity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {expect, it} from 'vitest';
 import {requireTestDevice} from '../../src/testing/require-test-device';

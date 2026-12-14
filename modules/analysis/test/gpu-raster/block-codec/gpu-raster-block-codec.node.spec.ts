@@ -8,9 +8,9 @@ import {
   GPUCommandGraph,
   GPUGraph,
   GPUGraphCompiler,
-  GPUUploadOperation,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  gpuUpload,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {getDemoTheme} from '../../../../../website/src/gpu/demos/kit';
@@ -565,27 +565,21 @@ it('lowers both named codec operations and validates the encode inputs at loweri
   props.output.compressed = 'later-output';
   const makeProgram = (inputFormat: 'uint32' | 'float32', encodeOperation = encoder) =>
     new GPUGraph()
-      .add(
-        new GPUUploadOperation({
-          output: 'elevation',
-          format: inputFormat,
-          data: inputFormat === 'uint32' ? new Uint32Array(6) : new Float32Array(6)
-        })
-      )
-      .add(
-        new GPUUploadOperation({
-          output: 'input-validity',
-          format: 'uint32',
-          data: new Uint32Array(6)
-        })
-      )
-      .add(
-        new GPUUploadOperation({
-          output: 'nodata-parameters',
-          format: 'uint32',
-          data: getGPURasterBlockCodecParameterValues({noDataValue})
-        })
-      )
+      .add(gpuUpload, {
+        output: 'elevation',
+        format: inputFormat,
+        data: inputFormat === 'uint32' ? new Uint32Array(6) : new Float32Array(6)
+      })
+      .add(gpuUpload, {
+        output: 'input-validity',
+        format: 'uint32',
+        data: new Uint32Array(6)
+      })
+      .add(gpuUpload, {
+        output: 'nodata-parameters',
+        format: 'uint32',
+        data: getGPURasterBlockCodecParameterValues({noDataValue})
+      })
       .add(encodeOperation)
       .add(decoder);
   try {

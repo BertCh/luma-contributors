@@ -73,6 +73,7 @@ import {GEOMETRY_CASES} from './cases-geometry';
 import {CELLS_AND_JOINS_CASES} from './cases-cells-and-joins';
 import {POINTS_AND_REGIONS_CASES} from './cases-points-and-regions';
 import {POINTCLOUD_AND_DATUM_CASES} from './cases-pointcloud-and-datum';
+import {HYDROCLIMATE_AUDIT_CASES} from './cases-hydroclimate';
 
 import {SPLAT_ATTRIBUTE_CASES} from './cases-splat-attribute';
 import {SPLAT_AXES_CASES} from './cases-splat-axes';
@@ -115,6 +116,7 @@ import {SPLAT_VOXEL_CASES} from './cases-splat-voxel';
 /** Every kernel-audit case, by area file. */
 export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCase[]>> = {
   'nearshore-waves': NEARSHORE_WAVES_AUDIT_CASES,
+  hydroclimate: HYDROCLIMATE_AUDIT_CASES,
   'coregionalization-fit': COREGIONALIZATION_FIT_AUDIT_CASES,
   'coverage-global': COVERAGE_GLOBAL_CASES,
   'coverage-network-movement': COVERAGE_NETWORK_MOVEMENT_CASES,

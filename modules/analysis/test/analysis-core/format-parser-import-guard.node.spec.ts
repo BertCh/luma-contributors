@@ -163,7 +163,7 @@ it('ignores packages installed transitively, public loaders.gl subpaths and look
       ].join('\n')
     );
     write(
-      'modules/kepler/src/types.d.ts',
+      'modules/acoustics/src/types.d.ts',
       "declare module 'd3-dsv' { export const version: string; }"
     );
     write(

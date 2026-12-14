@@ -6,9 +6,9 @@ import {expect, it, vi} from 'vitest';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import * as cpuJoin from '../../../src/gpu-spatial-analysis/spatial-join/cpu-feature-join';
 import {
   createCPUSpatialPredicateJoinOperation,

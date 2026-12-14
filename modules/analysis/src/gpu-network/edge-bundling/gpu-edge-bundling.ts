@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateRequirement,
@@ -265,8 +269,20 @@ export class GPUEdgeBundling implements GPUCommandNodeProducer {
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUEdgeBundlingProps) {
-    this.id = props.id ?? 'edge-bundling';
+  constructor(inputProps: GPUEdgeBundlingProps) {
+    const {id, props} = captureContributorProps(inputProps, 'edge-bundling', {
+      nodePositions: true,
+      sourceNodes: true,
+      targetNodes: true,
+      edgeMask: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      pointsPerEdge: true,
+      maximumIterations: true,
+      densityResolution: true,
+      parameters: true,
+      output: {paths: true, lineOffsets: true, drawRecord: true}
+    });
+    this.id = id;
     this.props = props;
     validateNetworkWritableViews(this.id, props.output);
     this.pointsPerEdge = props.pointsPerEdge ?? GPU_EDGE_BUNDLING_DEFAULTS.pointsPerEdge;
@@ -275,7 +291,7 @@ export class GPUEdgeBundling implements GPUCommandNodeProducer {
     this.densityResolution =
       props.densityResolution ?? GPU_EDGE_BUNDLING_DEFAULTS.densityResolution;
     this.edgeCount = props.sourceNodes.length;
-    const {id, pointsPerEdge, maximumIterations, densityResolution, edgeCount} = this;
+    const {pointsPerEdge, maximumIterations, densityResolution, edgeCount} = this;
     const {output} = props;
     this.spatialContext = resolveGPUSpatialContext(
       id,

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUPairGather} from '../../../src/gpu-spatial-analysis/pair-gather/index';
 import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/index';

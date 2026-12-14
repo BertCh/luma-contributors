@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {Buffer} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
 import {GPUKMeans} from '@luma.gl/graph/gpu-vector-search';
 import {
   captureGraphCommandNodes,

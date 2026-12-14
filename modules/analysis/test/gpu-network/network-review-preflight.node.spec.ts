@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
 import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
@@ -104,7 +105,7 @@ for (const exportName of [
     };
     let contributor: GPUCommandNodeProducer | undefined;
     const stop = new Error('captured contributor');
-    const add = vi.spyOn(context.graph, 'add').mockImplementation(value => {
+    const add = spyOnGraphEntries(context.graph).mockImplementation(value => {
       contributor = value as GPUCommandNodeProducer;
       throw stop;
     });

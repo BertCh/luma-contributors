@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkOptimizationInputOutputBuffers} from './network-optimization-bindings';
 
 import {validateNetworkLouvainBindings} from './network-louvain-bindings';
@@ -24,11 +28,11 @@ import {PERMUTATION_RANDOM_WGSL} from '../../analysis-core/kernels/permutation-r
 import {PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -184,10 +188,32 @@ export class GPUNetworkLouvain implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUNetworkLouvainProps;
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPUNetworkLouvainProps) {
-    this.id = props.id ?? 'network-louvain';
+  constructor(inputProps: GPUNetworkLouvainProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-louvain', {
+      nodeCount: true,
+      directed: true,
+      seed: true,
+      parameters: true,
+      maximumLevels: true,
+      maximumIterations: true,
+      output: {
+        communities: true,
+        objectiveTrace: true,
+        summary: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'iterationCount',
+            'converged',
+            'iterationLimitReached',
+            'invalidCount',
+            'approximation'
+          ])
+      },
+      weights: true,
+      topology: {offsets: true, neighbors: true, weights: true, nodePositions: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     validateRequirement(
       id,
       Boolean(props.weights) !== Boolean(props.topology),

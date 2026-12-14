@@ -9,7 +9,7 @@ import {
   validateRasterFractionalBindingByteLength,
   validateRasterFractionalWritableViews
 } from './fractional-coverage/raster-fractional-tile-kernel';
-import {getViewBindingRange} from '@luma.gl/graph/gpu-core';
+import {getViewBindingRange} from '@luma.gl/graph/api';
 import {
   getIndexedRasterFractionalCoverageNodes,
   validateFractionalCoverageBindings,
@@ -28,10 +28,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUPolygonGeometryFields} from '../analysis-core/contracts/index';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
@@ -48,7 +48,7 @@ import {
   GPUPolygonTriangulation,
   getPolygonTriangulationIndexCount
 } from '../analysis-core/polygon-triangulation/gpu-polygon-triangulation';
-import {GPUCompaction} from '@luma.gl/graph/gpu-core';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
@@ -56,7 +56,8 @@ import {
 import {
   getRasterBandViews,
   snapshotRasterBand,
-  validateRasterTextureBand,
+  snapshotRasterGrid,
+  validateRasterInputBand,
   validateRasterBandBelongsToGraph,
   getRasterBufferBandNodes,
   validateParameterTarget,
@@ -603,7 +604,8 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
     ]);
     const props = {
       ...captured,
-      input: snapshotRasterBand(captured.input),
+      grid: snapshotRasterGrid(captured.grid),
+      input: Object.freeze(snapshotRasterBand(captured.input)),
       coverage: snapshotFractionalCoverageOutput(captured.coverage),
       output: captureConstructionFields(captured.output, [
         'totals',
@@ -639,7 +641,6 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
       },
       ['coverage.status.candidateOverflow', 'parameters', 'cellAreas']
     );
-    validateRasterTextureBand(this.id, props.input, props.grid);
     validateRasterExpansionViews(
       this.id,
       props.grid,
@@ -715,6 +716,7 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
         `input.noDataValue must fit in ${props.input.format}`
       );
     }
+    validateRasterInputBand(this.id, props.input, props.grid);
     validateCapacity(this.id, 'zoneCount', props.zoneCount, 0, MAXIMUM_ZONE_COUNT);
     for (const [name, view] of Object.entries(props.output)) {
       requireRasterLength(view, props.zoneCount, this.id, `output.${name}`);
@@ -794,7 +796,7 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
       props.cellAreas,
       ...getGraphOutputViews(output)
     ]);
-    const band = getRasterBufferBandNodes(graph, id, props.input, props.grid, true);
+    const band = getRasterBufferBandNodes(graph, id, props.input, props.grid, 'reuse-canonical');
     const summary = createTransientView(graph, `${id}-summary`, 'float32x4', props.zoneCount);
     const coverageComplete = createTransientView(graph, `${id}-coverage-complete`, 'uint32', 1);
     // Slot 6 of the coverage georeference is the affine determinant; read per frame when supplied.
@@ -843,7 +845,7 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
         operation: 'GPURasterFractionalZonalStatistics',
         invocationCount: props.zoneCount,
         declarations: `${GET_NAN_WGSL}
-${props.cellAreas ? IS_FINITE_VALUE_WGSL : ''}
+${IS_FINITE_VALUE_WGSL}
 ${
   cellSizeMode === 'uniform'
     ? ''
@@ -889,8 +891,9 @@ for(var tuple=0u;tuple<min(count[countOffset],${coverage.zoneIds.length}u);tuple
   let area=${cellArea};
   ${props.cellAreas ? 'if (!isFiniteValue(area) || area <= 0.0) { covered=getNaN(); observed=covered; continue; }' : ''}
   let fraction=fractions[fractionsOffset+tuple];covered+=fraction*area;
-  if(validity[validityOffset+cell]!=0u){
-    let value=values[valuesOffset+cell];weighted+=value*fraction;
+  let value=values[valuesOffset+cell];
+  if(validity[validityOffset+cell]!=0u && isFiniteValue(value)){
+    weighted+=value*fraction;
     total+=value*fraction*${props.quantity === 'extensive' ? '1.0' : 'area'};
     observed+=fraction*area;observedFraction+=fraction;
   }

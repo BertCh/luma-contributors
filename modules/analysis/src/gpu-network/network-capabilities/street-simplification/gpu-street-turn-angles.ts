@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import type {
   GPUCompletenessStatusPort,
   GPUInvalidStatusPort

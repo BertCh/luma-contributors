@@ -6,12 +6,12 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {
   createTransientView,
-  GraphDataView,
-  validatePackedUint32View,
+  GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateGraphViewsBelongToGraph,
@@ -203,13 +203,13 @@ export class GPULISAMarkov implements GPUCommandNodeProducer {
       throw new Error(`${id} values length must equal rowCount * periodCount`);
     }
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       if (props.mask.length !== this.rowCount) {
         throw new Error(`${id} mask length must equal the weights row count`);
       }
     }
     if (props.output.quadrants) {
-      validatePackedUint32View(props.output.quadrants, `${id} output.quadrants`);
+      validateAnalysisIndexView(props.output.quadrants, `${id} output.quadrants`);
       if (props.output.quadrants.length !== this.rowCount * props.periodCount) {
         throw new Error(`${id} output.quadrants length must equal rowCount * periodCount`);
       }

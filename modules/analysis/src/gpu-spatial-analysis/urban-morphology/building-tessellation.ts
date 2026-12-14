@@ -5,7 +5,7 @@
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {getSpatialAnalysisPackedKernelNodes} from '../geographic-distribution/spatial-analysis-packed-kernel';
-import type {VertexFormat} from '@luma.gl/core';
+import type {VertexFormat} from '@luma.gl/core/api';
 import {
   addLocalBuildingTessellationRecipe,
   type GPUBuildingTessellationLocalProps
@@ -21,10 +21,10 @@ export {
 } from './building-tessellation-local';
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   validateUrbanRecipeBindings,
   validateUrbanStorageByteLength

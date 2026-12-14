@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUStatusScalar} from '../../../analysis-core/contracts/status';
 import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
 import {SCALED_QUOTIENT_WGSL} from '../../../analysis-core/kernels/scaled-quotient-wgsl';

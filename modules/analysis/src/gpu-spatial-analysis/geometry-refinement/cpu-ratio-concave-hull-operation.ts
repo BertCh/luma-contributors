@@ -4,7 +4,8 @@
 
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -205,7 +206,7 @@ export function computeRatioConcaveHullOnCPU(
 }
 
 /** CPU ratio hull twin, preserving local-priority rounds and explicit removal budgets. */
-export class CPURatioConcaveHullOperation extends GPUCPUOperation {
+export class CPURatioConcaveHullOperation extends CPUAnalysisOperation {
   constructor(props: RatioConcaveHullOperationProps) {
     props = snapshotRefinementOperationProps(props, 'hull');
     const id = props.id ?? 'ratio-concave-hull';
@@ -219,12 +220,7 @@ export class CPURatioConcaveHullOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.pointCount * 2)

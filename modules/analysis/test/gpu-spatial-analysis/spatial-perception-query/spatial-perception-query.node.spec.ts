@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {createGPUCopyCommandNode, createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   createGPUQueryScene,
@@ -464,18 +465,17 @@ it('releases encoder-owned resources and closes the query after an encode failur
     const query = createGPUQueryScene({
       device,
       bindScene(graph) {
-        graph.add(
-          createGPUCopyCommandNode({
-            id: 'query-encode-fault',
-            compile: () => ({
-              encode({commandEncoder}) {
-                staging.transferOwnershipTo(commandEncoder);
-                throw new Error('fixture throws during query encoding');
-              },
-              destroy: destroyNode
-            })
+        graph.add({
+          type: 'copy',
+          id: 'query-encode-fault',
+          compile: () => ({
+            encode({commandEncoder}) {
+              staging.transferOwnershipTo(commandEncoder);
+              throw new Error('fixture throws during query encoding');
+            },
+            destroy: destroyNode
           })
-        );
+        } satisfies GPUCommandGraphCopyNode);
         return {
           objects: {
             boxes: createTransientView(graph, 'empty-boxes', 'uint32', 0),

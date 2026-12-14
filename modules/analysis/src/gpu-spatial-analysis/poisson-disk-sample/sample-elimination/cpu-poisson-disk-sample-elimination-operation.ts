@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateRequirement,
@@ -215,7 +215,7 @@ function eliminateCandidates(
 }
 
 /** CPU twin for candidate rows already in host memory. */
-export class CPUPoissonDiskSampleEliminationOperation extends GPUCPUOperation {
+export class CPUPoissonDiskSampleEliminationOperation extends CPUAnalysisOperation {
   constructor(input: PoissonDiskSampleEliminationOperationProps) {
     const {props, id, spatialContext, output, status, inputs} =
       captureSampleEliminationOperation(input);
@@ -228,12 +228,12 @@ export class CPUPoissonDiskSampleEliminationOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [output.ids]: gpuGraph.vector('uint32', {length: props.capacity}),
-        [output.positions]: gpuGraph.vector('float32x2', {length: props.capacity}),
+        [output.ids]: {type: 'vector', format: 'uint32', length: props.capacity},
+        [output.positions]: {type: 'vector', format: 'float32x2', length: props.capacity},
         ...Object.fromEntries(
           POISSON_STATUS_FIELDS.map(field => [
             status[field],
-            gpuGraph.vector('uint32', {length: 1})
+            {type: 'vector', format: 'uint32', length: 1}
           ])
         )
       },

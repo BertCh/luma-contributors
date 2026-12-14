@@ -4,85 +4,17 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {getGPUCommandGraphAdapterIdentity} from '@luma.gl/graph/api/diagnostics';
 import {expect, it} from 'vitest';
 import {GPUPointCloudSMRF} from '../../src/pointcloud-analysis/operations/gpu-pointcloud-smrf';
 import {GPUPointCloudNeighborhoods} from '../../src/pointcloud-analysis/operations/gpu-pointcloud-neighborhoods';
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';
-import {getBenchmarkDistribution, getBenchmarkSettings} from '../utils/benchmark-settings';
+import {getBenchmarkSettings} from '../utils/benchmark-settings';
 import {requireTestDevice} from '../utils/require-test-device';
-import {submitGraph} from '../utils/gpu-contributor-test-utils';
+import {measurePointCloudGraph} from './point-cloud-benchmark-harness';
 
 const environment = (import.meta as unknown as {env?: Record<string, string | undefined>}).env;
 type Settings = ReturnType<typeof getBenchmarkSettings>;
-
-async function measureGraph(
-  device: Device,
-  graph: GPUCommandGraph,
-  validate: () => Promise<void>,
-  settings: Settings
-) {
-  const compileStarted = performance.now();
-  const compiled = graph.compile();
-  const compileMilliseconds = performance.now() - compileStarted;
-  const querySet = device.features.has('timestamp-query')
-    ? device.createQuerySet({type: 'timestamp', count: 2 * (compiled.stats.nodeOrder.length + 1)})
-    : undefined;
-  const execute = async () => {
-    const started = performance.now();
-    const encodeStarted = performance.now();
-    submitGraph(device, compiled, undefined);
-    const encodeSubmitMilliseconds = performance.now() - encodeStarted;
-    await (device.handle as GPUDevice).queue.onSubmittedWorkDone();
-    return {wallMilliseconds: performance.now() - started, encodeSubmitMilliseconds};
-  };
-  try {
-    const firstExecution = await execute();
-    await validate();
-    for (let warmup = 0; warmup < settings.warmupCount; warmup++) await execute();
-    const wallSamples = [];
-    for (let sample = 0; sample < settings.sampleCount; sample++) wallSamples.push(await execute());
-    await validate();
-    const profileSamples = [];
-    if (querySet) {
-      for (let sample = -settings.warmupCount; sample < settings.sampleCount; sample++) {
-        const encoder = device.createCommandEncoder({timeProfilingQuerySet: querySet});
-        const encoding = compiled.encode(encoder, {parameters: undefined});
-        device.submit(encoder.finish());
-        const timings = await encoding.readTimings();
-        if (sample >= 0)
-          profileSamples.push({
-            cpuEncodeTimeMilliseconds: timings.cpuEncodeTimeMilliseconds,
-            gpuStartTimeMilliseconds: timings.gpuStartTimeMilliseconds ?? null,
-            gpuEndTimeMilliseconds: timings.gpuEndTimeMilliseconds ?? null,
-            nodes: timings.nodes.map(node => ({
-              id: node.id,
-              hasGPUTimestamps: node.hasGPUTimestamps,
-              gpuTimeMilliseconds: node.gpuTimeMilliseconds ?? null,
-              cpuEncodeTimeMilliseconds: node.cpuEncodeTimeMilliseconds
-            }))
-          });
-      }
-      await validate();
-    }
-    return {
-      compileMilliseconds,
-      firstExecution,
-      wallSamples,
-      wallDistribution: getBenchmarkDistribution(
-        wallSamples.map(sample => sample.wallMilliseconds)
-      ),
-      profileSamples: querySet ? profileSamples : null,
-      nodeOrder: compiled.stats.nodeOrder,
-      physicalTransientBytes: compiled.stats.physicalTransientResourceBytes,
-      logicalTransientBytes: compiled.stats.logicalTransientBytes,
-      correctnessStatus: 'passed'
-    };
-  } finally {
-    querySet?.destroy();
-    compiled.destroy();
-  }
-}
 
 async function measureNeighborhoods(
   device: Device,
@@ -190,7 +122,7 @@ async function measureNeighborhoods(
       setupAndUploadMilliseconds,
       inputBytes: positions.byteLength + queryCount * 4,
       outputBytes: queryCount * (capacity * 8 + 8),
-      ...(await measureGraph(device, fixture.graph, validate, settings))
+      ...(await measurePointCloudGraph(device, fixture.graph, validate, settings))
     };
   } finally {
     fixture.destroy();
@@ -264,7 +196,7 @@ async function measureGroundClassification(
       setupAndUploadMilliseconds,
       inputBytes: sourceCount * 16,
       outputBytes: cellCount * 4 + sourceCount * 12,
-      ...(await measureGraph(device, fixture.graph, validate, settings))
+      ...(await measurePointCloudGraph(device, fixture.graph, validate, settings))
     };
   } finally {
     fixture.destroy();
@@ -283,6 +215,7 @@ it.skipIf(environment?.['VITE_IRREGULAR_GEOSPATIAL_PROFILE'] !== 'true')(
         settings,
         fixtureVersion: 1,
         device: device.info,
+        adapter: getGPUCommandGraphAdapterIdentity(device),
         userAgent: navigator.userAgent,
         hardwareConcurrency: navigator.hardwareConcurrency,
         timestampQueriesAvailable: device.features.has('timestamp-query'),

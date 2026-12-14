@@ -4,14 +4,15 @@
 import {
   getViewBindingRange,
   getViewElementOffset,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUComputationDatumBinding,
   GPUComputationLoopCoordinate,
   GPUComputationNodeAnnotation
 } from './computation-record-types';
+import {getAnalysisWordLayout} from '../analysis-core/kernels/analysis-word-layout';
 import {hashGPUComputationText} from './hash-computation-text';
 
 /** Kernel facts an analysis operator records for one compute node. */
@@ -98,24 +99,21 @@ export function createGPUKernelAnnotation(
         resource: 'buffer' in view ? view.buffer.id : view.id,
         access,
         ...('buffer' in view && {
-          elementType: elementType ?? getGPUElementType(view.format),
-          elementOffset: getViewElementOffset(view),
-          bindingByteOffset: getViewBindingRange(view).offset,
-          bindingByteLength: getViewBindingRange(view).size,
-          length: view.length
+          elementType: elementType ?? getAnalysisWordLayout(view.format)?.scalarType ?? view.format,
+          ...describeKernelBindingLayout(view)
         })
       }))
     })
   };
 }
 
-/** Maps a packed GPU vector format to the scalar WGSL element type used in bindings. */
-export function getGPUElementType(format: string): string {
-  return format.startsWith('float32')
-    ? 'f32'
-    : format.startsWith('sint32')
-      ? 'i32'
-      : format.startsWith('uint32')
-        ? 'u32'
-        : format;
+/** Both explicit annotations and recorded kernels use luma's aligned binding window. @internal */
+export function describeKernelBindingLayout(view: GraphDataView) {
+  const {offset, size} = getViewBindingRange(view);
+  return {
+    elementOffset: getViewElementOffset(view),
+    bindingByteOffset: offset,
+    bindingByteLength: size,
+    length: view.length
+  };
 }

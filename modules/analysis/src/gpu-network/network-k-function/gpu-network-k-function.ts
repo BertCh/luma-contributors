@@ -2,23 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
 import {clamp} from '@math.gl/core/matrix';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   resolveGPUSpatialContext,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT
 } from '../../analysis-core/contracts/spatial-context';
 import {
   createTransientView,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -330,11 +334,39 @@ export class GPUNetworkKFunction implements GPUCommandNodeProducer {
   /** Resolved spatial context of the event snapping. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUNetworkKFunctionProps) {
-    this.id = props.id ?? 'network-k-function';
+  constructor(inputProps: GPUNetworkKFunctionProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-k-function', {
+      spatialContext: snapshotConstructionSpatialContext,
+      positions: true,
+      topology: {offsets: true, neighbors: true, weights: true, nodePositions: true},
+      maximumSnapDistance: true,
+      candidateCapacity: true,
+      spatialSort: true,
+      maximumDistance: true,
+      networkLength: true,
+      parameters: true,
+      bandCount: true,
+      simulationCount: true,
+      rowsPerBlock: true,
+      laneCount: true,
+      maximumIterations: true,
+      localIterations: true,
+      output: {
+        kValues: true,
+        pairCounts: true,
+        envelope: true,
+        snappedEventCount: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'overflow',
+            'converged',
+            'iterationLimitReached'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
     validateNetworkWritableViews(this.id, props.output);
-    const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

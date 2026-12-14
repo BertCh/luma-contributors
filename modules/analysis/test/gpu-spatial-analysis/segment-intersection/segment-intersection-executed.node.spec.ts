@@ -8,7 +8,11 @@
 // layout), GPUSort/GPUScan (Morton sort, probe scan) and the bounds reduction.
 
 import {useCPUExecutorTestHooks} from './cpu-executor-test-hooks';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {GPUSegmentIntersection} from '../../../src/gpu-spatial-analysis/segment-intersection/index';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

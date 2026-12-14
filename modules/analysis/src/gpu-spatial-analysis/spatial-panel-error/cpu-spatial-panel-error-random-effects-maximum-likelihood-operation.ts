@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement,
@@ -521,19 +522,14 @@ export function computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU(
 }
 
 /** Preferred float64 execution for CPU-resident panels, with the GPU operation's named ports. */
-export class CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation extends GPUCPUOperation {
+export class CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation extends CPUAnalysisOperation {
   constructor(props: SpatialPanelErrorRandomEffectsMaximumLikelihoodOperationProps) {
     const ports = getPanelErrorRandomEffectsOperationPorts(props);
     const {id} = ports;
     super({
       id,
       inputs: ports.inputs,
-      outputs: Object.fromEntries(
-        Object.values(ports.outputs).map(descriptor => [
-          descriptor.value,
-          gpuGraph.vector(descriptor.format, {length: descriptor.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(ports.outputs),
       execute({inputs}) {
         const result = computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU(
           {

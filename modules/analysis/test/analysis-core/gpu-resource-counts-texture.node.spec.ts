@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, Texture} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
 import {getGPUResourceCounts} from '../../src/testing/gpu-resource-counts';

@@ -2,13 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUMatVec,
-  GPUReduction,
-  GPUSort,
-  type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import {GPUMatVec, GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_BACKGROUND_LABEL,
   GPU_CAMERA_GEOMETRY_WGSL

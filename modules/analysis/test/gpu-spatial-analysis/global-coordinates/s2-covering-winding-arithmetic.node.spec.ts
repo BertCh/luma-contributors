@@ -6,7 +6,7 @@ import {
   Float32CoveringPredicate,
   createFineCoveringRectangle
 } from './s2-covering-float32-predicate';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUS2PolygonCovering} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-polygon-covering';
 import {computeS2PolygonCoveringOnCPU} from '../../../src/gpu-spatial-analysis/cell-topology/cpu-s2-polygon-covering-operation';
 import {

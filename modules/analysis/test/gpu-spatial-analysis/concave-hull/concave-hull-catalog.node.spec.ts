@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it, vi} from 'vitest';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {expect, it} from 'vitest';
 import {transpileModule, ScriptTarget, ModuleKind} from 'typescript';
 import {entries} from '../../../../../website/src/catalog/entries/geometry-construction-overlay';
 import {getGPUSpatialAnalysisOperator} from '../../../src/gpu-spatial-analysis/ontology/spatial-analysis-operators';
@@ -29,7 +30,7 @@ it('R7 publishes groupCount convergence rows and executes the packed catalog exa
     const graph = new GPUCommandGraph(device);
     const positions = createTransientView(graph, 'positions', 'float32x2', 6);
     const labels = createTransientView(graph, 'labels', 'uint32', 6);
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     // Execute the published allocation and construction verbatim, stopping before device compilation.
     const source = entry.example.split('const compiled')[0].replace(/^import[^\n]*\n/gm, '');
     const javascript = transpileModule(source, {

@@ -3,12 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -117,8 +121,34 @@ export class GPUNetworkCentralityScheduleStep implements GPUCommandNodeProducer 
   readonly estimatedCommandNodeCount: number;
   private readonly preparation: PreparedNetworkCentrality;
 
-  constructor(props: GPUNetworkCentralityScheduleStepProps) {
-    this.id = props.id ?? 'network-centrality-schedule-step';
+  constructor(inputProps: GPUNetworkCentralityScheduleStepProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-centrality-schedule-step', {
+      topology: {offsets: true, neighbors: true, weights: true, nodePositions: true},
+      reverseTopology: {offsets: true, neighbors: true, weights: true, nodePositions: true},
+      pivotNodes: true,
+      costLimit: true,
+      laneCount: true,
+      maximumIterations: true,
+      localIterations: true,
+      betweennessScale: true,
+      sampling: true,
+      output: {
+        betweenness: true,
+        edgeBetweenness: true,
+        closeness: true,
+        harmonicCloseness: true,
+        reachedCounts: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'approximation',
+            'converged',
+            'iterationLimitReached',
+            'zeroWeightCycle'
+          ])
+      },
+      reset: true
+    });
+    this.id = id;
     this.props = props;
     validateSinglePackedView(props.reset, ['uint32'], `${this.id} reset`);
     validateCapacity(this.id, 'reset.length', props.reset.length, 1, 1);

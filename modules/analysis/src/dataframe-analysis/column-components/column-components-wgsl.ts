@@ -57,6 +57,15 @@ fn readColumnExtent(index: u32) -> vec4<f32> {
 `;
 }
 
+/** Complete rows share support. Adjacent columns occupy the two lanes of an extent record. */
+export const READ_COMPLETE_COLUMN_EXTENT_WGSL = /* wgsl */ `
+fn readCompleteColumnExtent(columns: vec2<u32>) -> vec4<f32> {
+  let first = extentsOffset + EXTENT_WORDS * (columns.x / 2u) + columns.x % 2u;
+  let second = extentsOffset + EXTENT_WORDS * (columns.y / 2u) + columns.y % 2u;
+  return vec4<f32>(extents[first], extents[second], extents[first + 2u], extents[second + 2u]);
+}
+`;
+
 export const WRITE_COLUMN_EXTENT_WGSL = /* wgsl */ `
 fn writeColumnExtent(index: u32, extent: vec4<f32>) {
   let offset = extentOutputOffset + EXTENT_WORDS * index;

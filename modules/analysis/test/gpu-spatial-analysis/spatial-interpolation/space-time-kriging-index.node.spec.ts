@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   GPUSpaceTimeKriging,
@@ -281,7 +281,7 @@ it('allows adjacent shared-buffer output chunks and ignores empty chunk bindings
   const values = view('float32x4', 2);
   const status = view('uint32', 2);
   const chunks = <Format extends 'float32x4' | 'uint32'>(
-    storage: import('@luma.gl/graph/gpu-core').GraphDataView<Format>
+    storage: import('@luma.gl/graph/api').GPUGraphDataView<Format>
   ) =>
     createVectorView(storage.buffer.id, storage.format, [
       graph.createDataView(storage.buffer, {format: storage.format, length: 1, byteOffset: 0}),

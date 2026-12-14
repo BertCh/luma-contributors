@@ -7,9 +7,9 @@ import {
   GPUCommandGraph,
   GPUGraph,
   GPUGraphCompiler,
-  GPUUploadOperation,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  gpuUpload,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
@@ -458,11 +458,9 @@ it('preflights the named output shape, graph names and resolved bilinear inputs'
     ).toThrow('named-sample outputs.values.value must be a non-empty graph value name');
     const makeProgram = (format: 'float32' | 'float32x2') =>
       new GPUGraph()
-        .add(new GPUUploadOperation({output: 'blocks', format: 'uint32', data: new Uint32Array(8)}))
-        .add(
-          new GPUUploadOperation({output: 'bound', format: 'float32', data: new Float32Array(2)})
-        )
-        .add(new GPUUploadOperation({output: 'query', format, data: new Float32Array(2)}))
+        .add(gpuUpload, {output: 'blocks', format: 'uint32', data: new Uint32Array(8)})
+        .add(gpuUpload, {output: 'bound', format: 'float32', data: new Float32Array(2)})
+        .add(gpuUpload, {output: 'query', format, data: new Float32Array(2)})
         .add(operation);
     const compiler = new GPUGraphCompiler(device);
     expect(() => compiler.compile(makeProgram('float32'))).toThrow(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {SNAP_SOURCE} from '../../../src/gpu-spatial-analysis/geometry-edit/geometry-edit-kernels';
 import {getCoverageSnapKeyWGSL} from '../../../src/gpu-spatial-analysis/polygon-coverage-topology/coverage-topology-kernels';

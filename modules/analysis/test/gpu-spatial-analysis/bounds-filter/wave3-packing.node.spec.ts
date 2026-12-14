@@ -7,7 +7,7 @@ import {
   GPUBoundsFilter,
   type GPUBoundsFilterProps
 } from '../../../src/gpu-spatial-analysis/bounds-filter/gpu-bounds-filter';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('PCK-03 refuses wrapped inversion lost to float32 before touching the target', () => {

@@ -3,16 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateTrajectoryBindings,
   validateTrajectoryOutputRanges
 } from '../trajectory-analysis/trajectory-binding-validation';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -135,10 +140,18 @@ export class GPUTrajectoryOutlierFlags implements GPUCommandNodeProducer {
   readonly props: GPUTrajectoryOutlierFlagsProps;
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUTrajectoryOutlierFlagsProps) {
-    this.id = props.id ?? 'trajectory-outlier-flags';
+  constructor(inputProps: GPUTrajectoryOutlierFlagsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'trajectory-outlier-flags', {
+      positions: true,
+      timestamps: true,
+      trackOffsets: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      spatialContext: snapshotConstructionSpatialContext,
+      parameters: true,
+      output: {flags: true, trackFlaggedCounts: true}
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

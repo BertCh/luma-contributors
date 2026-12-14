@@ -463,7 +463,7 @@ it.each([
   expect(hrefs).toContain(`${basePath}explore/?tab=figures#recorded`);
   expect(hrefs).toContain('https://example.org/explore/');
   expect(hrefs).toContain(
-    'https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/VALIDATION-CATALOG.md'
+    'https://github.com/visgl/luma-contributors/blob/master/modules/analysis/README.md'
   );
   expect(hrefs.some(href => href.includes('/docs/../examples/'))).toBe(false);
   expect(hrefs).toContain('//example.org/readme.md');

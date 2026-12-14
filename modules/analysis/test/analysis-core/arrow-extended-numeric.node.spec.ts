@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getArrowVectorBufferSource} from '@luma.gl/graph/arrow';
+import {getArrowVectorBufferSource} from '@luma.gl/graph/arrow/adapters';
 import * as arrow from 'apache-arrow';
 import {expect, it} from 'vitest';
 import {

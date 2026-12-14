@@ -9,7 +9,7 @@
 // saved (see its handoff):
 //   npx vitest run --project headless modules/analysis/test/gpu-spatial-analysis/linear-referencing/linear-referencing-spherical-ab.spec.ts
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPULinearReferencing} from '../../../src/gpu-spatial-analysis/linear-referencing/index';

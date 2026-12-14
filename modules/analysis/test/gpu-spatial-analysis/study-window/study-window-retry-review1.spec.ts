@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
-import {GPUData} from '@luma.gl/graph/gpu-data';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {DynamicBuffer} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it, vi} from 'vitest';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
@@ -29,9 +29,10 @@ for (const dynamic of [false, true])
         byteLength: 512,
         usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
       });
+      buffer.transferOwnershipTo(null);
       buffer.write(values, 256);
       buffers.push(buffer);
-      const wrapper = new DynamicBuffer(device, {buffer, ownsBuffer: false});
+      const wrapper = new DynamicBuffer(device, {buffer});
       wrappers.push(wrapper);
       return original.importGPUData(
         name,
@@ -40,7 +41,7 @@ for (const dynamic of [false, true])
           format,
           length: values.length / (format === 'float32x2' ? 2 : 1),
           byteOffset: 256,
-          ownsBuffer: false
+          bufferOwnership: 'borrow'
         })
       );
     };

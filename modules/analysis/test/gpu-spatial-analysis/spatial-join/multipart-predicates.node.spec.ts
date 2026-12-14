@@ -19,7 +19,7 @@ import {
   createCPUSpatialPredicateJoinOperation,
   createSpatialPredicateJoinOperation
 } from '../../../src/gpu-spatial-analysis/spatial-join/feature-join-operation';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 for (const fixture of MULTIPART_PREDICATE_FIXTURES) {

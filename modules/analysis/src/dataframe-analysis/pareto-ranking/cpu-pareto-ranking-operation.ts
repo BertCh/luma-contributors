@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement,
@@ -230,19 +231,14 @@ export function computeParetoRankingOnCPU(
 }
 
 /** CPU twin for named GPUGraph values. Prefer this route when the objectives already live on CPU. */
-export class CPUParetoRankingOperation extends GPUCPUOperation {
+export class CPUParetoRankingOperation extends CPUAnalysisOperation {
   constructor(props: ParetoRankingOperationProps) {
     const {id, rowCount, objectiveCount, weightVectorCount, maximumIterations, inputs, outputs} =
       getParetoRankingOperationPorts(props);
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: rows}) {
         const objectives = getCPUOperationFloat32Rows(id, rows, 'objectives');
         validateViewLength(id, 'objectives', objectives, rowCount * objectiveCount);

@@ -4,8 +4,8 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {makeGPURasterBand, makeGPURasterMetadata} from '../../src/raster-analysis/index';
 import {

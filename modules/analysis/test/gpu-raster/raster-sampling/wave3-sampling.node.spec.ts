@@ -31,7 +31,7 @@ it('FLT-02 packs the same reciprocal of the canonical float32 step in every rout
   );
 });
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURasterProfile} from '../../../src/raster-analysis/raster-sampling/gpu-raster-profile';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
@@ -131,16 +131,14 @@ it('W3-08 defaults to propagate and rejects unsupported tokens', () => {
 });
 
 import {createRequire} from 'node:module';
-import {GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphVectorView as GraphVectorView} from '@luma.gl/graph/api';
 import {validateRasterSamplingView} from '../../../src/raster-analysis/raster-sampling/raster-sampling-utils';
 import {validateIsolinesView} from '../../../src/raster-analysis/isolines/isolines-utils';
 
 it('W3-09 rejects foreign-condition chunked vectors and accepts actual packed views', () => {
   const ForeignGraphVectorView = (
-    createRequire(import.meta.url)(
-      '@luma.gl/graph/gpu-core'
-    ) as typeof import('@luma.gl/graph/gpu-core')
-  ).GraphVectorView;
+    createRequire(import.meta.url)('@luma.gl/graph/api') as typeof import('@luma.gl/graph/api')
+  ).GPUGraphVectorView;
   expect(ForeignGraphVectorView).not.toBe(GraphVectorView);
   const device = createNullWebGPUDevice();
   try {

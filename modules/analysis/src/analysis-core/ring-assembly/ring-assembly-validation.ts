@@ -7,7 +7,7 @@ import type {GPUSegmentRingAssemblyProps} from './segment-ring-assembly-types';
 
 import {validateRingOutputDispatches, getOutputViews} from './ring-output-validation';
 
-import {validatePackedUint32View} from '@luma.gl/graph/gpu-core';
+import {validateAnalysisIndexView} from '../kernels/gpu-contributor-utils';
 
 import {
   validateRequirement,
@@ -136,14 +136,14 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
     ['output.status.touchingSegmentCount', output.status.touchingSegmentCount]
   ] as const) {
     if (view) {
-      validatePackedUint32View(view, `${id} ${name}`);
+      validateAnalysisIndexView(view, `${id} ${name}`);
       if (view.length < 1) {
         throw new Error(`${id} ${name} must contain one uint32 row`);
       }
     }
   }
   if (props.groups) {
-    validatePackedUint32View(props.groups, `${id} groups`);
+    validateAnalysisIndexView(props.groups, `${id} groups`);
     if (props.groups.length !== segments) {
       throw new Error(`${id} groups length must equal the segment row count`);
     }
@@ -151,7 +151,7 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
   if (output.ringGroups && !props.groups) {
     throw new Error(`${id} output.ringGroups needs the groups input`);
   }
-  validatePackedUint32View(output.ringOffsets, `${id} output.ringOffsets`);
+  validateAnalysisIndexView(output.ringOffsets, `${id} output.ringOffsets`);
 
   validateSinglePackedView(output.positions, ['float32x2'], `${id} output.positions`);
 
@@ -162,7 +162,7 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
     ['ringGroups', output.ringGroups]
   ] as const) {
     if (view) {
-      validatePackedUint32View(view, `${id} output.${name}`);
+      validateAnalysisIndexView(view, `${id} output.${name}`);
       if (view.length !== ringCapacity) {
         throw new Error(`${id} output.${name} length must equal the ring capacity`);
       }
@@ -184,7 +184,7 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
       if (!props.groups) {
         throw new Error(`${id} output.polygons.shellGroups needs the groups input`);
       }
-      validatePackedUint32View(polygons.shellGroups, `${id} output.polygons.shellGroups`);
+      validateAnalysisIndexView(polygons.shellGroups, `${id} output.polygons.shellGroups`);
       if (polygons.shellGroups.length !== ringCapacity) {
         throw new Error(
           `${id} output.polygons.shellGroups must have ${ringCapacity} rows (the ring capacity)`
@@ -196,7 +196,7 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
       ['polygonOffsets', polygons.polygonOffsets, ringCapacity + 1],
       ['featureOffsets', polygons.featureOffsets, ringCapacity + 1]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.polygons.${name}`);
+      validateAnalysisIndexView(view, `${id} output.polygons.${name}`);
       if (view.length !== length) {
         throw new Error(`${id} output.polygons.${name} must have ${length} rows`);
       }
@@ -208,7 +208,7 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
     ['segmentFlags', output.segmentFlags]
   ] as const) {
     if (view) {
-      validatePackedUint32View(view, `${id} output.${name}`);
+      validateAnalysisIndexView(view, `${id} output.${name}`);
       if (view.length !== segments) {
         throw new Error(`${id} output.${name} length must equal the segment row count`);
       }

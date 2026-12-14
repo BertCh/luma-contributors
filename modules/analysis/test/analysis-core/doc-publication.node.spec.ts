@@ -54,7 +54,7 @@ it('R7 rejects a missing fixture target or a different repository link base', ()
   expect(hasRepositoryFileLink(fixture)).toBe(false);
 });
 
-it('R2 renders the Kepler example link to an absolute repository URL', async () => {
+it('R2 renders the showcase example link to an absolute repository URL', async () => {
   const compilerPath = join(REPOSITORY_ROOT, 'website/build/markdown-plugin.ts');
   const compiler = (await import(compilerPath)) as {
     markdownPlugin: (options: {docsDirectory: string}) => Plugin;
@@ -70,9 +70,9 @@ it('R2 renders the Kepler example link to an absolute repository URL', async () 
   const rendered = JSON.parse(result.code.replace(/^export default /, '').replace(/;$/, '')) as {
     html: string;
   };
-  const href = /href="([^"]+)"[^>]*>Kepler example<\/a>/.exec(rendered.html)?.[1];
+  const href = /href="([^"]+)"[^>]*>showcase example<\/a>/.exec(rendered.html)?.[1];
   expect(href).toBe(
-    'https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/README.md'
+    'https://github.com/visgl/luma-contributors/blob/master/examples/deck/spatial-analysis-showcase/README.md'
   );
 });
 
@@ -377,12 +377,9 @@ function getActualPublishedDestinations(
 async function verifyEvidencePublication(renderLinks = getActualPublishedLinks): Promise<void> {
   const pages = getPublicationPages();
   for (const [page, evidence] of [
-    ['analysis-catalog.md', 'examples/deck/kepler-compute/VALIDATION-CATALOG.md'],
+    ['analysis-catalog.md', 'modules/analysis/README.md'],
     ['gpu-spatial-analysis/vecchia-likelihood.md', 'scripts/experiments/vecchia-float32.mjs'],
-    [
-      'pointcloud-analysis.md',
-      'examples/deck/kepler-compute/README.md#point-cloud-contributor-catalog'
-    ]
+    ['pointcloud-analysis.md', 'modules/analysis/src/pointcloud-analysis/index.ts']
   ]) {
     const links = await renderLinks(page, pages.get(page)!);
     const expected = `${REPOSITORY_FILE_BASE}${evidence}`;
@@ -401,10 +398,10 @@ async function verifyEvidencePublication(renderLinks = getActualPublishedLinks):
         getRenderedDocDestinations(readFileSync(join(REPOSITORY_ROOT, file), 'utf8')).anchors
       ).toContain(fragment);
   }
-  const broken = '/docs/../examples/deck/kepler-compute/VALIDATION-CATALOG';
+  const broken = '/docs/../modules/analysis/README';
   expect(
     await getEmittedLinkIssues('analysis-catalog.md', [{href: broken, line: 1}], pages)
-  ).toContainEqual(expect.stringContaining('-> /examples/deck/kepler-compute/VALIDATION-CATALOG'));
+  ).toContainEqual(expect.stringContaining('-> /modules/analysis/README'));
   // Normalization must not let dot segments, encoded segments or a real route with a bad fragment pass.
   for (const href of ['/docs/../missing', '/docs/%2e%2e/missing', '/docs/api#missing-fragment']) {
     expect(
@@ -420,8 +417,8 @@ it('DST-13 checks real emitted destinations and preserves the three repository e
 it('round 1 S3 tolerates a corrected repository rewrite without requiring the old broken route', async () => {
   await verifyEvidencePublication(async (page, markdown) =>
     (await getActualPublishedLinks(page, markdown)).map(href =>
-      href === '/docs/../examples/deck/kepler-compute/VALIDATION-CATALOG'
-        ? `${REPOSITORY_FILE_BASE}examples/deck/kepler-compute/VALIDATION-CATALOG.md`
+      href === '/docs/../modules/analysis/README'
+        ? `${REPOSITORY_FILE_BASE}modules/analysis/README.md`
         : href
     )
   );
@@ -732,7 +729,7 @@ it('REVIEW B2 rejects a nonexistent landing fragment and checkout-only repositor
   expect(
     await getApiLinkIssues('README.md', markdown, new Map([['README.md', markdown]]))
   ).toHaveLength(1);
-  const repositoryLink = '[fixture](../../examples/deck/kepler-compute/VALIDATION-CATALOG.md)';
+  const repositoryLink = '[fixture](../../modules/analysis/README.md)';
   expect(
     await getApiLinkIssues(
       'analysis-catalog.md',

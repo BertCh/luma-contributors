@@ -8,25 +8,23 @@ import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-c
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
 import {
   createTransientView,
-  GPUHistogram,
-  GPUPointSpatialFilter,
-  GPUReduction,
-  GPUVisibilityWorkflow,
-  GraphVectorView,
-  validatePackedUint32View,
+  GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUHistogram, GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
   createPublishNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUUint32Rows} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   isGraphVectorView,
   validateGraphPorts,
@@ -40,6 +38,7 @@ import {
 import {GPUPickRegionMask, validateRegionPicks} from './gpu-pick-region-mask';
 import {
   GPURegionMask,
+  getRadiusMaskNodes,
   validateRegionShape,
   REGION_STATISTICS_WGSL_HELPERS,
   getRegionLonLatPolygonCheckNodes
@@ -332,9 +331,9 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
       }
     }
     if (selection.kind === 'mask') {
-      validatePackedUint32View(selection.mask, `${id} region.mask`);
+      validateAnalysisIndexView(selection.mask, `${id} region.mask`);
       if (selection.summary) {
-        validatePackedUint32View(selection.summary, `${id} region.summary`);
+        validateAnalysisIndexView(selection.summary, `${id} region.summary`);
         validateCapacity(
           id,
           'region.summary.length',
@@ -351,9 +350,9 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
       validateGPUStatusPort(`${id} region.status`, selection.status);
     }
     if (outputMask) {
-      validatePackedUint32View(outputMask, `${id} output.mask`);
+      validateAnalysisIndexView(outputMask, `${id} output.mask`);
     }
-    validatePackedUint32View(summary, `${id} output.summary`);
+    validateAnalysisIndexView(summary, `${id} output.summary`);
     const binCount = histogram?.binCount ?? 0;
     if (summary.length !== GPU_REGION_STATISTICS_HEADER_LENGTH + binCount) {
       throw new Error(`${id} output.summary must hold 8 + binCount uint32 words`);
@@ -365,7 +364,7 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
       }
     }
     if (drawInstanceCount) {
-      validatePackedUint32View(drawInstanceCount, `${id} output.drawInstanceCount`);
+      validateAnalysisIndexView(drawInstanceCount, `${id} output.drawInstanceCount`);
       if (drawInstanceCount.length < 1) {
         throw new Error(`${id} output.drawInstanceCount must contain one uint32 row`);
       }
@@ -483,35 +482,19 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
       }
     } else
       switch (selection.kind) {
-        case 'rectangle':
         case 'radius':
-          if (selection.kind === 'radius' || !selection.screenTransform) {
-            nodes.push(
-              ...new GPUPointSpatialFilter({
-                id: `${id}-filter`,
-                // The public upstream filter still dispatches with its local vector constructor.
-                positions: (isGraphVectorView(positions)
-                  ? new GraphVectorView({...positions})
-                  : positions) as GPUFloat32Positions,
-                kind: selection.kind === 'radius' ? 'radius' : 'bounds',
-                query: selection.kind === 'radius' ? selection.circle : selection.bounds,
-                outputMask: mask as GraphDataView<'uint32'>,
-                overflow: regionOverflow
-              }).getCommandNodes(graph)
-            );
-            break;
-          }
           nodes.push(
-            ...new GPURegionMask({
-              id: `${id}-region`,
-              spatialContext: this.spatialContext,
-              regionSpatialContext: props.regionSpatialContext,
-              positions: positions as GPUFloat32Positions,
-              region: selection,
-              output: {mask: mask as GraphDataView<'uint32'>, status: {overflow: regionOverflow}}
-            }).getCommandNodes(graph)
+            ...getRadiusMaskNodes(
+              graph,
+              `${id}-filter`,
+              positions as GPUFloat32Positions,
+              selection.circle,
+              mask as GraphDataView<'uint32'>,
+              regionOverflow
+            )
           );
           break;
+        case 'rectangle':
         case 'polygon':
           nodes.push(
             ...new GPURegionMask({

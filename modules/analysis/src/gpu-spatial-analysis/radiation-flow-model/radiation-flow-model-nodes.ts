@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUSegmentedSort, type GPUSortSegment} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUSegmentedSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUSortSegment,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {
   createWGSLKernelNode,

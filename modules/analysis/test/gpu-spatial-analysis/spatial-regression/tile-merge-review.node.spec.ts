@@ -5,7 +5,7 @@ import {
   useRegressionReductionTestHooks,
   getRegressionReductionNativeNodeDelta
 } from './regression-reduction-test-hooks';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPUSpatialWeightsTraces} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-weights-traces';
@@ -19,7 +19,7 @@ import {
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getRegressionTraceLayout} from '../../../src/gpu-spatial-analysis/spatial-regression/regression-trace-layout';
 import {getRowTileSumNodes} from '../../../src/gpu-spatial-analysis/spatial-regression/regression-row-tiles';
 import * as allocationPlans from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-likelihood-allocations';

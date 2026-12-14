@@ -24,8 +24,8 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {addPreparedRecipe} from '../../analysis-core/graph-support/prepared-recipe';
 import {validateRasterGrid} from '../../analysis-core/graph-support/raster-grid-metadata';

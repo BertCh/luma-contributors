@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+const RASTER_CELL_STATUS_AUDIT =
+  'raster-analysis/raster-grid/raster-cell-kernel.ts writes named bands and one validity flag per grid cell, with no scalar status.';
+const LANDSCAPE_WINDOW_STATUS_AUDIT =
+  'raster-analysis/landscape-windows/landscape-window-kernel.ts writes two measures, a class or count and validity per pixel. All fields are grid-sized.';
+
 /**
  * Affirmative output/publisher audits, retained by qualified public identity.
  * Scanner-negative CAT-101 entries were rechecked against publishers during R19 review round 1.
@@ -8,6 +13,69 @@
  * This closed list is evidence, not a rule for newly encountered declarations.
  */
 export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> = Object.freeze({
+  '@luma-contributors/analysis/raster-analysis:GPURasterPhaseClosure': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterInterferometricPrecision':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterPhaseDisplacement':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterLineOfSightProjection':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterEastUpObservation':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterEastUpDecomposition':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterOpenChannelFlow': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterManningBedShear': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterGrainSettling': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterGrainMobility': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterPlaneBedLoad': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterRouseProfile': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterOpticalBathymetry':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterSunGlintCorrection':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDepthInvariantIndex':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterWaterTurbidity': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterOceanChlorophyll': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDiffuseAttenuation':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterForestFragmentation':
+    LANDSCAPE_WINDOW_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterLocalLacunarity':
+    LANDSCAPE_WINDOW_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterLandscapeDiversity':
+    LANDSCAPE_WINDOW_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterMapDisagreement':
+    LANDSCAPE_WINDOW_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDailyVaporPressure':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDailyExtraterrestrialRadiation':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDailySolarRadiation':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterDailyNetRadiation':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterPenmanMonteith': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterHargreaves': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterPrecipitationPhase':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterSnowBalance': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterRootZoneCapacity': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterCropWaterStress': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterRootZoneBalance': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterIrrigationDemand': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterSurfaceBlackbodyRadiance':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterBrightnessTemperature':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterVegetationCondition':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterTemperatureCondition':
+    RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterVegetationHealth': RASTER_CELL_STATUS_AUDIT,
+  '@luma-contributors/analysis/raster-analysis:GPURasterThermalEvapotranspiration':
+    RASTER_CELL_STATUS_AUDIT,
   '@luma-contributors/analysis/raster-analysis:getGPUImageHeightSurfaceControlParameterValues':
     'raster-analysis/image-height-surface/image-height-control-parameters.ts: returns only packed threshold values',
   '@luma-contributors/analysis/splat-analysis:GPUSplatBlockedTransportMorph':

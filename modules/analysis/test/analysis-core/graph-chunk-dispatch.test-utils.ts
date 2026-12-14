@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {PipelineFactory, type Device} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../src/analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -81,7 +81,7 @@ export function createExampleChunkNodes<Parameters>(
   validateGraphChunkDispatchBindings(graph, id, plan);
   // Resolve ALL layouts before declaring the parameter resource as well.
   const layouts = plan.chunks.map(chunk =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       id,
       chunk.length,
       256,
@@ -119,7 +119,8 @@ export function createExampleChunkNodes<Parameters>(
         const input = chunk.views['input'];
         const output = chunk.views['output'];
         const layout = layouts[chunk.chunkIndex];
-        return createGPUComputeCommandNode<Parameters>({
+        return {
+          type: 'compute',
           id: `${id}-chunk-${chunk.chunkIndex}`,
           resources: [
             {buffer: parameters, usage: 'storage-read'},
@@ -157,7 +158,7 @@ export function createExampleChunkNodes<Parameters>(
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<Parameters>;
       })
   ];
 }

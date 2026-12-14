@@ -2,19 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
-  GraphDataView,
-  GraphTextureView,
-  createGPUCopyCommandNode,
-  type GPUCommandNode,
-  type GPUComputeCommandNode,
-  type GPUCopyCommandNode,
-  type GPUNode,
-  type GraphBufferHandle,
-  type GraphBufferUse
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphTextureView as GraphTextureView,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUCommandGraphCopyNode as GPUCopyCommandNode,
+  type GPUCommandGraphContributor,
+  type GPUCommandGraphEntry as GPUNode,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
 import {
   GPUParameterBuffer,
   validateCapacity,
@@ -62,9 +63,16 @@ class ScenarioModelGraph extends GPUCommandGraph {
     }
   }
 
-  override add(node: GPUNode): void {
+  override add(node: GPUNode): this;
+  override add<Options extends {id: string}>(
+    contributor: GPUCommandGraphContributor<void, Options>,
+    options: Options
+  ): this;
+  override add<Options extends {id: string}>(
+    ...args: [GPUNode] | [GPUCommandGraphContributor<void, Options>, Options]
+  ): this {
     this.validateScheduling();
-    super.add(node);
+    return args.length === 1 ? super.add(args[0]) : super.add(args[0], args[1]);
   }
 
   override addComputePass(node: Parameters<GPUCommandGraph['addComputePass']>[0]): void {
@@ -304,7 +312,8 @@ export function getScenarioEnsembleModelNode<Parameters>(
       : 'storage-read';
     return views.map(buffer => ({buffer, usage}));
   });
-  return createGPUCopyCommandNode<Parameters>({
+  return {
+    type: 'copy',
     id: `${id}-forward`,
     resources,
     workload: {
@@ -353,5 +362,5 @@ export function getScenarioEnsembleModelNode<Parameters>(
         destroy
       };
     }
-  });
+  } satisfies GPUCommandGraphCopyNode<Parameters>;
 }

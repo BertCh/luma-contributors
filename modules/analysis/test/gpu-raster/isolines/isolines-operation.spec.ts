@@ -160,9 +160,9 @@ it('isolines operations use every active input level despite a stale maximumLeve
 });
 
 it('WRT-01 named operations rewrite combined segment loss without stitching on reuse', async () => {
-  const {GPUGraph, gpuGraph} = await import('@luma.gl/graph/gpu-core');
+  const {GPUGraph, gpuGraph} = await import('@luma.gl/graph/api');
   const {makeCPUVector, getCPUVectorRows} = await import('../../utils/mixed-execution-test-utils');
-  const {CPUVector} = await import('@luma.gl/graph/gpu-data');
+  const {CPUVector} = await import('@luma.gl/graph/api');
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const grid = makeGPURasterMetadata({width: 2, height: 2});

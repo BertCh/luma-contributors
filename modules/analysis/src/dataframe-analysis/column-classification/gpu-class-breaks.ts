@@ -15,17 +15,17 @@ import {
   type NaturalBreaksExactStorage,
   validateClassBreaksNaturalOptions
 } from './class-breaks-input';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   getViewBindingRange,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUAnalysisRoute} from '../../analysis-core/contracts/analysis-execution-planning';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -581,7 +581,7 @@ export class GPUClassBreaks implements GPUCommandNodeProducer {
         ? [getClassBreaksMomentTileCount(rowCount) * MOMENT_WORKGROUP_SIZE, MOMENT_WORKGROUP_SIZE]
         : []
     ).map(invocationCount =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         OPERATION,
         invocationCount,
         MOMENT_WORKGROUP_SIZE,

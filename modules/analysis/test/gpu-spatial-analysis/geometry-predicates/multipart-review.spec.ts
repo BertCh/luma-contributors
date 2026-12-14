@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -153,7 +153,8 @@ async function runReviewCase(
     buffers.set(view, buffer);
     return view;
   });
-  for (const node of fixture.nodes) graph.add(node as Parameters<typeof graph.add>[0]);
+  for (const node of fixture.nodes)
+    graph.add(node as import('@luma.gl/graph/api').GPUCommandGraphEntry);
   const compiled = graph.compile();
   const result: Record<string, number[]> = {};
   try {

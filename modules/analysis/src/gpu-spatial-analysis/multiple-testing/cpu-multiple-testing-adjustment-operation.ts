@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import type {GPUMultipleTestingMethod} from '../../analysis-core/contracts/index';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
@@ -64,7 +64,7 @@ export function computeMultipleTestingAdjustmentOnCPU(
 }
 
 /** CPU twin. The GPU sort row-count cap is dropped; uint32 output sizes remain. */
-export class CPUMultipleTestingAdjustmentOperation extends GPUCPUOperation {
+export class CPUMultipleTestingAdjustmentOperation extends CPUAnalysisOperation {
   constructor(inputProps: MultipleTestingAdjustmentOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -100,11 +100,11 @@ export class CPUMultipleTestingAdjustmentOperation extends GPUCPUOperation {
       id,
       inputs: {pValues: props.pValues},
       outputs: {
-        [props.output.adjustedPValues]: gpuGraph.vector('float32', {length: props.rowCount}),
+        [props.output.adjustedPValues]: {type: 'vector', format: 'float32', length: props.rowCount},
         ...Object.fromEntries(
           countOutputs.map(([, destination]) => [
             destination,
-            gpuGraph.vector('uint32', {length: 1})
+            {type: 'vector', format: 'uint32', length: 1}
           ])
         )
       },

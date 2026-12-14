@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   getGPUGeographicallyWeightedRegressionParameterLength,
   GPU_ORDINARY_LEAST_SQUARES_SUMMARY_LENGTH,

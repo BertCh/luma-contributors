@@ -70,9 +70,9 @@ export const ANALYSIS_ENTRIES = [
   '@luma-contributors/analysis/computation-record',
   '@luma.gl/graph/gpu-raster',
   '@luma.gl/graph/gpu-dataframe',
-  '@luma.gl/graph/geospatial',
-  '@luma.gl/graph/gpu-tables',
-  '@luma.gl/graph/gpu-core',
+  '@luma.gl/graph/gpu-geospatial',
+  '@luma.gl/graph/api',
+  '@luma.gl/graph/api',
   '@luma.gl/core'
 ] as const;
 

@@ -6,10 +6,10 @@ import {
   createTransientView,
   getViewBindingRange,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';

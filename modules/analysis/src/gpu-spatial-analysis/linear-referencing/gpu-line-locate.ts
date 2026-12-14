@@ -2,15 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   getStorageBindingElementLimit,
@@ -255,7 +259,7 @@ export class GPULineLocate<
   private readonly sphereRadius: number;
 
   constructor(
-    props: GPULineLocateProps<
+    inputProps: GPULineLocateProps<
       PositionRows,
       SegmentRows,
       TangentRows,
@@ -266,7 +270,25 @@ export class GPULineLocate<
       OffsetRows
     >
   ) {
-    this.id = props.id ?? 'line-locate';
+    const {id, props} = captureContributorProps(inputProps, 'line-locate', {
+      positions: true,
+      lineOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      eventLineIndices: true,
+      eventMeasures: true,
+      eventOffsets: true,
+      measureMode: true,
+      parameters: true,
+      output: {
+        positions: true,
+        segmentIndices: true,
+        tangents: true,
+        angles: true,
+        statuses: true,
+        vertexMeasures: true
+      }
+    });
+    this.id = id;
     this.props = props;
     this.measureMode = props.measureMode ?? 'distance';
     this.spatialContext = resolveGPUSpatialContext(
@@ -279,7 +301,6 @@ export class GPULineLocate<
     this.sphereRadius =
       this.coordinateSystem === 'spherical' ? getGPUSphereRadius(this.spatialContext) : 1;
     validateNonZeroFiniteNumber(this.id, 'spatialContext.sphereRadius', this.sphereRadius);
-    const {id} = this;
     const {output} = props;
     if (this.measureMode !== 'distance' && this.measureMode !== 'fraction') {
       throw new Error(`${id} measureMode must be 'distance' or 'fraction'`);

@@ -4,7 +4,11 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CPUNetworkCirculationOperation} from '../../../../src/gpu-network/network-optimization/network-circulation/cpu-network-circulation-operation';
 import {GPUNetworkCirculation} from '../../../../src/gpu-network/network-optimization/network-circulation/gpu-network-circulation';

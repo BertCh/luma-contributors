@@ -40,7 +40,7 @@ function loadWorkflowRecord(bytesKind: string | undefined) {
           title: 'fixture',
           resources: {count: 2, totalBytes: 16, inventoryKnown: true, totalBytesKind: bytesKind}
         };
-      return {KEPLER_CURATED_ANALYSES: []};
+      return {GPU_ANALYSIS_WORKFLOW_TEMPLATES: []};
     }
   });
   return exports.LOCAL_MORAN_RECORD;

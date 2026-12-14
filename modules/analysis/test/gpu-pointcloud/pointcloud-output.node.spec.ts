@@ -3,7 +3,7 @@
 
 import {expect, it, vi} from 'vitest';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {
   GPUPointCloudChange,
   GPUPointCloudFeatures,
@@ -29,9 +29,9 @@ for (const chunked of [false, true]) {
     const {declarations, view} = createDeclarations(graph);
     const packed = declarations.GPUPointCloudVoxelMerge;
     let sequence = 0;
-    const chunksByView = new Map<object, import('@luma.gl/graph/gpu-core').GraphDataView[]>();
+    const chunksByView = new Map<object, import('@luma.gl/graph/api').GPUGraphDataView[]>();
     const captureView = <Format extends 'float32' | 'float32x3' | 'uint32'>(
-      original: import('@luma.gl/graph/gpu-core').GraphDataView<Format>
+      original: import('@luma.gl/graph/api').GPUGraphDataView<Format>
     ) => {
       const chunks = chunked ? [original, view(original.format, 2)] : [original];
       const result = chunked
@@ -112,7 +112,7 @@ for (const chunked of [false, true]) {
     const expectReadSlot = (
       id: string,
       slot: number,
-      expected: import('@luma.gl/graph/gpu-core').GraphDataView
+      expected: import('@luma.gl/graph/api').GPUGraphDataView
     ) => {
       const node = nodes.find(candidate => candidate.id === id);
       expect(node, id).toBeDefined();
@@ -344,7 +344,7 @@ function createDeclarations(graph: GPUCommandGraph) {
   return {declarations, view};
 }
 
-function getOutputViews(output: object): import('@luma.gl/graph/gpu-core').GraphDataView[] {
+function getOutputViews(output: object): import('@luma.gl/graph/api').GPUGraphDataView[] {
   return Object.values(output).flatMap(value =>
     value && typeof value === 'object' && 'buffer' in value
       ? [value]
@@ -355,7 +355,7 @@ function getOutputViews(output: object): import('@luma.gl/graph/gpu-core').Graph
 }
 
 function expectWriters(
-  nodes: readonly import('@luma.gl/graph/gpu-core').GPUCommandNode[],
+  nodes: readonly import('@luma.gl/graph/api').GPUCommandGraphNode[],
   views: ReturnType<typeof getOutputViews>
 ) {
   for (const view of views) {

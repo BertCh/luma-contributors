@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  getGPUFFT2DSupport,
-  type GraphDataView,
-  type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {getAnalysisTransformSupport} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {type GPUGraphDataView as GraphDataView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -52,7 +49,7 @@ export function validateRasterRegistrationFFT<Parameters>(
   height: number,
   batchCount = 1
 ): void {
-  const support = getGPUFFT2DSupport(graph.device, {width, height, batchCount});
+  const support = getAnalysisTransformSupport(graph.device, {width, height, batchCount});
   validateRequirement(
     id,
     support.supported && support.stats !== undefined,

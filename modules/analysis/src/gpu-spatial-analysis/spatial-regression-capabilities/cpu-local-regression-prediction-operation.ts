@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getGPUSphereRadius,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
@@ -376,7 +377,7 @@ function validPosition(positions: Float64Array, row: number, radius: number | un
 }
 
 /** Float64 CPU substitute for the named GPU predictor. */
-export class CPULocalRegressionPredictionOperation extends GPUCPUOperation {
+export class CPULocalRegressionPredictionOperation extends CPUAnalysisOperation {
   constructor(input: LocalRegressionPredictionOperationProps) {
     const props = captureLocalPredictionOperation(input);
     const {id, model} = props;
@@ -384,12 +385,7 @@ export class CPULocalRegressionPredictionOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const floatRows = (port: string, format: 'float32' | 'float32x2' = 'float32') =>
           getCPUOperationFloat32Rows(id, inputs, port, format);

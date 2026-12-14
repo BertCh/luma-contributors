@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {AnalysisRig} from '../../gpu-spatial-analysis/catchment-accessibility/rig';
 import {
   createWGSLKernelNode,

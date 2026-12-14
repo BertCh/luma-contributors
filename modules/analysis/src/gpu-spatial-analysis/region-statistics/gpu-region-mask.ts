@@ -6,21 +6,21 @@ import {createSpatialStatisticsCollectiveNode} from '../spatial-weights/spatial-
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
 import {
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
   createFillNode,
   createPublishNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   isGraphVectorView,
   validateCapacity,
@@ -64,7 +64,7 @@ export function validateRegionShape(id: string, region: GPURegionShape): void {
   } else {
     validateSinglePackedView(region.vertices, ['float32x2'], `${id} vertices`);
     validateCapacity(id, 'vertices.length', region.vertices.length, 3, Number.MAX_SAFE_INTEGER);
-    validatePackedUint32View(region.vertexCount, `${id} vertexCount`);
+    validateAnalysisIndexView(region.vertexCount, `${id} vertexCount`);
     validateCapacity(
       id,
       'vertexCount.length',
@@ -177,7 +177,7 @@ export class GPURegionMask implements GPUCommandNodeProducer {
     for (const chunk of getGraphViewChunks(positions)) {
       validateSinglePackedView(chunk, ['float32x2'], `${id} positions`);
     }
-    validatePackedUint32View(output.mask, `${id} output.mask`);
+    validateAnalysisIndexView(output.mask, `${id} output.mask`);
     if (output.mask.length !== positions.length) {
       throw new Error(`${id} output.mask length must equal positions length`);
     }
@@ -460,5 +460,53 @@ export function getRegionLonLatPolygonCheckNodes<Parameters>(
       status
     })
   );
+  return nodes;
+}
+
+/** Source-aligned circular selection for full scans and gathered grid candidates. */
+export function getRadiusMaskNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  positions: GPUFloat32Positions,
+  circle: GraphDataView<'float32'>,
+  mask: GraphDataView<'uint32'>,
+  overflow: GraphDataView<'uint32'>
+) {
+  const nodes = [
+    createWGSLKernelNode(graph, {
+      id: `${id}-overflow`,
+      operation: 'GPURegionStatistics',
+      variant: 'radius-overflow',
+      invocationCount: 1,
+      bindings: [{name: 'overflow', view: overflow, type: 'u32', access: 'read_write'}],
+      body: 'overflow[overflowOffset]=0u;'
+    })
+  ];
+  let start = 0;
+  for (const chunk of getGraphViewChunks(positions)) {
+    if (!chunk.length) continue;
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-circle-${start}`,
+        operation: 'GPURegionStatistics',
+        variant: 'radius',
+        invocationCount: chunk.length,
+        bindings: [
+          {name: 'positions', view: chunk, type: 'f32', access: 'read'},
+          {name: 'circle', view: circle, type: 'f32', access: 'read'},
+          {name: 'mask', view: mask, type: 'u32', access: 'read_write'}
+        ],
+        declarations: REGION_STATISTICS_WGSL_HELPERS,
+        body: `
+   let row = positionsOffset + 2u * index;
+   let point = vec2f(positions[row], positions[row+1u]);
+   let center = vec2f(circle[circleOffset],circle[circleOffset+1u]);
+   let radius = circle[circleOffset+2u];
+   let valid = isFiniteValue(point.x) && isFiniteValue(point.y) && isFiniteValue(center.x) && isFiniteValue(center.y) && isFiniteValue(radius) && radius >= 0.0;
+   mask[maskOffset + ${start}u + index] = select(0u,1u, valid && distance(point,center) <= radius);`
+      })
+    );
+    start += chunk.length;
+  }
   return nodes;
 }

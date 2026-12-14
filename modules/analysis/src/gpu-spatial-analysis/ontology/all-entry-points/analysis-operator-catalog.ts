@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_SPATIAL_ANALYSIS_CAPABILITIES} from '../spatial-analysis-catalog';
-import {GPU_SPATIAL_ANALYSIS_OPERATOR_DESCRIPTORS} from '../spatial-analysis-operators';
+import {
+  getAnalysisCommandName,
+  GPU_SPATIAL_ANALYSIS_OPERATOR_DESCRIPTORS
+} from '../spatial-analysis-operators';
 import type {
   GPUAnalysisOperator,
   GPUAnalysisFormContract,
@@ -40,9 +43,6 @@ import {
 import {RECIPE_OPERATION_FORMS} from './recipe-operation-forms';
 import {OPERATION_FORM_CONTRACTS} from './operation-form-contracts';
 import {OPERATOR_ANNOTATIONS} from './operator-annotations';
-import {getGPUAnalysisOperatorQuestions} from '../analysis-experience/analysis-operator-questions';
-import type {GPUAnalysisQuestion} from '../analysis-experience/analysis-experience-types';
-import {GPU_ANALYSIS_QUESTIONS} from '../analysis-experience/analysis-experience-types';
 export {describeOutputs} from './operator-output-declarations';
 
 const DOCUMENTATION_FALLBACK = 'docs/api/analysis-catalog.md';
@@ -137,10 +137,11 @@ const FORM_DETAILS_BY_IDENTITY = new Map<string, GPUAnalysisOperatorFormDetails>
 for (const key of FORM_IDENTITIES) {
   const contract = OPERATION_FORM_CONTRACTS[key];
   const forms = FORMS_BY_OWNER.get(key);
-  FORM_DETAILS_BY_IDENTITY.set(
-    key,
-    contract ? freezeCatalog({...forms, contract}) : (forms ?? freezeCatalog({}))
-  );
+  const details = contract ? freezeCatalog({...forms, contract}) : (forms ?? freezeCatalog({}));
+  FORM_DETAILS_BY_IDENTITY.set(key, details);
+  const [packageName, exportName] = key.split(':');
+  const command = getAnalysisCommandName(exportName);
+  if (command) FORM_DETAILS_BY_IDENTITY.set(`${packageName}:${command}`, details);
 }
 
 /**
@@ -228,28 +229,34 @@ const ALL_OPERATORS: readonly GPUAnalysisOperator[] = freezeCatalog(
   })
 );
 
-const ALL_CAPABILITIES: readonly GPUAnalysisCapability[] = freezeCatalog(
-  CAPABILITY_FAMILIES.map(capability => ({
-    ...capability,
-    operators: ALL_OPERATORS.filter(operator => operator.primaryCapability === capability.id).map(
-      operator => operator.exportName
-    ),
-    operatorIdentities: ALL_OPERATORS.filter(
-      operator => operator.primaryCapability === capability.id
-    ).map(({package: packageName, exportName}) => ({package: packageName, exportName}))
-  }))
-);
-
+const MEMBERS_BY_CAPABILITY = new Map<string, GPUAnalysisOperatorIdentity[]>();
 const OPERATORS_BY_NAME = new Map<string, GPUAnalysisOperator[]>();
 const OPERATOR_BY_IDENTITY = new Map<string, GPUAnalysisOperator>();
 for (const operator of ALL_OPERATORS) {
-  const key = `${operator.package}:${operator.exportName}`;
-  if (OPERATOR_BY_IDENTITY.has(key)) throw new Error(`Duplicate catalog identity ${key}`);
-  OPERATOR_BY_IDENTITY.set(key, operator);
-  const named = OPERATORS_BY_NAME.get(operator.exportName) ?? [];
-  named.push(operator);
-  OPERATORS_BY_NAME.set(operator.exportName, named);
+  const command = getAnalysisCommandName(operator.exportName);
+  for (const name of command ? [operator.exportName, command] : [operator.exportName]) {
+    const key = `${operator.package}:${name}`;
+    if (OPERATOR_BY_IDENTITY.has(key)) throw new Error(`Duplicate catalog identity ${key}`);
+    OPERATOR_BY_IDENTITY.set(key, operator);
+    const named = OPERATORS_BY_NAME.get(name) ?? [];
+    named.push(operator);
+    OPERATORS_BY_NAME.set(name, named);
+  }
+  const members = MEMBERS_BY_CAPABILITY.get(operator.primaryCapability) ?? [];
+  members.push({package: operator.package, exportName: operator.exportName});
+  MEMBERS_BY_CAPABILITY.set(operator.primaryCapability, members);
 }
+
+const ALL_CAPABILITIES: readonly GPUAnalysisCapability[] = freezeCatalog(
+  CAPABILITY_FAMILIES.map(capability => {
+    const operatorIdentities = MEMBERS_BY_CAPABILITY.get(capability.id) ?? [];
+    return {
+      ...capability,
+      operators: operatorIdentities.map(identity => identity.exportName),
+      operatorIdentities
+    };
+  })
+);
 
 for (const [table, keys] of [
   ['operator annotations', Object.keys(OPERATOR_ANNOTATIONS)],
@@ -335,6 +342,7 @@ export function queryGPUAnalysisOperators(
     if (!search) return true;
     return [
       operator.exportName,
+      getAnalysisCommandName(operator.exportName),
       operator.primaryCapability,
       operator.summary ?? '',
       ...operator.tags,
@@ -346,88 +354,4 @@ export function queryGPUAnalysisOperators(
       .toLowerCase()
       .includes(search);
   });
-}
-
-/** A task result retains its owner; upstream entries never join the analysis export census. */
-export type GPUAnalysisTaskResult = Readonly<{
-  questions: readonly GPUAnalysisQuestion[];
-  score: number;
-}> &
-  (
-    | Readonly<{owner: 'analysis'; identity: GPUAnalysisOperatorIdentity}>
-    | Readonly<{owner: 'upstream'; identity: Readonly<{package: string; exportName: string}>}>
-  );
-
-const TASK_ALIASES: Readonly<Record<string, readonly string[]>> = freezeCatalog({
-  GPURasterEmbeddingNearestPixels: ['find similar pixels', 'similar pixels', 'nearest pixels'],
-  GPUPettittTest: ['change point', 'find a change point', 'single change point'],
-  GPULocationChangePoints: ['change point', 'find a change point', 'multiple change points'],
-  GPURasterNDVI: ['NDVI', 'normalized difference vegetation index'],
-  GPURasterFillHoles: ['fillholes', 'fill holes']
-});
-
-function tokenizeTask(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-/** Task discovery with approved GIS aliases, token matching and a question facet. */
-export function searchGPUAnalysisTasks(
-  task: string,
-  options: {question?: GPUAnalysisQuestion} = {}
-): readonly GPUAnalysisTaskResult[] {
-  if (options.question !== undefined && !GPU_ANALYSIS_QUESTIONS.includes(options.question)) {
-    throw new Error(
-      `searchGPUAnalysisTasks question must be ${GPU_ANALYSIS_QUESTIONS.join(', ')}; received ${options.question}`
-    );
-  }
-  const tokens = tokenizeTask(task);
-  if (tokens.length === 0) return [];
-  const normalized = tokens.join(' ');
-  const results: GPUAnalysisTaskResult[] = [];
-  const candidates = [
-    ...queryGPUAnalysisOperators().map(operator => ({
-      identity: {package: operator.package, exportName: operator.exportName},
-      owner: 'analysis' as const,
-      questions: getGPUAnalysisOperatorQuestions(operator),
-      text: [
-        operator.exportName,
-        operator.summary ?? '',
-        operator.primaryCapability,
-        ...operator.tags
-      ].join(' ')
-    })),
-    {
-      identity: {package: '@luma.gl/graph/gpu-raster', exportName: 'GPURasterNDVI'},
-      owner: 'upstream' as const,
-      questions: ['what-is-at-each-place'] as readonly GPUAnalysisQuestion[],
-      text: 'GPURasterNDVI NDVI normalized difference vegetation index'
-    }
-  ];
-  for (const candidate of candidates) {
-    if (options.question && !candidate.questions.includes(options.question)) continue;
-    const aliases = TASK_ALIASES[candidate.identity.exportName] ?? [];
-    const normalizedName = tokenizeTask(candidate.identity.exportName).join(' ');
-    const compactName = normalizedName.replace(/ /g, '').replace(/^gpu/, '');
-    const exact =
-      normalizedName === normalized ||
-      compactName === normalized.replace(/ /g, '') ||
-      aliases.some(alias => tokenizeTask(alias).join(' ') === normalized);
-    const indexed = new Set(tokenizeTask([candidate.text, ...aliases].join(' ')));
-    if (!exact && !tokens.every(token => indexed.has(token))) continue;
-    const {text: _text, ...result} = candidate;
-    results.push({...result, questions: candidate.questions, score: exact ? 100 : 10});
-  }
-  return freezeCatalog(
-    results.sort(
-      (left, right) =>
-        right.score - left.score ||
-        left.identity.exportName.localeCompare(right.identity.exportName) ||
-        left.identity.package.localeCompare(right.identity.package)
-    )
-  );
 }

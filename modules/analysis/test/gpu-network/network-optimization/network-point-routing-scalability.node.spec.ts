@@ -5,9 +5,9 @@
 import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslScanner} from 'wgsl_reflect';
 import {GPUNetworkPointRouting} from '../../../src/gpu-network/network-optimization/gpu-network-point-routing';
@@ -477,8 +477,8 @@ it('checks aligned view ranges and every scratch category before declaring resou
     ];
     try {
       const expected = {
-        'input-prefix': /edgeCosts needs 516 bytes/,
-        'output-prefix': /predecessorEdges needs 516 bytes/,
+        'input-prefix': /edgeCosts chunk 0 needs 516 bytes/,
+        'output-prefix': /predecessorEdges chunk 0 needs 516 bytes/,
         frontier: /frontier queues needs 520 bytes/,
         state: /query state needs 20 bytes/,
         control: /frontier control needs 8232 bytes/,

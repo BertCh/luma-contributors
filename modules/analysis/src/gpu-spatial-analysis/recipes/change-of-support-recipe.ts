@@ -7,7 +7,7 @@ import {resolveRecipeDestinations, getRecipeDestinationKeys} from './recipe-util
 import {addPreparedRecipe} from './prepared-recipe';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUPolygonRasterization} from '../../raster-analysis/polygon-rasterization/index';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
@@ -457,7 +457,10 @@ function declareChangeOfSupportRecipe<Parameters>(
       }
       system = {...system, ...prepared};
       rasterContext = getPointInPolygonContainmentContext(preparation.spatialContext);
-      preparationStages.push({stage: `${name}-preparation`, status: prepared.status});
+      preparationStages.push({
+        stage: `${name}-preparation`,
+        status: preparation.props.output.status
+      });
     }
     const raster = getOrCreateView(
       graph,

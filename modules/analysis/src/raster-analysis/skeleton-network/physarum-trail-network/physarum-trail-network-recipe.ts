@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURasterThreshold, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import type {GPUCompletenessStatusPort} from '../../../analysis-core/contracts/status';
 import {validateWritableImportHandles} from '../../../analysis-core/counter-random-stream/validate-writable-import-handles';

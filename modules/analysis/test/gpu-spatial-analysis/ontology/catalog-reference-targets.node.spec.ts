@@ -9,7 +9,7 @@ import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import {describe, expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   addBuildingTessellationRecipe,
   addBuildingTessellationReferenceRecipe
@@ -1482,9 +1482,9 @@ describe('catalog reference targets', () => {
         .filter(page => !reached.has(page))
     ).toEqual([]);
   });
-  it('DOC-107 publishes the validation catalog at its canonical repository URL', () => {
+  it('DOC-107 links the analysis package at its canonical repository URL', () => {
     expect(readFileSync(GUIDE_PATH, 'utf8')).toContain(
-      'https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/VALIDATION-CATALOG.md'
+      'https://github.com/visgl/luma-contributors/blob/master/modules/analysis/README.md'
     );
   });
 
@@ -2178,7 +2178,9 @@ describe('catalog reference targets', () => {
   it('DOC-109 attributes the serial and cooperative comparisons to separate dated sections', () => {
     const matrix = readFileSync(join(REPOSITORY_ROOT, 'dev-docs/coverage-matrix.md'), 'utf8');
     expect(matrix).toContain('10.0.0-alpha.10');
-    expect(matrix).toContain('not walked again for the integration target `10.0.0`');
+    const manifest = JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'package.json'), 'utf8'));
+    const target = manifest.devDependencies['@luma.gl/graph'];
+    expect(matrix).toContain(`not walked again for the integration target \`${target}\``);
     const row =
       matrix
         .split('\n')

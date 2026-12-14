@@ -269,7 +269,7 @@ if (step === 'typecheck-tests' && process.env.MODE !== 'summary-missing') {
  const inventory = [{label: 'tests: analysis', configuration: '.typecheck/test-families/analysis.json', files: [ordinary]}];
  fs.writeFileSync('.typecheck/test-family-stages.json', JSON.stringify(inventory));
  fs.writeFileSync('.typecheck/tsconfig.example-specs.json', JSON.stringify({
-   include: ['shims/untyped-modules.d.ts', '../' + example]
+   include: ['../website/src/env.d.ts', '../' + example]
  }));
  fs.writeFileSync('.typecheck/tsconfig.website-specs.json', JSON.stringify({
    include: ['../website/src/env.d.ts', '../' + website]
@@ -280,7 +280,7 @@ if (step === 'typecheck-tests' && process.env.MODE !== 'summary-missing') {
    ['website-backed specs', '.typecheck/tsconfig.website-specs.json']
  ].map(([name, configuration]) => ({name, configuration, seconds: 0, status: 'passed', reason: null}));
  if (failed) stages[0].status = 'failed';
- const exclusionFile = 'test/kepler-compute-example-specs.json';
+ const exclusionFile = 'test/spec-exclusions.json';
  const exclusions = fs.existsSync(exclusionFile)
    ? JSON.parse(fs.readFileSync(exclusionFile, 'utf8')).excludedFromTypecheck ?? {} : {};
  const droppedRoots = Object.keys(exclusions).map(path => ({path, reason: 'excluded from typecheck'}));
@@ -438,7 +438,7 @@ function releaseFixture() {
     join(root, 'scripts/packed-file-inventory.mjs')
   );
   for (const file of ['tsconfig.json', 'tsconfig.build.json']) write(root, file, '{}');
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     write(
       root,
       `modules/${name}/package.json`,
@@ -452,7 +452,7 @@ function releaseFixture() {
     `
 import {mkdirSync, writeFileSync} from 'node:fs'; import {join} from 'node:path';
 export async function buildPackages(root) {
- for (const name of ['analysis', 'lenses', 'kepler']) {
+ for (const name of ['analysis', 'acoustics', 'lenses']) {
   const output = join(root, 'modules', name, 'dist'); mkdirSync(output, {recursive:true});
   writeFileSync(join(output, 'index.js'), 'export const value = 1;');
  }
@@ -531,7 +531,7 @@ it('TOOL-111 preserves deliberate runtime exclusion opt-ins for Node membership'
   const root = fixture();
   write(
     root,
-    'test/kepler-compute-example-specs.json',
+    'test/spec-exclusions.json',
     JSON.stringify({excludedFromRuns: {[nodeFile]: 'optional integration'}})
   );
   expect(policy.listTestFiles(root, 'node', {})).toEqual([]);
@@ -594,8 +594,7 @@ it.each([
   const root = fixture();
   installGitStandIn(root, ['package.json', 'yarn.lock']);
   const files: Record<string, string> = {
-    'cached Arrow':
-      'examples/deck/kepler-compute/scripts/kepler-demo-cache/samples/nyc_earnings/data.arrow',
+    'cached Arrow': 'examples/deck/react-spatial-analysis/fixtures/sample.arrow',
     'excluded source': 'modules/analysis/src/value.ts',
     'excluded spec': nodeFile
   };
@@ -726,10 +725,12 @@ it('B6 requires every headless chunk and safely rejects malformed nested receipt
   }
 });
 
-it('qualifies two Node areas and packed headless chunks using the recorded membership', () => {
+it('qualifies analysis and React Node areas and packed headless chunks from recorded membership', () => {
   const root = verificationFixture();
   const networkFile = 'modules/analysis/test/gpu-network/example.node.spec.js';
-  write(root, networkFile, '');
+  const reactFile = 'modules/react/test/example.node.spec.ts';
+  const reactExample = 'examples/deck/react-spatial-analysis/src/example.node.spec.ts';
+  for (const file of [networkFile, reactFile, reactExample]) write(root, file, '');
   const smallFiles = ['first', 'second', 'third'].map(
     directory => `modules/analysis/test/${directory}/example.spec.ts`
   );
@@ -765,20 +766,27 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     identityCheckpoints: 'stat-memo',
     identityStartFinish: 'exact'
   });
-  expect(valid.inventories.node.plan).toEqual([
+  const nodePlan = [
     {name: 'analysis-network-raster', files: [networkFile], maxWorkers: 1},
-    {name: 'analysis-terrain-utils', files: [nodeFile], maxWorkers: 1}
-  ]);
-  for (const [index, [name, file]] of [
-    ['analysis-network-raster', networkFile],
-    ['analysis-terrain-utils', nodeFile]
-  ].entries()) {
-    expect(valid.commands[10 + index]).toMatchObject({
+    {name: 'analysis-terrain-utils', files: [nodeFile], maxWorkers: 1},
+    {name: 'react', files: [reactExample, reactFile], maxWorkers: 1}
+  ];
+  expect(valid.inventories.node.plan).toEqual(nodePlan);
+  // The chart-field gate extends the standalone steps before test discovery.
+  const standaloneSteps = policy.VERIFICATION_STEPS.slice(0, -2);
+  const nodeDiscoveryIndex = standaloneSteps.length;
+  const headlessDiscoveryIndex = nodeDiscoveryIndex + 1 + nodePlan.length;
+  const typecheckIndex = standaloneSteps.indexOf('typecheck-tests');
+  expect(
+    valid.commands.slice(0, nodeDiscoveryIndex).map(({label}: {label: string}) => label)
+  ).toEqual(standaloneSteps);
+  for (const [index, {name, files}] of nodePlan.entries()) {
+    expect(valid.commands[nodeDiscoveryIndex + 1 + index]).toMatchObject({
       label: `test-node ${name}`,
-      selectedFiles: [file],
+      selectedFiles: files,
       arguments: [
         'test-node',
-        file,
+        ...files,
         '--maxWorkers=1',
         '--reporter=default',
         '--reporter=json',
@@ -799,8 +807,8 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     skippedStages: []
   });
   for (const [kind, index, count] of [
-    ['node', 9, 2],
-    ['headless', 12, 4]
+    ['node', nodeDiscoveryIndex, 4],
+    ['headless', headlessDiscoveryIndex, 4]
   ] as const) {
     const file = join(root, '.typecheck/verify', `${valid.id}-${kind}-discovery.json`);
     expect(valid.commands[index]).toMatchObject({
@@ -859,8 +867,8 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
   ]) {
     const broken = structuredClone(valid);
     const plan = broken.inventories.headless.plan;
-    const headlessCommand = broken.commands[13];
-    const nodeCommand = broken.commands[10];
+    const headlessCommand = broken.commands[headlessDiscoveryIndex + 1];
+    const nodeCommand = broken.commands[nodeDiscoveryIndex + 1];
     if (mutation === 'dropped plan chunk') plan.pop();
     if (mutation === 'file moved between chunks') plan[1].files.unshift(plan[0].files.pop());
     if (mutation === 'reordered plan') plan.reverse();
@@ -872,7 +880,7 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     if (mutation === 'missing discovery evidence') delete broken.inventories.node.discovery;
     if (mutation === 'wrong discovery count') broken.inventories.headless.discovery.count--;
     if (mutation === 'extra discovery argument')
-      broken.commands[9].arguments.push('--testNamePattern=one');
+      broken.commands[nodeDiscoveryIndex].arguments.push('--testNamePattern=one');
     if (mutation === 'contradictory report summary')
       broken.inventories.headless.reports[0].summary.success = false;
     if (mutation === 'wrong report byte length') broken.inventories.node.reports[0].byteLength++;
@@ -909,8 +917,9 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
       broken.typecheckTests.total = 2;
       broken.typecheckTests.passed = 2;
     }
-    if (mutation === 'extra typecheck argument') broken.commands[5].arguments.push('--no-skip');
-    if (mutation === 'missing no-skip argument') broken.commands[5].arguments.pop();
+    if (mutation === 'extra typecheck argument')
+      broken.commands[typecheckIndex].arguments.push('--no-skip');
+    if (mutation === 'missing no-skip argument') broken.commands[typecheckIndex].arguments.pop();
     if (mutation === 'low disk floor') broken.options.minimumFreeDiskGiB = 0;
     if (mutation === 'high RSS ceiling') broken.options.maximumRSSGiB = 99;
     if (mutation === 'wrong RSS sampling interval') broken.options.rssSamplingMilliseconds = 2000;
@@ -967,7 +976,7 @@ it('requires original discovery, test reports, and typecheck bytes and reconcile
   const root = verificationFixture();
   write(
     root,
-    'test/kepler-compute-example-specs.json',
+    'test/spec-exclusions.json',
     JSON.stringify({
       excludedFromTypecheck: {
         'modules/analysis/test/excluded-first.spec.ts': 'fixture',

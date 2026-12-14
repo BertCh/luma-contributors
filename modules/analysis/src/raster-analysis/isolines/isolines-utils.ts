@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  type GraphVectorView,
-  validatePackedView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {isGraphVectorView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -30,7 +30,7 @@ export function validateIsolinesView(
   if (isGraphVectorView(view)) {
     throw new Error(`${id} ${name} must be a single packed view, not a chunked vector`);
   }
-  validatePackedView(view, [format], `${id} ${name}`);
+  validateSinglePackedView(view, [format], `${id} ${name}`);
   if (view.length < rowCount) {
     throw new Error(`${id} ${name} must hold at least ${rowCount} rows`);
   }

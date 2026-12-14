@@ -4,9 +4,9 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {getGraphViewBufferIdentity} from '../../../analysis-core/graph-support/buffer-identity';
 import {
   captureConstructionFields,

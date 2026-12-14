@@ -8,7 +8,7 @@ import {resolveRecipeDestinations, getRecipeDestinationKeys} from './recipe-util
 
 import {addPreparedRecipe} from './prepared-recipe';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,

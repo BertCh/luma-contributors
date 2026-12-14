@@ -3,7 +3,7 @@
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 
 /** @internal Capture categorical statistics metadata without cloning GPU data views. */

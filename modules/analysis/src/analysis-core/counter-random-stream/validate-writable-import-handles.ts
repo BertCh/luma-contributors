@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../graph-support/buffer-identity';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
 import {validateRequirement} from '../kernels/gpu-contributor-utils';
 
 /** Checks that active views of a writable default import use one graph handle. */
@@ -18,15 +18,8 @@ export function validateWritableImportHandles(
     writable: boolean
   ) => {
     for (const [port, view] of Object.entries(views)) {
-      const defaultBuffer = view?.buffer.defaultBuffer;
-      if (!view || !defaultBuffer) continue;
-      const coreBuffer = getCoreDefaultBuffer(defaultBuffer);
-      const nativeHandle = coreBuffer.handle;
-      const physicalBuffer =
-        (typeof nativeHandle === 'object' && nativeHandle !== null) ||
-        typeof nativeHandle === 'function'
-          ? nativeHandle
-          : coreBuffer;
+      if (!view?.buffer.defaultBuffer) continue;
+      const physicalBuffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = writableBuffers.get(physicalBuffer);
       if (previous) {
         validateRequirement(

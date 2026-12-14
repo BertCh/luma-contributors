@@ -7,9 +7,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   getViewBindingRange,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPURasterArithmetic} from '../../../src/raster-analysis/raster-algebra/gpu-raster-arithmetic';
 import {GPURasterConditional} from '../../../src/raster-analysis/raster-algebra/gpu-raster-conditional';

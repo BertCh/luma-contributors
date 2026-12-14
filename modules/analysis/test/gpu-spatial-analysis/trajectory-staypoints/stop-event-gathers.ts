@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {GPUGather, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 /** The actual two-stage adapter shared by the host declaration and headless composition tests. */
 export function addStopEventGathers<Parameters>(
   graph: GPUCommandGraph<Parameters>,

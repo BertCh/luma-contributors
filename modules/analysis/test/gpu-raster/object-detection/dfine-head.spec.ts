@@ -4,7 +4,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getDFineObjectDetectionHeadWeightLayout} from '../../../src/raster-analysis/object-detection/dfine/dfine-head-parameters';
 import {GPUDFineObjectDetectionHead} from '../../../src/raster-analysis/object-detection/dfine/gpu-d-fine-object-detection-head';

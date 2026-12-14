@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {getRegionalizationWeightsReadout} from '../../../../../examples/deck/spatial-analysis-showcase/src/scenes/regression/regionalization-readout';
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

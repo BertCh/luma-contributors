@@ -5,13 +5,12 @@
 import {resolveKernelShapeName} from '../shared/kernel-shape-name';
 import {
   createTransientView,
-  GPUReduction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getGPUGridIndexMaximumCellCount,
@@ -36,7 +35,7 @@ import {
 } from '../../analysis-core/contracts/index';
 import {GET_ORDERED_KEY_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {DENSITY_VALUE_WGSL} from './density-neighbor-wgsl';
 import {createGridCellRowOrderNodes} from '../shared/grid-cell-row-order';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
@@ -644,7 +643,7 @@ const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SPATIAL_FACTOR: f32 = ${getWGSLFloatLiteral(spatialFactor)};
 const TEMPORAL_FACTOR: f32 = ${getWGSLFloatLiteral(temporalFactor)};
 ${domainConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 ${getKernelValueWGSL(spatialKernel)}
 ${getTemporalKernelValueWGSL(temporalKernel)}
 ${spatialEdge ? getWindowMassWGSL(spatialKernel) : ''}
@@ -678,12 +677,12 @@ ${temporalEdge ? getTemporalWindowMassWGSL(temporalKernel, temporalNeedsErfc) : 
     let clampedMax = min(queryMax, DOMAIN_MAX);
     // Widen by one index cell per side to absorb f32 rounding in the binning pass; the exact
     // distance test rejects the extra candidates.
-    var columnLow = getCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
-    var rowLow = getCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
+    var columnLow = getAnalysisGridCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH);
+    var rowLow = getAnalysisGridCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT);
     columnLow = columnLow - min(columnLow, 1u);
     rowLow = rowLow - min(rowLow, 1u);
-    let columnHigh = min(getCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
-    let rowHigh = min(getCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
+    let columnHigh = min(getAnalysisGridCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, INDEX_WIDTH) + 1u, INDEX_WIDTH - 1u);
+    let rowHigh = min(getAnalysisGridCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, INDEX_HEIGHT) + 1u, INDEX_HEIGHT - 1u);
     let timeLow = sliceTime - temporalRadius;
     let timeHigh = sliceTime + temporalRadius;
     for (var indexRow = rowLow; indexRow <= rowHigh; indexRow++) {

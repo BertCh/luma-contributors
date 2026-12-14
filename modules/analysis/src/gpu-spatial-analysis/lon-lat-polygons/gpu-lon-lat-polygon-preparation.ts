@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUEdgeModel,
   resolveGPUSpatialContext,
@@ -122,10 +127,35 @@ export class GPULonLatPolygonPreparation implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   private readonly inputContext: GPUSpatialContext;
 
-  constructor(props: GPULonLatPolygonPreparationProps) {
-    this.id = props.id ?? 'lon-lat-polygon-preparation';
+  constructor(inputProps: GPULonLatPolygonPreparationProps) {
+    const {id, props} = captureContributorProps(inputProps, 'lon-lat-polygon-preparation', {
+      positions: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      parameters: true,
+      maximumPieceCount: true,
+      antimeridian: true,
+      poleRings: true,
+      output: {
+        positions: true,
+        featureOffsets: true,
+        polygonOffsets: true,
+        ringOffsets: true,
+        ringFlags: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'count',
+            'overflow',
+            'requiredCount',
+            'invalidCount',
+            'approximation'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     this.inputContext = resolveGPUSpatialContext(id, props.spatialContext, {
       coordinateSpaces: ['longitude-latitude'],
       metrics: ['none', 'great-circle'],

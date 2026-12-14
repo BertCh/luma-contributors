@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount
@@ -202,7 +203,7 @@ function validateHierarchyOptions(
 }
 
 /** CPU hierarchy twin with stable cell-ID ties and the same whole-hierarchy overflow rule. */
-export class CPUTerrainDepressionHierarchyOperation extends GPUCPUOperation {
+export class CPUTerrainDepressionHierarchyOperation extends CPUAnalysisOperation {
   constructor(props: TerrainDepressionHierarchyOperationProps) {
     const id = props.id ?? 'terrain-depression-hierarchy';
     validateHierarchyOptions(id, props);
@@ -223,12 +224,7 @@ export class CPUTerrainDepressionHierarchyOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const stages = getCPUOperationFloat32Rows(id, inputs, 'stages');
         if (stages.length !== stageCount)

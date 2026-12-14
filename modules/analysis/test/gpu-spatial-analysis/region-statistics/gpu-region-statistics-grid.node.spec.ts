@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GPUGridIndexView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {expect, it} from 'vitest';
 import {
   decodeGPURegionStatistics,
@@ -12,7 +13,11 @@ import {
 } from '../../../src/gpu-spatial-analysis/region-statistics/index';
 import {createNullWebGPUDevice, createVectorView} from '../../utils/gpu-contributor-test-utils';
 
-function createIndex(graph: GPUCommandGraph, dimension: 2 | 3 = 2, prefix = ''): GPUGridIndexView {
+function createIndex(
+  graph: GPUCommandGraph,
+  dimension: 2 | 3 = 2,
+  prefix = ''
+): GPURegionStatisticsGridIndex['index'] {
   const gridSize = dimension === 2 ? ([4, 4] as const) : ([4, 4, 4] as const);
   const cellCount = gridSize.reduce((product, size) => product * size, 1);
   return {

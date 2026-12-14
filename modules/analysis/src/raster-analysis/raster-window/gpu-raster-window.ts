@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import type {NumericRasterData} from '@loaders.gl/core/loader-utils';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPURaster,
   type GPURasterBufferBand,
@@ -163,7 +163,8 @@ export class GPURasterWindow implements GPUCommandNodeProducer {
       return copy;
     });
     return [
-      createGPUCopyCommandNode<Parameters>({
+      {
+        type: 'copy',
         id: `${id}-upload`,
         resources: views.map(buffer => ({buffer, usage: 'copy-destination'})),
         workload: {
@@ -193,7 +194,7 @@ export class GPURasterWindow implements GPUCommandNodeProducer {
             destroy: () => sourceBuffer.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphCopyNode<Parameters>
     ];
   }
 }

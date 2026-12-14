@@ -14,7 +14,10 @@ import {
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
-import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 
 const NEIGHBORHOOD_STATUS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
 const NEIGHBORHOOD_WEIGHTS_FIELDS = ['offsets', 'neighbors', 'status'] as const;

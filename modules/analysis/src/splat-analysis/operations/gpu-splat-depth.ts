@@ -5,11 +5,11 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -486,9 +486,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     this.suppliedViews = [...Object.values(readableViews), ...Object.values(writableViews)];
     const writableBuffers = new Map<unknown, string>();
     for (const [name, view] of Object.entries(writableViews)) {
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = writableBuffers.get(buffer);
       validateRequirement(
         id,

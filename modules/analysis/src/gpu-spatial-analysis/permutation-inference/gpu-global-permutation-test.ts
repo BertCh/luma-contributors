@@ -19,13 +19,13 @@ import {getPermutationWeightsLossChecks} from './permutation-weights-loss';
 
 import {
   createTransientView,
-  GPUReduction,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLDispatchGate,
@@ -339,12 +339,16 @@ export type GPUGlobalPermutationTestProps = {
   output: GPUGlobalPermutationTestOutput;
 };
 
-/** Row blocks of the pair-sum kernel: blocks restart at every chunk start of chunked weights. */
-function getPairBlockCount(weights: GPUSpatialWeights | GPUChunkedSpatialWeights): number {
-  return getGPUSpatialWeightsChunkDispatches(weights).reduce(
-    (total, dispatch) => total + Math.ceil(dispatch.rowCount / PAIR_BLOCK_ROWS),
-    0
-  );
+/** Blocks restart per chunk. Compute their exclusive offsets once for all permutation batches. */
+function planPairBlocks(weights: GPUSpatialWeights | GPUChunkedSpatialWeights) {
+  let blockCount = 0;
+  const dispatches = getGPUSpatialWeightsChunkDispatches(weights).map(dispatch => {
+    const chunkBlockCount = Math.ceil(dispatch.rowCount / PAIR_BLOCK_ROWS);
+    const blockBase = blockCount;
+    blockCount += chunkBlockCount;
+    return {...dispatch, chunkBlockCount, blockBase};
+  });
+  return {blockCount, dispatches};
 }
 
 /**
@@ -401,6 +405,7 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
   readonly props: GPUGlobalPermutationTestProps;
   /** Upper bound including the published scan allowance and every unrolled batch. */
   readonly estimatedCommandNodeCount: number;
+  private readonly pairBlocks: ReturnType<typeof planPairBlocks>;
 
   constructor(props: GPUGlobalPermutationTestProps) {
     props = snapshotGlobalPermutationProps(props);
@@ -454,13 +459,14 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
     ) {
       throw new Error(`${id} ${props.statistic} requires secondValues`);
     }
+    this.pairBlocks = planPairBlocks(props.weights);
     validateMaximumCount(
       id,
       'permutations x row blocks',
-      (props.maximumPermutations + 1) * getPairBlockCount(props.weights),
+      (props.maximumPermutations + 1) * this.pairBlocks.blockCount,
       GPU_GLOBAL_PERMUTATION_TEST_MAXIMUM_PAIR_BLOCK_COUNT
     );
-    const chunkCount = getGPUSpatialWeightsChunkDispatches(props.weights).length;
+    const chunkCount = this.pairBlocks.dispatches.length;
     const sequential = props.stopAfterExceedances !== undefined;
     const batchSize =
       props.permutationBatchSize ??
@@ -513,7 +519,7 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
       }
     }
     if (output.histogram) {
-      validatePackedUint32View(output.histogram, `${id} output.histogram`);
+      validateAnalysisIndexView(output.histogram, `${id} output.histogram`);
       validateCapacity(id, 'output.histogram length', output.histogram.length);
     }
     validateDisjointWritableViews(id, {...props.output, status: undefined, ...props.output.status});
@@ -580,7 +586,7 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {weights, parameters, statistic, maximumPermutations} = props;
-    const dispatches = getGPUSpatialWeightsChunkDispatches(weights);
+    const {dispatches, blockCount} = this.pairBlocks;
     validateGraphViewsBelongToGraph(id, graph, [
       ...getGPUSpatialWeightsOrChunksViews(weights, true),
       props.values,
@@ -616,7 +622,7 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
       graph.device,
       id,
       'pair partials scratch',
-      (maximumPermutations + 1) * getPairBlockCount(weights) * 4,
+      (maximumPermutations + 1) * blockCount * 4,
       'reduce maximumPermutations or packed rows'
     );
     const rows = props.values.length;
@@ -638,7 +644,6 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
     });
     const nodes = inputs.nodes;
     const {rowPositions, compactX, compactY, totals, islandCount} = inputs;
-    const blockCount = getPairBlockCount(weights);
     const sumCount = maximumPermutations + 1;
     const partials = createTransientView(graph, `${id}-partials`, 'float32', sumCount * blockCount);
     const pairSums = createTransientView(graph, `${id}-pair-sums`, 'float32', sumCount);
@@ -723,9 +728,6 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
     // One pair-sum kernel: `permutationWGSL` is the workgroup's permutation index (0 is the
     // identity, which yields the observed statistic); sequential batches read the batch base from
     // the state word, never from the unrolled batch index (library rule 12).
-    const chunkBlockCounts = dispatches.map(dispatch =>
-      Math.ceil(dispatch.rowCount / PAIR_BLOCK_ROWS)
-    );
     const createPairsNode = (
       options: {
         id: string;
@@ -734,12 +736,9 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
         permutationWGSL: string;
         gate?: ReturnType<WGSLDispatchGate<Parameters>['getGate']>;
       },
-      dispatch: GPUSpatialWeightsChunkDispatch = dispatches[0]
+      dispatch: (typeof dispatches)[number]
     ) => {
-      const chunkBlockCount = chunkBlockCounts[dispatch.chunkIndex];
-      const blockBase = chunkBlockCounts
-        .slice(0, dispatch.chunkIndex)
-        .reduce((total, count) => total + count, 0);
+      const {chunkBlockCount, blockBase} = dispatch;
       // A chunk dispatch runs `chunkBlockCount` blocks per permutation; the whole form runs all.
       const invocationCount = dispatch.isWhole
         ? options.invocationCount
@@ -1528,7 +1527,7 @@ ${getPermutationShuffleWGSL(PHILOX_PURPOSES.permutationShuffle.id, PERMUTATION_S
     const chunkLength = Math.ceil(batchSize / SCAN_WORKGROUP_SIZE);
     const S = SEQUENTIAL_STATE;
     const pairInvocations = batchSize * blockCount * PAIR_WORKGROUP_SIZE;
-    const chunkDispatches = getGPUSpatialWeightsChunkDispatches(props.weights);
+    const chunkDispatches = this.pairBlocks.dispatches;
     // One gate slot per chunk pair-sum dispatch (blocks restart at each chunk), then the sums slot.
     const gate = createWGSLDispatchGate<Parameters>(graph, {
       id: `${id}-batch-dispatch`,
@@ -1537,7 +1536,7 @@ ${getPermutationShuffleWGSL(PHILOX_PURPOSES.permutationShuffle.id, PERMUTATION_S
         ...chunkDispatches.map(
           dispatch =>
             [
-              batchSize * Math.ceil(dispatch.rowCount / PAIR_BLOCK_ROWS) * PAIR_WORKGROUP_SIZE,
+              batchSize * dispatch.chunkBlockCount * PAIR_WORKGROUP_SIZE,
               PAIR_WORKGROUP_SIZE
             ] as const
         ),

@@ -29,7 +29,7 @@ const OPT_OUT =
 /** Free names with real types. Values are `[import specifier, type expression]`. */
 const TYPED_FREE_NAMES: Record<string, [string, string]> = {
   device: ['@luma.gl/core', 'Device'],
-  graph: ['@luma.gl/graph/gpu-core', 'GPUCommandGraph'],
+  graph: ['@luma.gl/graph/api', 'GPUCommandGraph'],
   commandEncoder: ['@luma.gl/core', 'CommandEncoder']
 };
 

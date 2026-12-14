@@ -59,31 +59,16 @@ it.each([
     join(directory, 'test/utils/vite-showcase-fixtures.mjs'),
     `export {serveShowcaseFixtures} from ${JSON.stringify(showcaseFixturesUrl.href)};`
   );
-  // The Kepler example's source-patch plugins do not affect launch options; stub them.
-  mkdirSync(join(directory, 'examples/deck/kepler-compute'), {recursive: true});
-  writeFileSync(
-    join(directory, 'examples/deck/kepler-compute/kepler-compute-transform.mjs'),
-    `export const createKeplerComputeDeckCompatPlugin = () => ({name: 'deck-compat-stub'});
-export const createKeplerComputeFilterPlugin = () => ({name: 'filter-stub'});`
-  );
-  writeFileSync(
-    join(directory, 'test/kepler-compute-example-specs.json'),
-    '{"excludedFromRuns":{}}'
-  );
+  writeFileSync(join(directory, 'test/spec-exclusions.json'), '{"excludedFromRuns":{}}');
   const source = readFileSync(join(ROOT, 'vitest.config.ts'), 'utf8');
   writeFileSync(
     join(directory, 'vitest.config.mjs'),
-    typescript
-      .transpileModule(source, {
-        compilerOptions: {
-          module: typescript.ModuleKind.ES2022,
-          target: typescript.ScriptTarget.ES2022
-        }
-      })
-      .outputText.replace(
-        './examples/deck/kepler-compute/kepler-compute-transform',
-        './examples/deck/kepler-compute/kepler-compute-transform.mjs'
-      )
+    typescript.transpileModule(source, {
+      compilerOptions: {
+        module: typescript.ModuleKind.ES2022,
+        target: typescript.ScriptTarget.ES2022
+      }
+    }).outputText
   );
   const result = spawnSync(
     process.execPath,

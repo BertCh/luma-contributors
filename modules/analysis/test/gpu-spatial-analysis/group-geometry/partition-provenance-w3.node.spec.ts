@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUCommandGraph,
-  createTransientView,
-  type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUGroupGeometry} from '../../../src/gpu-spatial-analysis/group-geometry/gpu-group-geometry';
 import {GPUGroupConvexHull} from '../../../src/gpu-spatial-analysis/group-geometry/gpu-group-convex-hull';

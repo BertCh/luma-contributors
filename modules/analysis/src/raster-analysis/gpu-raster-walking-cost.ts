@@ -28,15 +28,16 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getRasterBufferBandNodes,
   getRasterBandViews,
-  validateRasterTextureBand,
+  canReuseRasterBufferBand,
+  validateRasterInputBand,
   validateRasterBandBelongsToGraph,
   snapshotRasterBand,
   validateParameterTarget,
@@ -286,8 +287,6 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
     this.id = props.id ?? 'raster-walking-cost';
     this.props = props;
     const {id} = this;
-    validateRasterTextureBand(id, props.elevation, props.grid);
-    validateRasterTextureBand(id, props.friction, props.grid);
     validateRasterExpansionBand(id, 'elevation', props.elevation);
     validateRasterExpansionBand(id, 'friction', props.friction);
     validateRasterExpansionPorts(
@@ -341,6 +340,8 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
     validateRasterCellSizeMode(id, props.cellSizeMode);
     validateRasterGridAxisAligned(id, props.grid, props.cellSizeMode);
     validateRasterWalkingCostAffine(id, props.grid);
+    validateRasterInputBand(id, props.elevation, props.grid, 'elevation');
+    validateRasterInputBand(id, props.friction, props.grid, 'friction');
     validateRasterParameters(id, props.parameters, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
     const maximumIterations = props.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS;
     validateRequirement(
@@ -349,8 +350,11 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       'maximumIterations must be a positive integer'
     );
     // Prepare, validate parameters, and publish. Validation also writes the optional diagnostic.
+    const conversionCount = [props.elevation, props.friction].filter(
+      band => !canReuseRasterBufferBand(band)
+    ).length;
     this.estimatedCommandNodeCount =
-      2 * RASTER_BAND_CANONICALIZATION_NODE_COUNT +
+      conversionCount * RASTER_BAND_CANONICALIZATION_NODE_COUNT +
       3 +
       getRasterJacobiLoopNodeCount(maximumIterations + 1);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
@@ -397,9 +401,15 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       `${id}-elevation`,
       props.elevation,
       grid,
-      true
+      'reuse-canonical'
     );
-    const friction = getRasterBufferBandNodes(graph, `${id}-friction`, props.friction, grid, true);
+    const friction = getRasterBufferBandNodes(
+      graph,
+      `${id}-friction`,
+      props.friction,
+      grid,
+      'reuse-canonical'
+    );
     // The first word of the extra row caches the parameter check for relaxation and status.
     const surface = createTransientView(graph, `${id}-surface`, 'float32x2', count + 1);
     const invalidParametersWord = `surface[surfaceOffset + ${count}u * 2u]`;
@@ -436,16 +446,19 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
           {name: 'surface', view: surface, type: 'f32', access: 'read_write'},
           {name: 'first', view: first, type: 'f32', access: 'read_write'}
         ],
-        body: `let valid = elevationValidity[elevationValidityOffset + index] != 0u
+        declarations: IS_FINITE_VALUE_WGSL,
+        body: `let height = elevation[elevationOffset + index];
+  let resistance = friction[frictionOffset + index];
+  let valid = elevationValidity[elevationValidityOffset + index] != 0u
     && frictionValidity[frictionValidityOffset + index] != 0u
-    && friction[frictionOffset + index] >= 0.0;
+    && isFiniteValue(height) && isFiniteValue(resistance) && resistance >= 0.0;
   // Invalid cells carry NaN elevation, so no neighbor relaxes through them.
   surface[surfaceOffset + index * 2u] = select(
     bitcast<f32>(0x7fc00000u | (index & 0u)),
-    elevation[elevationOffset + index],
+    height,
     valid
   );
-  surface[surfaceOffset + index * 2u + 1u] = friction[frictionOffset + index];
+  surface[surfaceOffset + index * 2u + 1u] = resistance;
   first[firstOffset + index] = select(
     bitcast<f32>(0x7f800000u | (index & 0u)),
     0.0,

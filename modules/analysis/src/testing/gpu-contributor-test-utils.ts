@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, ComputePipeline, type ComputePipelineProps, type Device} from '@luma.gl/core';
+import {Buffer, ComputePipeline, type ComputePipelineProps, type Device} from '@luma.gl/core/api';
 import {
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type CompiledGPUCommandGraph,
   type GPUCommandGraphEncoding,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import {NullDevice} from '@luma.gl/core/test-utils';
 import {WgslReflect} from 'wgsl_reflect';
 import {readPackedBuffer} from '../analysis-core/kernels/gpu-contributor-utils';

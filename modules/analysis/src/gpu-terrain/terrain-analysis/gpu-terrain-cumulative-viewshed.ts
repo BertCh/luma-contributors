@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
+import {captureRasterExtremaPyramid} from '../../raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid';
 import {TERRAIN_VIEWSHED_BATCH_START_WGSL} from './terrain-viewshed-batches';
 import {
   validateTerrainBindings,
@@ -15,16 +17,16 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createFillNode,
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCommandNodeBudget,
   validateGraphViewsBelongToGraph,
@@ -40,6 +42,8 @@ import {
   GPU_TERRAIN_LINE_OF_SIGHT_PARAMETER_LENGTH
 } from './gpu-terrain-line-of-sight';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -200,10 +204,24 @@ export class GPUTerrainCumulativeViewshed implements GPUCommandNodeProducer {
    */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUTerrainCumulativeViewshedProps) {
-    this.id = props.id ?? 'terrain-cumulative-viewshed';
+  constructor(inputProps: GPUTerrainCumulativeViewshedProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-cumulative-viewshed', {
+      grid: snapshotRasterGrid,
+      cellSizeMode: true,
+      elevation: captureRasterBand,
+      heightReference: true,
+      observerVerticalDatum: true,
+      elevationVerticalDatum: true,
+      observers: true,
+      observerHeights: true,
+      parameters: true,
+      traversal: true,
+      pyramid: captureRasterExtremaPyramid,
+      observersPerDispatch: true,
+      output: {visibleCount: true, marginalCount: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     if (
       props.heightReference !== undefined &&
       props.heightReference !== 'ground' &&

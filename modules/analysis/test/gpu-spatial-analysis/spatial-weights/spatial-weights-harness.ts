@@ -5,10 +5,10 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import type {GPUPolygonGeometryPort} from '../../../src/analysis-core/contracts/index';
 import type {GPUSpatialWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/index';

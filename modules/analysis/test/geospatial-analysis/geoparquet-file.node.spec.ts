@@ -7,6 +7,7 @@ import {expect, it, vi} from 'vitest';
 import {planGPUParquetEncodedPageBatch} from '@luma.gl/graph/gpu-parse';
 import {
   frameGeoParquetFile,
+  scanGeoParquetRowGroups,
   routeGeoParquetFileUpload,
   type GeoParquetPageSource
 } from '../../src/geospatial-analysis/geoparquet-table/index';
@@ -330,4 +331,84 @@ it('keeps GPU errors and cancellation out of the CPU fallback route', async () =
   ).rejects.toMatchObject({name: 'AbortError'});
   expect(openSource).not.toHaveBeenCalled();
   expect(uploadFallback).not.toHaveBeenCalled();
+});
+
+async function collectGroups(stream: ReturnType<typeof scanGeoParquetRowGroups>) {
+  const groups = [];
+  for await (const group of stream) groups.push(group);
+  return groups;
+}
+
+it('reads only selected encoded groups and columns with absolute file offsets', async () => {
+  const source = openGeoParquetTestSource(new Blob([await makeGeoParquetTestFile()]));
+  const read = vi.spyOn(source, 'readPages');
+  const close = vi.spyOn(source, 'close');
+  try {
+    const groups = await collectGroups(
+      scanGeoParquetRowGroups(source, {
+        rowGroups: [1],
+        scalarColumns: ['measurement']
+      })
+    );
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rowGroups: [1],
+        columns: ['shape', 'measurement']
+      })
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({
+      rowOffset: 3,
+      rowGroupIndex: 1,
+      rowCount: 3,
+      attributes: {measurement: 'float32'}
+    });
+    expect(groups[0].pageBatch.cpuFallbackPageCount).toBe(0);
+    expect(groups[0].pageBatch.source.columns.map(column => column.path[0]).sort()).toEqual([
+      'measurement',
+      'shape'
+    ]);
+    expect(await collectGroups(scanGeoParquetRowGroups(source, {rowGroups: []}))).toEqual([]);
+    await expect(
+      collectGroups(scanGeoParquetRowGroups(source, {rowGroups: [1, 0]}))
+    ).rejects.toThrow(/strictly increasing/);
+    expect(read).toHaveBeenCalledTimes(1);
+    await expect(
+      collectGroups(scanGeoParquetRowGroups(source, {maximumGroupBytes: 1}))
+    ).rejects.toThrow(/byteLength/);
+    const controller = new AbortController();
+    const stream = scanGeoParquetRowGroups(source, {signal: controller.signal});
+    expect((await stream.next()).value).toMatchObject({rowGroupIndex: 0});
+    controller.abort();
+    await expect(stream.next()).rejects.toMatchObject({name: 'AbortError'});
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    await source.close();
+  }
+});
+
+it('rejects extra, omitted and residual groups instead of reporting inexact rows', async () => {
+  const source = openGeoParquetTestSource(new Blob([await makeGeoParquetTestFile()]));
+  const borrowed = {getMetadata: source.getMetadata.bind(source), close: source.close.bind(source)};
+  try {
+    for (const failure of ['extra', 'missing', 'residual']) {
+      const invalid: GeoParquetPageSource = {
+        ...borrowed,
+        async *readPages(options) {
+          if (failure === 'missing') return;
+          for await (const batch of source.readPages({
+            ...options,
+            rowGroups: failure === 'extra' ? [0, 1] : [1]
+          })) {
+            yield failure === 'residual' ? {...batch, residualFilter: {}} : batch;
+          }
+        }
+      };
+      await expect(
+        collectGroups(scanGeoParquetRowGroups(invalid, {rowGroups: [1]}))
+      ).rejects.toThrow(/requested|unfiltered/);
+    }
+  } finally {
+    await source.close();
+  }
 });

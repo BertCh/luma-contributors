@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD,
   GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
@@ -384,9 +384,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
       const isUnsigned = isStatus || name === 'output.rowStatus' || name === 'output.supportCounts';
       validateSinglePackedView(view, [isUnsigned ? 'uint32' : 'float32'], `${id} ${name}`);
       validateViewLength(id, name, view, isStatus ? 1 : this.rowCount);
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const otherOutput = writtenBuffers.get(buffer);
       validateRequirement(
         id,

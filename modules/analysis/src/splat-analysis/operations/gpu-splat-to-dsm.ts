@@ -4,14 +4,14 @@
 
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {GPURaster} from '@luma.gl/graph/gpu-raster';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -373,9 +373,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
     const buffers = new Map<unknown, string>();
     for (const [name, view] of Object.entries(writableViews)) {
       if (!view) continue;
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = buffers.get(buffer);
       validateRequirement(
         id,

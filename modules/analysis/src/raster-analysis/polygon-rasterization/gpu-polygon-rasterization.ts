@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRasterWritableDispatches} from '../raster-grid/raster-view-validation';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
@@ -12,18 +17,17 @@ import {
 import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -32,7 +36,11 @@ import {
   validateSinglePackedView,
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateRasterGrid, validateRasterParameters} from '../raster-band-utils';
+import {
+  snapshotRasterGrid,
+  validateRasterGrid,
+  validateRasterParameters
+} from '../raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getOffsetRangeSearchSource,
@@ -192,15 +200,31 @@ export class GPUPolygonRasterization implements GPUCommandNodeProducer {
 
   private readonly useRasterLocalIntersections: boolean;
 
-  constructor(props: GPUPolygonRasterizationProps) {
-    this.id = props.id ?? 'polygon-rasterization';
+  constructor(inputProps: GPUPolygonRasterizationProps) {
+    const {id, props} = captureContributorProps(inputProps, 'polygon-rasterization', {
+      spatialContext: snapshotConstructionSpatialContext,
+      grid: snapshotRasterGrid,
+      intersectionCoordinates: true,
+      parameters: true,
+      positions: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true,
+      crossingCapacity: true,
+      output: {
+        zones: true,
+        boundary: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['overflow', 'crossingCount'])
+      }
+    });
+    this.id = id;
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
       coordinateSpaces: ['planar', 'longitude-latitude'],
       metrics: ['none', 'native'],
       edgeModels: GPU_LINEAR_EDGE_MODELS
     });
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     const {width, height} = props.grid;

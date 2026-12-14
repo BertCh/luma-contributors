@@ -67,10 +67,10 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -510,9 +510,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
   const outputBuffers = new Map<unknown, string>();
   for (const [name, view] of Object.entries(writeViews)) {
     if (!view) continue;
-    const buffer = view.buffer.defaultBuffer
-      ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-      : view.buffer;
+    const buffer = getGraphViewPhysicalBufferIdentity(view);
     validateRequirement(
       id,
       !outputBuffers.has(buffer),
@@ -520,6 +518,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
     );
     outputBuffers.set(buffer, name);
   }
+  const outputCount = Object.keys(outputs).length;
   const hasCandidates = rowCount > 0 && rayGrid.sceneRows.length > 0;
   const literalParameters = getRayLiteralParameters(
     dispatch,
@@ -550,7 +549,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
           Number(dispatch.kind === 'views') +
           Number(Boolean(parameterValues)) +
           Number(Boolean(literalParameters)) +
-          Math.ceil(Object.keys(outputs).length / 7)
+          (outputCount > 1 ? Math.ceil(outputCount / 7) : 0)
   };
 }
 
@@ -680,9 +679,12 @@ export function getSplatRayWalkNodes<Parameters>(
     dispatch.kind === 'views'
       ? scratch('ray-records', 'float32', rayCount * PACKED_RAY_WORDS)
       : undefined;
-  const rayResults = resultStride
-    ? scratch('ray-results', 'uint32', rayCount * resultStride)
-    : undefined;
+  // A single destination already fits the walk's one result binding. Write it directly,
+  // including vector rows and padded subviews, without a second full-size buffer and copy.
+  const directResult = outputEntries.length === 1 ? outputEntries[0][1] : undefined;
+  const rayResults =
+    directResult ??
+    (resultStride ? scratch('ray-results', 'uint32', rayCount * resultStride) : undefined);
   if (rayScene) {
     add('pack-scene', {
       bindings: [
@@ -773,7 +775,7 @@ ${rayInputs.segments ? 'let segment = readSegments(index); rayRecords[address + 
     let address = rayResultsOffset + row * ${resultStride}u + ${word}u;
     ${Array.from({length: stride}, (_, component) => {
       const value = stride === 1 ? 'value' : `value[${component}u]`;
-      return `rayResults[address + ${component}u] = ${type === 'u32' ? value : `bitcast<u32>(${value})`};`;
+      return `rayResults[address + ${component}u] = ${directResult || type === 'u32' ? value : `bitcast<u32>(${value})`};`;
     }).join('\n    ')}
   }`;
   });
@@ -813,7 +815,7 @@ ${rayInputs.segments ? 'let segment = readSegments(index); rayRecords[address + 
     declarations,
     body: getWalkBody(plan)
   });
-  if (rayResults) {
+  if (rayResults && !directResult) {
     for (let first = 0; first < destinations.length; first += 7) {
       const batch = destinations.slice(first, first + 7);
       add(`publish-${first / 7}`, {

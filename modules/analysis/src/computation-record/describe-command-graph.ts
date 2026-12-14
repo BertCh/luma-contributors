@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  getViewElementOffset,
-  getViewBindingRange,
-  type CompiledGPUCommandGraph,
-  type GPUCommandGraph,
-  type GPUCommandGraphEncodingStats,
-  type GPUCommandGraphNodePreflight,
-  type GPUCommandGraphResourceSummary,
-  type GraphBufferHandle,
-  type GraphTextureHandle
-} from '@luma.gl/graph/gpu-core';
-import {textureFormatDecoder, type TextureFormat} from '@luma.gl/core';
+import type {
+  CompiledGPUCommandGraph,
+  GPUCommandGraph,
+  GPUCommandGraphEncodingStats,
+  GPUCommandGraphNodePreflight,
+  GPUCommandGraphResourceSummary,
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphTextureHandle as GraphTextureHandle
+} from '@luma.gl/graph/api';
+import {describeKernelBindingLayout} from './create-kernel-annotation';
+import {textureFormatDecoder, type TextureFormat} from '@luma.gl/core/api';
 import {
   getCompiledWGSLKernelNodeRecord,
   type WGSLKernelNodeRecord
@@ -462,10 +461,7 @@ export function createWGSLKernelNodeAnnotation(
         resource: binding.view.buffer.id,
         access: binding.access,
         elementType: binding.type,
-        elementOffset: getViewElementOffset(binding.view),
-        bindingByteOffset: getViewBindingRange(binding.view).offset,
-        bindingByteLength: getViewBindingRange(binding.view).size,
-        length: binding.view.length
+        ...describeKernelBindingLayout(binding.view)
       })),
       ...kernel.textures.map(binding => ({
         name: binding.name,

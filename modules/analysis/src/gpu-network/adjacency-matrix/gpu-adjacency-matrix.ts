@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
@@ -9,12 +10,12 @@ import {validateNetworkViewBindings, validateNetworkWritableViews} from '../netw
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {GPURasterBufferToTexture} from '@luma.gl/graph/gpu-raster';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUNetworkAdjacency} from '../../analysis-core/contracts/network-topology';
 import {
   getGPUNetworkTopologyViews,
@@ -195,8 +196,27 @@ export class GPUAdjacencyMatrix implements GPUCommandNodeProducer {
   /** Fixed-point scale of weight sums. */
   readonly weightScale: number;
 
-  constructor(props: GPUAdjacencyMatrixProps) {
-    this.id = props.id ?? 'adjacency-matrix';
+  constructor(inputProps: GPUAdjacencyMatrixProps) {
+    const {id, props} = captureContributorProps(inputProps, 'adjacency-matrix', {
+      topology: {offsets: true, neighbors: true, nodePositions: true, weights: true},
+      directed: true,
+      mirrorSlots: true,
+      nodeMask: true,
+      edgeMask: true,
+      order: true,
+      parameters: true,
+      resolution: true,
+      weightScale: true,
+      output: {
+        counts: true,
+        weightSums: true,
+        maximumCount: true,
+        maximumWeightSum: true,
+        texture: true,
+        textureStatistic: true
+      }
+    });
+    this.id = id;
     this.props = props;
     validateNetworkWritableViews(this.id, props.output, [
       ...(getFusedBinBindingCount(props) <=
@@ -215,7 +235,6 @@ export class GPUAdjacencyMatrix implements GPUCommandNodeProducer {
         }
       }
     ]);
-    const {id} = this;
     this.nodeCount = validateGPUNetworkTopology(id, props.topology).nodeCount;
     this.resolution = props.resolution;
     validateCapacity(id, 'resolution', props.resolution, 1, 4096);

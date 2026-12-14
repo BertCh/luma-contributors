@@ -9,7 +9,7 @@ import {
   GPUSplatNormals,
   type GPUSplatDepthRasterPort
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createSplatChangeAuditProps} from '../analysis-core/kernel-audit/cases-splat-change';
 import {createSplatFrameAuditProps} from '../analysis-core/kernel-audit/cases-splat-frame';

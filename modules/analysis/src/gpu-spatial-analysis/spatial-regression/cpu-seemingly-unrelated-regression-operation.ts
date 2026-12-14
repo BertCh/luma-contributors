@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {snapshotSURIterationOutput} from './sur-iteration-output';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -678,7 +679,7 @@ function computeSpatialSUR(
 }
 
 /** CPU spatial/nonspatial SUR twin, without shader size caps. */
-export class CPUSeeminglyUnrelatedRegressionOperation extends GPUCPUOperation {
+export class CPUSeeminglyUnrelatedRegressionOperation extends CPUAnalysisOperation {
   constructor(props: SeeminglyUnrelatedRegressionOperationProps) {
     const id = props.id ?? 'seemingly-unrelated-regression';
     props = {
@@ -704,12 +705,7 @@ export class CPUSeeminglyUnrelatedRegressionOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeSeeminglyUnrelatedRegressionOnCPU(
           {

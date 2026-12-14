@@ -7,7 +7,7 @@
 // -0 equals +0, empty input and undefined denominators give NaN). The CPU oracles are checked
 // against the same rows in statistics-edge-policy.node.spec.ts.
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

@@ -7,10 +7,10 @@
 // current contributor. Imports, the fixture's input type, and the exported name are adapted.
 import {
   createTransientView,
-  GPUGridIndex,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {
   createFillNode,

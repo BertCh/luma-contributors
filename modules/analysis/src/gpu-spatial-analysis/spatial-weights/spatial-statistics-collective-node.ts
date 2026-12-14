@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewBindingRange,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateGraphChunkGroupKernelSupport,
@@ -100,7 +100,7 @@ export function createSpatialStatisticsCollectiveNode<Parameters>(
     validateCapacity(props.id, `parameterValues[${index}]`, value, 0);
     values[GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET + index] = value;
   }
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.id,
     props.invocationCount,
     workgroupSize,
@@ -130,7 +130,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
   ${props.control ? '// Statically access this optional uniform even in stages that do not read its values.\n  _ = &statisticsControl;' : ''}
   ${props.body}
 }`;
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     condition: props.condition,
     resources: [
@@ -222,5 +223,5 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

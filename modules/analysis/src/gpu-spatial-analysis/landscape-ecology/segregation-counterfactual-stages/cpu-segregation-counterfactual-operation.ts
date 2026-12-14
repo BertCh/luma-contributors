@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateRequirement,
@@ -151,7 +151,7 @@ export function computeSegregationCounterfactualOnCPU(
 }
 
 /** CPU generation on the same logical population and validity ports as the GPU operation. */
-export class CPUSegregationCounterfactualOperation extends GPUCPUOperation {
+export class CPUSegregationCounterfactualOperation extends CPUAnalysisOperation {
   constructor(props: SegregationCounterfactualOperationProps) {
     const {id = 'segregation-counterfactual', baseline, final, unitCount, method, output} = props;
     validateCapacity(id, 'unitCount', unitCount, 1);
@@ -168,9 +168,9 @@ export class CPUSegregationCounterfactualOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [compositionOnly]: gpuGraph.vector('float32x2', {length: unitCount}),
-        [spatialOnly]: gpuGraph.vector('float32x2', {length: unitCount}),
-        [validity]: gpuGraph.vector('uint32', {length: 2})
+        [compositionOnly]: {type: 'vector', format: 'float32x2', length: unitCount},
+        [spatialOnly]: {type: 'vector', format: 'float32x2', length: unitCount},
+        [validity]: {type: 'vector', format: 'uint32', length: 2}
       },
       execute({inputs: resolved}) {
         const baselineCounts = getCPUOperationFloat32Rows(id, resolved, 'baseline', 'float32x2');

@@ -322,7 +322,10 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   ).toHaveLength(244);
   // Spatial perception adds 33 scale and seven reference entries, including the query helper.
   // Phase-resolving nearshore waves add one scale entry.
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(408);
+  // Hydroclimate, river hydraulics, water optics, local landscape windows and InSAR.
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(
+    408 + 18 + 6 + 6 + 4 + 6
+  );
   expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(114);
   expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(514);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');

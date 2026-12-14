@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {snapshotMapMatchingConstructionProps} from './map-matching-construction';
 import {
   getGPUGreatCircleRadius,
@@ -670,7 +671,7 @@ export function computeMapMatchingOnCPU(
 }
 
 /** CPU twin; explicit route budgets and output status meanings match the GPU form. */
-export class CPUMapMatchingOperation extends GPUCPUOperation {
+export class CPUMapMatchingOperation extends CPUAnalysisOperation {
   constructor(props: MapMatchingOperationProps) {
     props = snapshotMapMatchingConstructionProps(props, 'costLimit');
     const id = props.id ?? 'map-matching';
@@ -694,12 +695,7 @@ export class CPUMapMatchingOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const trackOffsets = getCPUOperationUint32Rows(id, inputs, 'trackOffsets');

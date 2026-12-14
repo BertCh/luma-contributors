@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSamplingSeed} from './sampling-seed';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
@@ -168,23 +169,28 @@ export function computeSpatialBalancedSampleOnCPU(
       [seed, PHILOX_PURPOSES.spatialBalancedSampling.id]
     )[0];
   const bounds = options.bounds.map(Math.fround);
-  const allocatedStrata = new Set(options.allocations.map(allocation => allocation.stratumId));
+  // Group rows during the hierarchy pass so each allocation visits only its own stratum.
+  const membersByStratum = new Map<number, number[]>();
+  for (const allocation of options.allocations) membersByStratum.set(allocation.stratumId, []);
   const codes = new Uint32Array(rowCount);
   let validFrame = true;
   for (let row = 0; row < rowCount; row++) {
     const horizontal = positions[row * 2];
     const vertical = positions[row * 2 + 1];
     const stratum = strata?.[row] ?? 0;
+    const members = membersByStratum.get(stratum);
     const valid =
       Number.isFinite(horizontal) &&
       Number.isFinite(vertical) &&
       horizontal >= bounds[0] &&
       horizontal <= bounds[2] &&
       vertical >= bounds[1] &&
-      vertical <= bounds[3] &&
-      allocatedStrata.has(stratum);
-    validFrame &&= valid;
-    if (!valid) continue;
+      vertical <= bounds[3];
+    if (!valid || !members) {
+      validFrame = false;
+      break;
+    }
+    members.push(row);
     const horizontalCell = Math.floor(
       Math.min(1, Math.max(0, (horizontal - bounds[0]) / (bounds[2] - bounds[0]))) * 65535
     );
@@ -241,13 +247,11 @@ export function computeSpatialBalancedSampleOnCPU(
   for (const [allocationIndex, allocation] of options.allocations.entries()) {
     const reserves = options.replacement?.oversampleCounts[allocationIndex] ?? 0;
     const drawCount = allocation.sampleCount + reserves;
-    const members: number[] = [];
+    const members = membersByStratum.get(allocation.stratumId)!;
     let ticketTotal = 0;
     let maximumTicket = 0;
     let valid = validFrame;
-    for (let row = 0; row < rowCount; row++) {
-      if ((strata?.[row] ?? 0) !== allocation.stratumId) continue;
-      members.push(row);
+    for (const row of members) {
       const ticket = inclusionTickets?.[row] ?? 1;
       ticketTotal += ticket;
       maximumTicket = Math.max(maximumTicket, ticket);
@@ -261,22 +265,24 @@ export function computeSpatialBalancedSampleOnCPU(
       members.sort((first, second) => codes[first] - codes[second] || first - second);
       const drawLimit = inclusionTickets ? step : members.length;
       const shift = drawBelow(allocation.stratumId, 0x80000000, drawLimit);
-      const firstTickets = new Float64Array(members.length);
-      let consumed = 0;
-      for (const [index, row] of members.entries()) {
-        firstTickets[index] = consumed;
-        consumed += inclusionTickets?.[row] ?? 1;
-      }
       const pool = new Uint32Array(drawCount);
-      for (let sample = 0; sample < drawCount; sample++) {
-        const rank = inclusionTickets
-          ? shift + sample * step
-          : (shift + Math.floor((sample * members.length) / drawCount)) % members.length;
-        const memberIndex = firstTickets.findIndex(
-          (first, index) =>
-            first <= rank && rank < first + (inclusionTickets?.[members[index]] ?? 1)
-        );
-        pool[sample] = members[memberIndex];
+      if (inclusionTickets) {
+        // The shift is below one step, so ticket ranks increase without wrapping.
+        let memberIndex = 0;
+        let ticketEnd = inclusionTickets[members[memberIndex]];
+        for (let sample = 0; sample < drawCount; sample++) {
+          const rank = shift + sample * step;
+          while (rank >= ticketEnd) {
+            memberIndex++;
+            ticketEnd += inclusionTickets[members[memberIndex]];
+          }
+          pool[sample] = members[memberIndex];
+        }
+      } else {
+        for (let sample = 0; sample < drawCount; sample++) {
+          const rank = (shift + Math.floor((sample * members.length) / drawCount)) % members.length;
+          pool[sample] = members[rank];
+        }
       }
       const hierarchicalStart = inclusionTickets
         ? 0
@@ -287,9 +293,16 @@ export function computeSpatialBalancedSampleOnCPU(
               drawCount,
               drawBelow(allocation.stratumId, SURVEY_ROLE_PHASE_COUNTER_BASE, drawCount)
             ).map(rank => pool[(hierarchicalStart + rank) % drawCount])
-          : Array.from(pool);
-      const baseResponded =
-        !mask || ordered.slice(0, allocation.sampleCount).every(row => mask[row] !== 0);
+          : pool;
+      let baseResponded = true;
+      if (mask) {
+        for (let index = 0; index < allocation.sampleCount; index++) {
+          if (mask[ordered[index]] === 0) {
+            baseResponded = false;
+            break;
+          }
+        }
+      }
       if (reserves > 0 && oversampleFrameIds) {
         for (let reserve = 0; reserve < reserves; reserve++) {
           oversampleFrameIds[oversampleOffset + reserve] =
@@ -324,7 +337,7 @@ export function computeSpatialBalancedSampleOnCPU(
 }
 
 /** CPU twin; reference-tier GPU work caps are dropped, with identical graph values. */
-export class CPUSpatialBalancedSampleOperation extends GPUCPUOperation {
+export class CPUSpatialBalancedSampleOperation extends CPUAnalysisOperation {
   constructor(props: SpatialBalancedSampleOperationProps) {
     props = snapshotBalancedSampleOperation(props);
     const id = props.id ?? 'spatial-balanced-sample';
@@ -338,12 +351,7 @@ export class CPUSpatialBalancedSampleOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

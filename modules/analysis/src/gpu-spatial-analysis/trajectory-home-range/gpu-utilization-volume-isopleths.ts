@@ -5,13 +5,13 @@
 import {validateTrajectoryBindings} from '../trajectory-analysis/trajectory-binding-validation';
 import {
   createTransientView,
-  GPUSort,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   validateCapacity,
   validateCommandNodeBudget,

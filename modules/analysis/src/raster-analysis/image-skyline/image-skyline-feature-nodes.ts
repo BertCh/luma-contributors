@@ -3,12 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {
-  createTransientView,
-  GPUConvolution,
-  type GraphDataView,
-  type GPUConvolutionProps
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {GPUConvolution, type GPUConvolutionProps} from '@luma.gl/graph/gpu-primitives';
 import {createFillNode} from '@luma-contributors/analysis/analysis-core';
 import type {ImageSkylinePlan} from './gpu-image-skyline';
 import type {ImageSkylineNodeBuilder} from './image-skyline-nodes';

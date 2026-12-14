@@ -6,8 +6,8 @@ import {
   GPUCommandGraph,
   createTransientView,
   getViewBindingRange,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {GPUContinuousSpatialSampleOperation} from '../../../src/gpu-spatial-analysis/point-process/gpu-continuous-spatial-sample-operation';
 import {GPUSpatialBalancedSampleOperation} from '../../../src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample-operation';
 import {CPUSpatialBalancedSampleOperation} from '../../../src/gpu-spatial-analysis/point-process/cpu-spatial-balanced-sample-operation';

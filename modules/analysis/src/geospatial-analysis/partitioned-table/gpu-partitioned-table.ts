@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   getGPUVectorFormatFromArrowDataType,
   makeGPUAnalyticsTableFromArrowTable
 } from '@luma.gl/graph/arrow';
-import {GPUData, GPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
-import {isGPUTableIndexColumnName} from '@luma.gl/graph/gpu-tables';
+import {GPUDataFrame} from '@luma.gl/graph/gpu-dataframe';
+import {
+  GPUData,
+  GPUVector,
+  GPUTable,
+  GPURecordBatch,
+  getGPUVectorFormatInfo,
+  isGPUTableIndexColumnName
+} from '@luma.gl/graph/api';
 import type {
   ParquetDatasetBoundingBox,
   ParquetDatasetReadOptions,
@@ -48,6 +55,7 @@ type ScanOptions = Pick<
   | 'partitions'
   | 'geometryColumn'
   | 'predicate'
+  | 'limit'
   | 'batchSize'
   | 'fileConcurrency'
   | 'signal'
@@ -71,6 +79,8 @@ export type PartitionedTableScanOutput<Columns extends ColumnFormats = ColumnFor
   columns: {[Name in keyof Columns]: GPUVector<Columns[Name]>};
   /** Always present for each selected column. Nonzero marks a valid Arrow row. */
   validity: {[Name in keyof Columns]: GPUVector<'uint32'>};
+  /** Borrowed by dataframe and SQL plans. Keep the upload alive through the last submission. */
+  dataFrame: GPUDataFrame<Columns>;
   /** Absolute file row per row as little-endian (low, high) uint32 words. */
   sourceRows: GPUVector<'uint32x2'>;
   /** The scan does not distinguish descriptor IDs from provider-position fallback IDs. */
@@ -103,9 +113,11 @@ function isSupportedArrowScalar(type: DataType): boolean {
 function snapshotQuery(query: ScanOptions, columns: readonly string[]): ParquetDatasetReadOptions {
   // Normalize the intersected scan bounds types before spreading the tuple.
   const bbox: ParquetDatasetBoundingBox | undefined = query.bbox;
-  const {partitions, geometryColumn, predicate, fileConcurrency, signal} = query;
+  const {partitions, geometryColumn, predicate, limit, fileConcurrency, signal} = query;
   const batchSize = query.batchSize ?? DEFAULT_BATCH_SIZE;
   validateCapacity(CONTRIBUTOR_ID, 'query.batchSize', batchSize, 1, MAXIMUM_ROW_COUNT);
+  if (limit !== undefined)
+    validateCapacity(CONTRIBUTOR_ID, 'query.limit', limit, 0, MAXIMUM_ROW_COUNT);
   if (fileConcurrency !== undefined) {
     validateCapacity(
       CONTRIBUTOR_ID,
@@ -127,6 +139,7 @@ function snapshotQuery(query: ScanOptions, columns: readonly string[]): ParquetD
   return {
     columns,
     batchSize,
+    limit,
     fileConcurrency,
     geometryColumn,
     signal,
@@ -151,7 +164,7 @@ function uploadUint32Rows<Format extends 'uint32' | 'uint32x2'>(
 ): GPUData<Format> {
   const buffer = device.createBuffer({data, usage: STORAGE_USAGE});
   try {
-    return new GPUData({buffer, format, length, ownsBuffer: true}) as GPUData<Format>;
+    return new GPUData({buffer, format, length, bufferOwnership: 'adopt'}) as GPUData<Format>;
   } catch (error) {
     buffer.destroy();
     throw error;
@@ -213,6 +226,7 @@ export class PartitionedTableScan<const Columns extends ColumnFormats = ColumnFo
       name,
       format,
       rowBytes: getGPUVectorFormatInfo(format).byteLength,
+      nullable: false,
       data: [] as GPUData<PartitionedTableScanFormat>[],
       validity: [] as GPUData<'uint32'>[]
     }));
@@ -227,7 +241,7 @@ export class PartitionedTableScan<const Columns extends ColumnFormats = ColumnFo
     const filePositions = new Map<string, {fileIndex: number; lastRow: number}>();
     let rowCount = 0;
     const destroy = () => {
-      for (const owner of owners) owner.destroy();
+      for (const owner of owners.reverse()) owner.destroy();
       owners.length = 0;
     };
     try {
@@ -240,7 +254,7 @@ export class PartitionedTableScan<const Columns extends ColumnFormats = ColumnFo
           CONTRIBUTOR_ID,
           'source.scan rowCount',
           nextRowCount,
-          MAXIMUM_ROW_COUNT
+          this.query.limit ?? MAXIMUM_ROW_COUNT
         );
         validateMaximumCount(
           CONTRIBUTOR_ID,
@@ -313,6 +327,7 @@ export class PartitionedTableScan<const Columns extends ColumnFormats = ColumnFo
           const columnData = uploaded.table.gpuVectors[column.name].data[0];
           column.data.push(columnData as GPUData<PartitionedTableScanFormat>);
           const uploadedValidity = uploaded.validity[column.name]?.data[0];
+          column.nullable ||= Boolean(uploadedValidity);
           const validity =
             uploadedValidity ??
             uploadUint32Rows(
@@ -336,24 +351,55 @@ export class PartitionedTableScan<const Columns extends ColumnFormats = ColumnFo
         rowCount = nextRowCount;
       }
       this.query.signal?.throwIfAborted();
+      const vectors = Object.fromEntries(
+        columns.map(({name, format, data}) => [
+          name,
+          new GPUVector({type: 'data', name, format, data})
+        ])
+      ) as PartitionedTableScanOutput<Columns>['columns'];
+      const validity = Object.fromEntries(
+        columns.map(({name, validity}) => [
+          name,
+          new GPUVector({
+            type: 'data',
+            name: `${name}-validity`,
+            format: 'uint32',
+            data: validity
+          })
+        ])
+      ) as PartitionedTableScanOutput<Columns>['validity'];
+      // The vectors constructor declares fields non-nullable. SQL consults the batch
+      // schema before binding validity, so preserve nullability across all partitions.
+      const fields = columns.map(({name, format, nullable}) => ({
+        name,
+        format,
+        nullable,
+        metadata: new Map<string, string>()
+      }));
+      const batches = chunks.map(
+        ({rowCount: sourceRowCount, rowOffset}, sourceBatchIndex) =>
+          new GPURecordBatch<Columns>({
+            fields,
+            gpuData: Object.fromEntries(
+              columns.map(({name, data}) => [name, data[sourceBatchIndex]])
+            ),
+            sourceInfo: {sourceBatchIndex, sourceRowIndexOffset: rowOffset, sourceRowCount}
+          })
+      );
+      const table = batches.length
+        ? new GPUTable<Columns>({batches})
+        : new GPUTable<Columns>({vectors});
+      owners.push(table);
+      // An empty GPUTable preserves its schema but has no physical validity vectors.
+      const dataFrame = new GPUDataFrame<Columns>({
+        table,
+        validity: rowCount ? validity : undefined
+      });
+      owners.push(dataFrame);
       return {
-        columns: Object.fromEntries(
-          columns.map(({name, format, data}) => [
-            name,
-            new GPUVector({type: 'data', name, format, data})
-          ])
-        ) as PartitionedTableScanOutput<Columns>['columns'],
-        validity: Object.fromEntries(
-          columns.map(({name, validity}) => [
-            name,
-            new GPUVector({
-              type: 'data',
-              name: `${name}-validity`,
-              format: 'uint32',
-              data: validity
-            })
-          ])
-        ) as PartitionedTableScanOutput<Columns>['validity'],
+        columns: vectors,
+        validity,
+        dataFrame,
         sourceRows: new GPUVector({
           type: 'data',
           name: 'source-rows',

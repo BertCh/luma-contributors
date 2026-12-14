@@ -2,10 +2,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
-import {GPUData} from '@luma.gl/graph/gpu-data';
+import {DynamicBuffer} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/contracts/network-topology';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUSpatialJoinPrepared} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-spatial-join-prepared';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
@@ -42,6 +46,7 @@ for (const retryMode of ['none', 'automatic', 'mapped-buffer', 'mapped-dynamic']
           byteLength: 512,
           usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
         });
+        buffer.transferOwnershipTo(null);
         buffer.write(values, 0);
         buffers.push(buffer);
         const handle = importGraphBuffer(graph, name, buffer, 'uint32', 128).buffer;
@@ -61,8 +66,7 @@ for (const retryMode of ['none', 'automatic', 'mapped-buffer', 'mapped-dynamic']
       };
       if (retryMode === 'mapped-dynamic') {
         const wrapper = new DynamicBuffer(device, {
-          buffer: geometry.positions.buffer.defaultBuffer as Buffer,
-          ownsBuffer: false
+          buffer: geometry.positions.buffer.defaultBuffer as Buffer
         });
         wrappers.push(wrapper);
         geometry = {
@@ -74,7 +78,7 @@ for (const retryMode of ['none', 'automatic', 'mapped-buffer', 'mapped-dynamic']
               format: 'float32x2',
               length: geometry.positions.length,
               byteOffset: geometry.positions.byteOffset,
-              ownsBuffer: false
+              bufferOwnership: 'borrow'
             })
           )
         };

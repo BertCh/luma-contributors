@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {Buffer, type ComputePipeline} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {planBoundsFilterCompaction} from '../../../src/gpu-spatial-analysis/bounds-filter/bounds-filter-compaction';
 import {getReservedWGSLWords} from '../spatial-join/wgsl-reserved-words';
 import {getChunkDispatches} from '../spatial-join/chunk-dispatch-test-utils';
 import {expect, expectTypeOf, it, vi} from 'vitest';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUBoundsFilter,
   type GPUBoundsFilterMode,

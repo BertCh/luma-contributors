@@ -2,25 +2,31 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureConstructionFieldSubset,
+  captureContributorProps
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
@@ -294,10 +300,32 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUTerrainCurvatureProps) {
-    this.id = props.id ?? 'terrain-curvature';
+  constructor(inputProps: GPUTerrainCurvatureProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-curvature', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      parameters: true,
+      method: true,
+      output: {
+        curvatures: (curvatures, contributorId) => {
+          for (const kind of Object.keys(curvatures)) {
+            if (!CURVATURE_KINDS.includes(kind as GPUTerrainCurvatureKind)) {
+              throw new Error(`${contributorId} unknown curvature kind ${kind}`);
+            }
+          }
+          return captureConstructionFieldSubset(curvatures, CURVATURE_KINDS);
+        },
+        ringCurvature: true,
+        validity: true
+      },
+      ringRadii: values => Object.freeze([...values] as const),
+      ringSquash: true,
+      cellSizeMode: true,
+      rowDirection: true,
+      borderMode: true
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const pixelCount = validateRasterGrid(id, props.grid);
     const method = props.method ?? 'evans-young';
     if (!['evans-young', 'zevenbergen-thorne', 'florinsky'].includes(method)) {
@@ -305,11 +333,6 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
     }
     const {output} = props;
     const kinds = Object.keys(output.curvatures ?? {});
-    for (const kind of kinds) {
-      if (!CURVATURE_KINDS.includes(kind as GPUTerrainCurvatureKind)) {
-        throw new Error(`${id} unknown curvature kind ${kind}`);
-      }
-    }
     const curvatureViews = kinds
       .map(kind => output.curvatures?.[kind as GPUTerrainCurvatureKind])
       .filter(view => view !== undefined);

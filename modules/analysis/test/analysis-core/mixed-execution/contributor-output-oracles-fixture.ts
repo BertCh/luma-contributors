@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 
 export function createCopyOperation() {

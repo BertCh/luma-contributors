@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -74,7 +74,7 @@ function createScene(
   };
 }
 
-async function createHarness(scene: Scene, withPointCount: boolean) {
+async function createHarness(scene: Scene, withPointCount: boolean, reuseDescriptors = false) {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {raster, positions} = scene;
@@ -93,42 +93,45 @@ async function createHarness(scene: Scene, withPointCount: boolean) {
     length: 12
   });
   const graph = new GPUCommandGraph(device, {id: 'sampling-graph'});
-  graph.add(
-    new GPURasterSampling({
-      id: 'sampling',
-      grid: makeGPURasterMetadata({width: raster.width, height: raster.height}),
-      values: importGraphBuffer(graph, 'raster', buffers.raster, 'float32', raster.values.length),
-      mask: buffers.validity
-        ? importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', raster.values.length)
-        : undefined,
-      noDataValue: raster.noDataValue,
-      positions: importGraphBuffer(
+  const props = {
+    id: 'sampling',
+    grid: makeGPURasterMetadata({width: raster.width, height: raster.height}),
+    values: importGraphBuffer(graph, 'raster', buffers.raster, 'float32', raster.values.length),
+    mask: buffers.validity
+      ? importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', raster.values.length)
+      : undefined,
+    noDataValue: raster.noDataValue,
+    positions: importGraphBuffer(graph, 'positions', buffers.positions, 'float32x2', pointCapacity),
+    pointCount: withPointCount
+      ? importGraphBuffer(graph, 'point-count', buffers.pointCount, 'uint32', 1)
+      : undefined,
+    parameters: parameterBuffer.importToGraph(graph),
+    output: {
+      values: importGraphBuffer(graph, 'values', buffers.values, 'float32', pointCapacity),
+      validity: importGraphBuffer(
         graph,
-        'positions',
-        buffers.positions,
-        'float32x2',
+        'validity-out',
+        buffers.validityOut,
+        'uint32',
         pointCapacity
-      ),
-      pointCount: withPointCount
-        ? importGraphBuffer(graph, 'point-count', buffers.pointCount, 'uint32', 1)
-        : undefined,
-      parameters: parameterBuffer.importToGraph(graph),
-      output: {
-        values: importGraphBuffer(graph, 'values', buffers.values, 'float32', pointCapacity),
-        validity: importGraphBuffer(
-          graph,
-          'validity-out',
-          buffers.validityOut,
-          'uint32',
-          pointCapacity
-        )
-      }
-    })
-  );
+      )
+    }
+  };
+  const sampling = new GPURasterSampling(props);
+  if (reuseDescriptors) {
+    // A second tile reuses the configuration and output map before graph declaration.
+    props.pointCount = undefined;
+    props.output.values = props.values;
+    props.grid = makeGPURasterMetadata({width: 1, height: 1});
+  }
+  graph.add(sampling);
   let compileCount = 0;
   const compiled = graph.compile();
   compileCount++;
   return {
+    writeRaster(values: Float32Array) {
+      buffers.raster.write(values);
+    },
     async run(settings: SamplingCase, activeCount?: number) {
       parameterBuffer.write(packSamplingCase(settings));
       if (activeCount !== undefined) {
@@ -417,4 +420,31 @@ it('GPURasterSampling treats an infinity as nodata, like NaN (raster-fields-07)'
   expect(toComparable(renormalized.values)).toEqual(['nodata', 4, 'nodata', 4, 5]);
   expect(renormalized.validity).toEqual([0, 1, 0, 1, 1]);
   harness.destroy();
+});
+
+it('binds the original sampling records and reads new pixels and counts on resubmission', async () => {
+  const scene = {
+    raster: {width: 2, height: 1, values: Float32Array.of(4, 7)},
+    positions: Float32Array.of(0.5, 0.5, 1.5, 0.5)
+  };
+  const harness = await createHarness(scene, true, true);
+  const settings: SamplingCase = {
+    width: 2,
+    height: 1,
+    extent: [0, 0, 2, 1],
+    method: 'nearest',
+    noDataPolicy: 'propagate'
+  };
+  try {
+    const first = await harness.run(settings, 1);
+    expect(first.values[0]).toBe(4);
+    expect(first.validity).toEqual([1, 0]);
+    harness.writeRaster(Float32Array.of(11, 23));
+    const second = await harness.run(settings, 2);
+    expect(second.values).toEqual([11, 23]);
+    expect(second.validity).toEqual([1, 1]);
+    expect(harness.rebuildCount).toBe(0);
+  } finally {
+    harness.destroy();
+  }
 });

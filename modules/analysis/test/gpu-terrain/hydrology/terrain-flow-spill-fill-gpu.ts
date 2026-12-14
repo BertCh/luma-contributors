@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUTerrainFlowParameterValues} from '../../../src/gpu-terrain/hydrology/index';
 import {createTerrainFlowFillNodes} from '../../../src/gpu-terrain/hydrology/terrain-flow-passes';

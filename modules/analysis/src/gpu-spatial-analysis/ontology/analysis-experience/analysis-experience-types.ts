@@ -6,8 +6,7 @@ import type {GPUSpatialAnalysisDataKind} from '../spatial-analysis-ontology';
 
 // Vocabulary for choosing an analysis from the data a user has: the question an operation
 // answers, what a column measures, what must hold before an operation runs, how a parameter
-// default is derived from the data, and how a result is presented and read. Hosts (the Kepler
-// bindings, the website) describe their operations with these types; nothing here touches a GPU.
+// default is derived from the data, and how a result is presented and read. Applications describe their operations with these types; nothing here touches a GPU.
 
 /** Questions an analysis answers. The first question of an operation is its primary one. */
 export const GPU_ANALYSIS_QUESTIONS = [
@@ -353,7 +352,7 @@ export type GPUAnalysisClassScheme = (typeof GPU_ANALYSIS_CLASS_SCHEMES)[number]
 
 /**
  * Producers write the same classes differently. `contributor-integer`: the integer codes the
- * analysis contributors write. `catalog-text`: the text labels of the Kepler catalog tables
+ * analysis contributors write. `catalog-text`: the text labels of the catalog tables
  * (`hot-99`, `HH`). `catalog-signed-label`: signed integer labels with -1 for noise.
  */
 export const GPU_ANALYSIS_CLASS_ENCODINGS = [

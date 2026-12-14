@@ -2,23 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
   getGPUEllipsoid,
   getGPUSphereRadius,
   type GPUSpatialEllipsoid
 } from '../../analysis-core/contracts/spatial-context';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
+import {
   getViewBinding,
-  validatePackedView,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {Kernel} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -67,6 +71,60 @@ const GEODESIC_CHUNK_WORKGROUP_SIZE = 256;
 const GEODESIC_MAXIMUM_LINEAR_WORKGROUP_COUNT = 0x1000000;
 // WebGPU guarantees eight storage bindings per stage; reserve two for the input columns.
 const MAXIMUM_OUTPUT_BINDINGS = 6;
+
+export const GEODESIC_PAIR_COLUMNS = [
+  'distances',
+  'initialBearings',
+  'finalBearings',
+  'midpoints'
+] as const;
+export const GEODESIC_STATUS_COLUMNS = [
+  'converged',
+  'approximation',
+  'iterationLimitReached'
+] as const;
+
+/** Keep the same ports through validation, chunk planning and deferred binding. @internal */
+export function captureGeodesicOutput<
+  Output extends {status?: Partial<Record<(typeof GEODESIC_STATUS_COLUMNS)[number], unknown>>},
+  const Keys extends readonly (keyof Output & string)[]
+>(
+  id: string,
+  output: Output,
+  columns: Keys & (number extends Keys['length'] ? never : unknown),
+  destinations: 'views' | 'resource-names' = 'views'
+) {
+  validateRequirement(
+    id,
+    !!output && typeof output === 'object',
+    'output requires at least one column'
+  );
+  for (const name of Object.keys(output)) {
+    validateRequirement(
+      id,
+      name === 'status' || columns.some(column => column === name),
+      `output.${name} is not a known column`
+    );
+  }
+  const captured = captureConstructionFields<Output, Keys>(output, columns);
+  const status = output.status;
+  if (status === undefined) return captured;
+  validateRequirement(
+    id,
+    !!status && typeof status === 'object',
+    'output.status must be an object'
+  );
+  return Object.freeze({
+    ...captured,
+    status: captureWritableStatusFields(
+      id,
+      status,
+      GEODESIC_STATUS_COLUMNS,
+      'output.status',
+      destinations
+    )
+  });
+}
 
 /** Preserves the source view kind for each row-aligned output format. */
 type GPUGeodesicPairsRowView<
@@ -148,7 +206,7 @@ export type GPUGeodesicPairsProps<
  * Every model takes longitude differences with `geodesicLongitudeDelta`, so a pair a few
  * kilometers apart across the antimeridian keeps its f32 precision.
  *
- * **Relation to luma.gl.** `GPUHaversineDistance` (`@luma.gl/graph/geospatial`) computes the same
+ * **Relation to luma.gl.** `GPUHaversineDistance` (`@luma.gl/graph/gpu-geospatial`) computes the same
  * great-circle distance as the `'sphere'` model. It defaults to a radius of 6371 and so returns
  * kilometers, where this class takes the radius and unit from the spatial context (6371008.8 m
  * by default: 8.1 m more over New York to Paris). The sphere model stays local because the
@@ -180,10 +238,23 @@ export class GPUGeodesicPairs<
   private readonly chunkPlan: GraphChunkDispatchPlan;
 
   constructor(props: GPUGeodesicPairsProps<Rows>) {
-    this.id = props.id ?? 'geodesic-pairs';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'origins',
+      'targets',
+      'maximumIterations',
+      'spatialContext',
+      'output'
+    ]);
+    this.id = captured.id ?? 'geodesic-pairs';
+    const metric = resolveGeodesicSpatialContext(this.id, captured.spatialContext);
+    props = Object.freeze({
+      ...captured,
+      spatialContext: metric.spatialContext,
+      output: captureGeodesicOutput(this.id, captured.output, GEODESIC_PAIR_COLUMNS)
+    });
     this.props = props;
     this.spatialContext = props.spatialContext;
-    const metric = resolveGeodesicSpatialContext(this.id, this.spatialContext);
     this.model = metric.model;
     this.radius = metric.radius;
     this.ellipsoid = metric.ellipsoid;
@@ -202,7 +273,7 @@ export class GPUGeodesicPairs<
       ['targets', props.targets]
     ] as const) {
       for (const chunk of getGraphViewChunks(view))
-        validatePackedView(chunk, ['float32x2'], `${id} ${name}`);
+        validateSinglePackedView(chunk, ['float32x2'], `${id} ${name}`);
     }
     const pairCount = props.origins.length;
     validateCapacity(id, 'origins.length', pairCount);
@@ -330,7 +401,7 @@ export class GPUGeodesicPairs<
     const outputGroups = Math.ceil(outputBindings.length / maximumOutputs);
     // Resolve every bounded layout before the parameter upload allocates scratch.
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         GEODESIC_CHUNK_WORKGROUP_SIZE,
@@ -448,67 +519,66 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               : binding.name
           ]
         }));
-        nodes.push(
-          createGPUComputeCommandNode<Parameters>({
-            id: `${id}-pairs-${groupIndex}-chunk-${chunk.chunkIndex}`,
-            workload: {
-              operation: OPERATION,
-              variant: this.model,
-              commandCount: 1,
-              maximumInvocationCount: chunk.length,
-              maximumWorkgroupCount:
-                layouts[chunk.chunkIndex].x *
-                layouts[chunk.chunkIndex].y *
-                layouts[chunk.chunkIndex].z
-            },
-            resources: [
-              {buffer: parameters, usage: 'storage-read'},
-              ...chunkBindings.map(binding => ({
-                buffer: binding.view,
-                usage:
-                  binding.access === 'read'
-                    ? ('storage-read' as const)
-                    : ('storage-read-write' as const)
-              }))
-            ],
-            compile: ({device}) => {
-              const kernel = new Kernel(device, {
-                id: `geodesic-pairs-chunk-${this.model}-${groupIndex}`,
-                source,
-                shaderLayout: {
-                  bindings: [
-                    {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
-                    ...chunkBindings.map((binding, bindingIndex) => ({
-                      name: binding.name,
-                      group: 0,
-                      location: bindingIndex + 1,
-                      type:
-                        binding.access === 'read'
-                          ? ('read-only-storage' as const)
-                          : ('storage' as const)
-                    }))
-                  ]
-                }
-              });
-              return {
-                encode: ({computePass, getBuffer}) =>
-                  kernel.dispatch(computePass, {
-                    bindings: {
-                      chunkParameters: getViewBinding(parameters, getBuffer),
-                      ...Object.fromEntries(
-                        chunkBindings.map(binding => [
-                          binding.name,
-                          getViewBinding(binding.view, getBuffer)
-                        ])
-                      )
-                    },
-                    ...layouts[chunk.chunkIndex]
-                  }),
-                destroy: () => kernel.destroy()
-              };
-            }
-          })
-        );
+        nodes.push({
+          type: 'compute',
+          id: `${id}-pairs-${groupIndex}-chunk-${chunk.chunkIndex}`,
+          workload: {
+            operation: OPERATION,
+            variant: this.model,
+            commandCount: 1,
+            maximumInvocationCount: chunk.length,
+            maximumWorkgroupCount:
+              layouts[chunk.chunkIndex].x *
+              layouts[chunk.chunkIndex].y *
+              layouts[chunk.chunkIndex].z
+          },
+          resources: [
+            {buffer: parameters, usage: 'storage-read'},
+            ...chunkBindings.map(binding => ({
+              buffer: binding.view,
+              usage:
+                binding.access === 'read'
+                  ? ('storage-read' as const)
+                  : ('storage-read-write' as const)
+            }))
+          ],
+          compile: ({device}) => {
+            const kernel = new Kernel(device, {
+              id: `geodesic-pairs-chunk-${this.model}-${groupIndex}`,
+              source,
+              shaderLayout: {
+                bindings: [
+                  {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
+                  ...chunkBindings.map((binding, bindingIndex) => ({
+                    name: binding.name,
+                    group: 0,
+                    location: bindingIndex + 1,
+                    type:
+                      binding.access === 'read'
+                        ? ('read-only-storage' as const)
+                        : ('storage' as const)
+                  }))
+                ]
+              }
+            });
+            return {
+              encode: ({computePass, getBuffer}) =>
+                kernel.dispatch(computePass, {
+                  bindings: {
+                    chunkParameters: getViewBinding(parameters, getBuffer),
+                    ...Object.fromEntries(
+                      chunkBindings.map(binding => [
+                        binding.name,
+                        getViewBinding(binding.view, getBuffer)
+                      ])
+                    )
+                  },
+                  ...layouts[chunk.chunkIndex]
+                }),
+              destroy: () => kernel.destroy()
+            };
+          }
+        } satisfies GPUCommandGraphComputeNode<Parameters>);
       }
     }
     return nodes;
@@ -538,11 +608,17 @@ const GEODESIC_MODELS = {
 export function resolveGeodesicSpatialContext(
   id: string,
   spatialContext: GPUSpatialContext
-): {model: GPUGeodesicModel; radius: number; ellipsoid: GPUSpatialEllipsoid} {
+): {
+  spatialContext: GPUSpatialContext;
+  model: GPUGeodesicModel;
+  radius: number;
+  ellipsoid: GPUSpatialEllipsoid;
+} {
   const resolved = resolveGPUSpatialContext(id, spatialContext, GEODESIC_SPATIAL_CONTEXT_SUPPORT);
   const model: GPUGeodesicModel = GEODESIC_MODELS[resolved.metric as keyof typeof GEODESIC_MODELS];
   const ellipsoid = getGPUEllipsoid(resolved);
   return {
+    spatialContext: resolved,
     model,
     radius: getGPUSphereRadius(resolved),
     ellipsoid:
@@ -640,7 +716,7 @@ export function validateGeodesicColumns(
     const format = formats[name];
     validateRequirement(id, Boolean(format), `output.${name} is not a known column`);
     for (const chunk of getGraphViewChunks(view))
-      validatePackedView(chunk, [format], `${id} output.${name}`);
+      validateSinglePackedView(chunk, [format], `${id} output.${name}`);
     validateViewLength(id, `output.${name}`, view, rowCount);
     columnCount++;
   }

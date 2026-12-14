@@ -9,7 +9,7 @@ import {
   FITTING_KERNEL_CAPABILITY,
   FITTING_KERNEL_OPERATORS
 } from '../../../src/gpu-spatial-analysis/ontology/fitting-kernel-catalog';
-import {KEPLER_ANALYSIS_CAPABILITIES} from '../../../src/gpu-spatial-analysis/ontology/kepler-analysis-catalog';
+import {SPATIAL_RECIPE_CAPABILITIES} from '../../../src/gpu-spatial-analysis/ontology/spatial-recipes-catalog';
 import {SPATIOTEMPORAL_REVIEW_OPERATORS} from '../../../src/gpu-spatial-analysis/ontology/spatiotemporal-review-catalog';
 
 it('publishes a stability tier for every catalog record', () => {
@@ -19,7 +19,7 @@ it('publishes a stability tier for every catalog record', () => {
     spatialOperators: ontology.GPU_SPATIAL_ANALYSIS_OPERATORS,
     spatialCapabilities: ontology.GPU_SPATIAL_ANALYSIS_CAPABILITIES,
     entryPointCapabilities: ENTRY_POINT_CAPABILITIES,
-    keplerCapabilities: KEPLER_ANALYSIS_CAPABILITIES,
+    spatialRecipeCapabilities: SPATIAL_RECIPE_CAPABILITIES,
     coverageExpansionCapabilities: COVERAGE_EXPANSION_CAPABILITIES,
     fittingKernelCapability: [FITTING_KERNEL_CAPABILITY],
     fittingKernelOperators: FITTING_KERNEL_OPERATORS,

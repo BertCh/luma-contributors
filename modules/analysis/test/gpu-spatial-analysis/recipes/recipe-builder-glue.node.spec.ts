@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createRequire} from 'node:module';
 import {runInNewContext} from 'node:vm';
@@ -265,12 +265,12 @@ it.each([
 it('ENT-02 preserves cross-format destinations and absent optional descriptors', () => {
   const context = createDestinationContext();
   const common = createRequire(import.meta.url)(
-    '@luma.gl/graph/gpu-core'
-  ) as typeof import('@luma.gl/graph/gpu-core');
+    '@luma.gl/graph/api'
+  ) as typeof import('@luma.gl/graph/api');
   try {
     const original = context.view('float32', 4);
-    const foreign = new common.GraphDataView(original.buffer, original);
-    const vector = new common.GraphVectorView({
+    const foreign = new common.GPUGraphDataView(original.buffer, original);
+    const vector = new common.GPUGraphVectorView({
       id: 'foreign-vector',
       name: 'foreign-vector',
       format: 'float32',
@@ -316,7 +316,7 @@ it('ENT-02 preserves cross-format destinations and absent optional descriptors',
         output: foreign
       }).outputs.excessRisk
     ).toBe(foreign);
-    const spatial = new common.GraphDataView(context.view('float32', 4).buffer, original);
+    const spatial = new common.GPUGraphDataView(context.view('float32', 4).buffer, original);
     expect(
       addSpatialRateRecipe(context.graph, {
         id: 'foreign-rate',
@@ -326,7 +326,7 @@ it('ENT-02 preserves cross-format destinations and absent optional descriptors',
         output: spatial
       }).outputs.spatialRates
     ).toBe(spatial);
-    const surface = new common.GraphDataView(context.view('float32', 4).buffer, original);
+    const surface = new common.GPUGraphDataView(context.view('float32', 4).buffer, original);
     expect(
       addSurfacePreparationRecipe(context.graph, {
         id: 'foreign-surface',
@@ -338,7 +338,7 @@ it('ENT-02 preserves cross-format destinations and absent optional descriptors',
     ).toBe(surface);
     const other = new GPUCommandGraph(context.device);
     const wrongOriginal = createTransientView(other, 'wrong-graph', 'float32', 4);
-    const wrong = new common.GraphDataView(wrongOriginal.buffer, wrongOriginal);
+    const wrong = new common.GPUGraphDataView(wrongOriginal.buffer, wrongOriginal);
     for (const build of [
       () =>
         addExcessRiskRecipe(context.graph, {
@@ -517,34 +517,25 @@ const destinationCases = [
   {
     name: 'HotSpotAnalysis',
     path: 'zScores',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addHotSpotAnalysisRecipe(context.graph, {
         ...getDestinationFixture('addHotSpotAnalysisRecipe', context),
         id,
         output: output
-          ? {zScores: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {zScores: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'RateClusterMap',
     path: 'standardizedRates',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addRateClusterMapRecipe(context.graph, {
         ...getDestinationFixture('addRateClusterMapRecipe', context),
         id,
         output: output
           ? {
-              standardizedRates:
-                output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
+              standardizedRates: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>
             }
           : undefined
       })
@@ -552,18 +543,14 @@ const destinationCases = [
   {
     name: 'SpatialRegression',
     path: 'ols.coefficients',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addSpatialRegressionRecipe(context.graph, {
         ...getDestinationFixture('addSpatialRegressionRecipe', context),
         id,
         output: output
           ? {
               ols: {
-                coefficients: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
+                coefficients: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>
               }
             }
           : undefined
@@ -572,82 +559,62 @@ const destinationCases = [
   {
     name: 'PeriodComparison',
     path: 'breaks',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addPeriodComparisonRecipe(context.graph, {
         ...getDestinationFixture('addPeriodComparisonRecipe', context),
         id,
         output: output
-          ? {breaks: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {breaks: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'ClusterAndOutline',
     path: 'labels',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addClusterAndOutlineRecipe(context.graph, {
         ...getDestinationFixture('addClusterAndOutlineRecipe', context),
         id,
         output: output
-          ? {labels: output as import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>}
+          ? {labels: output as import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>}
           : undefined
       })
   },
   {
     name: 'ChangeOfSupport',
     path: 'areas',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addChangeOfSupportRecipe(context.graph, {
         ...getDestinationFixture('addChangeOfSupportRecipe', context),
         id,
         output: output
-          ? {areas: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {areas: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'StraightLineCatchments',
     path: 'distances',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addStraightLineCatchmentsRecipe(context.graph, {
         ...getDestinationFixture('addStraightLineCatchmentsRecipe', context),
         id,
         output: output
-          ? {distances: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {distances: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'FleetDwell',
     path: 'stops.durations',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addFleetDwellRecipe(context.graph, {
         ...getDestinationFixture('addFleetDwellRecipe', context),
         id,
         output: output
           ? {
               stops: {
-                durations: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
+                durations: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>
               }
             }
           : undefined
@@ -656,80 +623,60 @@ const destinationCases = [
   {
     name: 'FleetDwellZoneEvents',
     path: 'dwellTimes',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addFleetDwellZoneEventsRecipe(context.graph, {
         ...getDestinationFixture('addFleetDwellZoneEventsRecipe', context),
         id,
         output: output
-          ? {dwellTimes: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {dwellTimes: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'InterpolationDiagnostics',
     path: 'values',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addInterpolationDiagnosticsRecipe(context.graph, {
         ...getDestinationFixture('addInterpolationDiagnosticsRecipe', context),
         id,
         output: output
-          ? {values: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {values: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'SurfacePreparation',
     path: 'values',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addSurfacePreparationRecipe(context.graph, {
         ...getDestinationFixture('addSurfacePreparationRecipe', context),
         id,
         output: output
-          ? {values: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {values: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'LocalVariability',
     path: 'losh',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addLocalVariabilityRecipe(context.graph, {
         ...getDestinationFixture('addLocalVariabilityRecipe', context),
         id,
         output: output
-          ? {losh: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {losh: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   },
   {
     name: 'CellFlowTopology',
     path: 'outgoingTotals',
-    build: (
-      context: Context,
-      id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView
-    ) =>
+    build: (context: Context, id: string, output?: import('@luma.gl/graph/api').GPUGraphDataView) =>
       addCellFlowTopologyRecipe(context.graph, {
         ...getDestinationFixture('addCellFlowTopologyRecipe', context),
         id,
         output: output
-          ? {outgoingTotals: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
+          ? {outgoingTotals: output as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>}
           : undefined
       })
   }
@@ -744,7 +691,7 @@ for (const {name, path, build} of destinationCases) {
         path
           .split('.')
           .reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], record);
-      const layout = read(baseline.outputs) as import('@luma.gl/graph/gpu-core').GraphDataView;
+      const layout = read(baseline.outputs) as import('@luma.gl/graph/api').GPUGraphDataView;
       const supplied = context.view(layout.format as Format, layout.length);
       expect(read(build(context, 'supplied', supplied).outputs)).toBe(supplied);
     } finally {

@@ -7,7 +7,11 @@
 // exact BigInt rational arithmetic at the symbolic ray height.
 
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {GPUPolygonOverlay} from '../../../src/gpu-spatial-analysis/polygon-overlay/index';
 import type {

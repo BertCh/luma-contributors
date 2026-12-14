@@ -6,9 +6,9 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {
   addGPUCommandNodes,
   GPUCommandGraph,
-  GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -2011,7 +2011,15 @@ it.each([
   }
 });
 
-it.each([512, 513])('counts distinct finite runs across encodes for %i rows', async rowCount => {
+it.each([
+  {rowCount: 512, capacity: 256},
+  {rowCount: 513, capacity: 256},
+  {rowCount: 513, capacity: 257},
+  {rowCount: 513, capacity: 8}
+])('counts distinct finite runs across encodes for $rowCount rows and $capacity slots', async ({
+  rowCount,
+  capacity
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = new Harness(device);
@@ -2019,11 +2027,11 @@ it.each([512, 513])('counts distinct finite runs across encodes for %i rows', as
     {length: rowCount},
     (_, row) => [-0, +0, 2, 2, NaN, Infinity, -Infinity, 5, 5][row % 9]
   );
-  const keys = Array.from(values, (_, row) => BigInt(Math.max(0, row - 8) % 257));
+  const keys = Array.from(values, (_, row) => BigInt(Math.max(0, row - 8) % (capacity + 1)));
   const scene: Scene = {
     keys,
     keyBits: 32,
-    capacity: 256,
+    capacity,
     uniqueCountOffset: 1,
     mask: Uint32Array.from(values, (_, row) => (row === 5 ? 0 : 3)),
     fractions: [],

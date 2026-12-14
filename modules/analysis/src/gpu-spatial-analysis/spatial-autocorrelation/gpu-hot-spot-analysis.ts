@@ -6,13 +6,15 @@ import {snapshotSpatialAutocorrelationProps} from './spatial-autocorrelation-con
 
 import {
   createTransientView,
-  validatePackedUint32View,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {
+  validateAnalysisIndexView,
+  validateSinglePackedView as validatePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -298,7 +300,7 @@ export class GPUHotSpotAnalysis implements GPUCommandNodeProducer {
       validatePackedView(props.output.adjustedPValues, ['float32'], `${id} adjustedPValues`);
     }
     if (props.output.neighborCounts) {
-      validatePackedUint32View(props.output.neighborCounts, `${id} neighborCounts`);
+      validateAnalysisIndexView(props.output.neighborCounts, `${id} neighborCounts`);
     }
     for (const [name, view] of [
       ['zScores', props.output.zScores],

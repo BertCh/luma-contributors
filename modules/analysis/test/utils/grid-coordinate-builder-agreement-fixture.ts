@@ -2,12 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  GPUGridAggregation,
-  GPUGridBinning,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
+import {GPUGridAggregation} from '@luma.gl/graph/gpu-primitives';
+import {GPUGridBinning} from '@luma.gl/graph/gpu-geospatial';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createPointDensityGridKeysNode} from '../../src/gpu-spatial-analysis/point-density/point-density-kernels';
 import {createFlowZoneNode} from '../../src/gpu-network/flow-aggregation/flow-aggregation-kernels';

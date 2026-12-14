@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
@@ -13,7 +13,7 @@ import {
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 
-function createFixture() {
+function createFixture(overflowLength = 1) {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   let serial = 0;
   const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(
@@ -26,7 +26,7 @@ function createFixture() {
     output: {
       lengths: view('float32', 1),
       densities: view('float32', 1),
-      status: {overflow: view('uint32', 1)}
+      status: {overflow: view('uint32', overflowLength)}
     }
   };
   return {
@@ -60,6 +60,7 @@ function createFixture() {
 it('GPULineDensity defaults to native planar and validates metric and area frames', () => {
   const {createDensity} = createFixture();
   const planar = createDensity();
+  expect(() => createFixture(2).createDensity()).toThrow(/output\.status\.overflow must have 1/);
   expect(planar.spatialContext).toEqual({
     coordinateSpace: 'planar',
     metric: 'native',

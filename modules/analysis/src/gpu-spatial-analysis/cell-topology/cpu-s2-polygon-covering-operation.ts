@@ -4,7 +4,8 @@
 
 import {validateS2CoveringOptions} from './s2-covering-option-validation';
 import {snapshotS2PolygonOperationProps} from './s2-covering-construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount
@@ -315,7 +316,7 @@ export function computeS2PolygonCoveringOnCPU(
 }
 
 /** CPU traversal with the declared visit budget, without GPU stack-size or precision caps. */
-export class CPUS2PolygonCoveringOperation extends GPUCPUOperation {
+export class CPUS2PolygonCoveringOperation extends CPUAnalysisOperation {
   constructor(props: S2PolygonCoveringOperationProps) {
     props = snapshotS2PolygonOperationProps(props);
     const operation = new GPUS2PolygonCoveringOperation(props);
@@ -326,12 +327,7 @@ export class CPUS2PolygonCoveringOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x3');
         const ringOffsets = getCPUOperationUint32Rows(id, inputs, 'ringOffsets');

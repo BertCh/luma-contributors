@@ -7,7 +7,7 @@ import {
   GPUDelaunayTessellationOperation,
   type DelaunayTessellationOperationProps
 } from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 function createProps(

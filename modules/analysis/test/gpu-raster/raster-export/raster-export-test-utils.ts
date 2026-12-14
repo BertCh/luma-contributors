@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterScalarFormat} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterExportTilesProps} from '../../../src/raster-analysis/raster-export/index';
 import {RASTER_EXPORT_GRID} from './raster-export-oracle';

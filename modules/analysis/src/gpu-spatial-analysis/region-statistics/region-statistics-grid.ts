@@ -2,25 +2,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {
-  GPU_GRID_COORDINATE_WGSL,
   createTransientView,
-  GPUPointSpatialFilter,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import {
   isGraphVectorView,
   validateCapacity
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {GPURegionMask} from './gpu-region-mask';
+import {getRadiusMaskNodes, GPURegionMask} from './gpu-region-mask';
 import type {
   GPURegionPolygon,
   GPURegionRadius,
@@ -174,7 +173,7 @@ const DOMAIN_MIN: vec2f = vec2f(${getWGSLFloatLiteral(domainMinX)}, ${getWGSLFlo
 const DOMAIN_MAX: vec2f = vec2f(${getWGSLFloatLiteral(domainMaxX)}, ${getWGSLFloatLiteral(domainMaxY)});
 ${IS_FINITE_VALUE_WGSL}
 // Same cell mapping as GPUGridIndex.
-${GPU_GRID_COORDINATE_WGSL}`,
+${ANALYSIS_GRID_COORDINATE_WGSL}`,
       // Invalid, empty, or non-overlapping queries produce zero ranges. The cell rectangle is
       // widened by one cell per side to absorb f32 rounding differences from the binning pass; it
       // only adds candidates, which the exact predicate rejects.
@@ -198,10 +197,10 @@ ${GPU_GRID_COORDINATE_WGSL}`,
   var rowLow = 0u;
   var rowHigh = 0u;
   if (overlaps) {
-    columnLow = getCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, WIDTH);
-    columnHigh = getCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, WIDTH);
-    rowLow = getCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, HEIGHT);
-    rowHigh = getCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, HEIGHT);
+    columnLow = getAnalysisGridCoordinate(clampedMin.x, DOMAIN_MIN.x, DOMAIN_MAX.x, WIDTH);
+    columnHigh = getAnalysisGridCoordinate(clampedMax.x, DOMAIN_MIN.x, DOMAIN_MAX.x, WIDTH);
+    rowLow = getAnalysisGridCoordinate(clampedMin.y, DOMAIN_MIN.y, DOMAIN_MAX.y, HEIGHT);
+    rowHigh = getAnalysisGridCoordinate(clampedMax.y, DOMAIN_MIN.y, DOMAIN_MAX.y, HEIGHT);
     columnLow = columnLow - min(columnLow, 1u);
     rowLow = rowLow - min(rowLow, 1u);
     columnHigh = min(columnHigh + 1u, WIDTH - 1u);
@@ -337,10 +336,10 @@ const CAPACITY: u32 = ${capacity}u;`,
 
   // Step 4: the brute-force predicate primitive, over the candidate slots only.
   const mask = createTransientView(graph, `${id}-candidate-mask`, 'uint32', capacity);
-  if (selection.kind === 'polygon') {
+  if (selection.kind !== 'radius') {
     nodes.push(
       ...new GPURegionMask({
-        id: `${id}-region`,
+        id: `${id}-${selection.kind === 'polygon' ? 'region' : 'filter'}`,
         positions: candidatePositions,
         region: selection,
         output: {mask, status: {overflow: regionOverflow}}
@@ -348,14 +347,7 @@ const CAPACITY: u32 = ${capacity}u;`,
     );
   } else {
     nodes.push(
-      ...new GPUPointSpatialFilter({
-        id: `${id}-filter`,
-        positions: candidatePositions,
-        kind,
-        query,
-        outputMask: mask,
-        overflow: regionOverflow
-      }).getCommandNodes(graph)
+      ...getRadiusMaskNodes(graph, `${id}-filter`, candidatePositions, query, mask, regionOverflow)
     );
   }
 

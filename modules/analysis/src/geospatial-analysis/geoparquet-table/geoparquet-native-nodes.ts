@@ -4,11 +4,10 @@
 
 import {
   createTransientView,
-  GPUFlagOffsets,
-  GPUSegmentOffsets,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUFlagOffsets, GPUSegmentOffsets} from '@luma.gl/graph/gpu-primitives';
 import type {GPUParquetDecodedPage, GPUParquetFixedPageValues} from '@luma.gl/graph/gpu-parse';
 import {fp64arithmetic} from '@luma.gl/shaders';
 import {

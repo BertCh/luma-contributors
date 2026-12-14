@@ -4,7 +4,7 @@
 
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {GPUKShortestPaths} from '../../../src/gpu-network/k-shortest-paths/index';
 import {
   getParsedKernelSources,

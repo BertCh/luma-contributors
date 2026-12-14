@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView, getViewBindingRange} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, getViewBindingRange} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   recordWGSLKernelNodes,
@@ -278,3 +278,95 @@ for (const auditCase of GEOMETRY_CASES.filter(
     expect(auditKernelCase(auditCase).findings).toEqual([]);
   });
 }
+
+it('binds the original geodesic inputs, outputs and status after the caller reuses its port maps', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const spatialContext = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'} as const;
+    const origins = createTransientView(graph, 'origins', 'float32x2', 2);
+    const targets = createTransientView(graph, 'targets', 'float32x2', 2);
+    const distances = createTransientView(graph, 'distances', 'float32', 2);
+    const bearings = createTransientView(graph, 'bearings', 'float32', 2);
+    const approximation = createTransientView(graph, 'approximation', 'uint32', 2);
+    const status = {approximation};
+    const pairs = {spatialContext, origins, targets, output: {distances, status}};
+    const direct = {
+      spatialContext,
+      origins,
+      bearings,
+      distances,
+      output: {destinations: targets, status}
+    };
+    const inverse = new GPUGeodesicPairs(pairs);
+    const destination = new GPUGeodesicDestination(direct);
+    pairs.targets = origins;
+    pairs.output.distances = bearings;
+    direct.bearings = distances;
+    direct.output.destinations = origins;
+    status.approximation = createTransientView(graph, 'other', 'uint32', 2);
+    for (const [contributor, expected] of [
+      [inverse, {targets, distances, approximation}],
+      [destination, {bearings, destinations: targets, approximation}]
+    ] as const) {
+      const [node] = contributor.getCommandNodes(graph);
+      const record = getWGSLKernelNodeRecord(graph, node.id)!;
+      for (const [name, view] of Object.entries(expected)) {
+        expect(record.bindings.find(binding => binding.name === name)?.view === view, name).toBe(
+          true
+        );
+      }
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects unwritten geodesic status destinations in bound and named forms', () => {
+  const spatialContext = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'} as const;
+  const id = 'trip';
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const origins = createTransientView(graph, 'origins', 'float32x2', 1);
+    const targets = createTransientView(graph, 'targets', 'float32x2', 1);
+    const distances = createTransientView(graph, 'distances', 'float32', 1);
+    const status = {
+      approximation: createTransientView(graph, 'approximation', 'uint32', 1),
+      complete: createTransientView(graph, 'complete', 'uint32', 1)
+    };
+    const error = /^trip output\.status\.complete has no writer/;
+    expect(
+      () =>
+        new GPUGeodesicPairs({id, spatialContext, origins, targets, output: {distances, status}})
+    ).toThrow(error);
+    expect(
+      () =>
+        new GPUGeodesicDestination({
+          id,
+          spatialContext,
+          origins,
+          bearings: distances,
+          distances,
+          output: {destinations: targets, status}
+        })
+    ).toThrow(error);
+    for (const Operation of [GPUGeodesicPairsOperation, CPUGeodesicPairsOperation]) {
+      const names = {approximation: 'approximation', complete: 'complete'};
+      expect(
+        () =>
+          new Operation({
+            id,
+            spatialContext,
+            origins: 'origins',
+            targets: 'targets',
+            pairCount: 1,
+            output: {status: names}
+          })
+      ).toThrow(error);
+    }
+  } finally {
+    device.destroy();
+  }
+});

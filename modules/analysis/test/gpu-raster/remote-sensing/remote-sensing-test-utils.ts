@@ -6,11 +6,11 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUFFT2D,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUFFT2D} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/index';
 import {

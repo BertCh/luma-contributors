@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateTerrainBindings,
   getTerrainPyramidParameterScratch
@@ -14,15 +15,15 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateFiniteNumber,
@@ -35,10 +36,13 @@ import {
   type GPURasterExtremaPyramidOutput
 } from '../../raster-analysis/raster-pyramid/index';
 import {
+  captureRasterExtremaPyramid,
   createRasterExtremaPyramidNodes,
   validateRasterExtremaPyramidOutput
 } from '../../raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateParameterTarget,
@@ -322,10 +326,23 @@ export class GPUTerrainLineOfSight implements GPUCommandNodeProducer {
   /** Min-max pyramid layout when `traversal` is `'pyramid'`. */
   readonly pyramidLayout?: GPURasterExtremaPyramidLayout;
 
-  constructor(props: GPUTerrainLineOfSightProps) {
-    this.id = props.id ?? 'terrain-line-of-sight';
+  constructor(inputProps: GPUTerrainLineOfSightProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-line-of-sight', {
+      grid: snapshotRasterGrid,
+      cellSizeMode: true,
+      elevation: captureRasterBand,
+      heightReference: true,
+      observerVerticalDatum: true,
+      elevationVerticalDatum: true,
+      pairs: true,
+      pairHeights: true,
+      parameters: true,
+      traversal: true,
+      pyramid: captureRasterExtremaPyramid,
+      output: {visibility: true, clearance: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     if (
       props.heightReference !== undefined &&
       props.heightReference !== 'ground' &&

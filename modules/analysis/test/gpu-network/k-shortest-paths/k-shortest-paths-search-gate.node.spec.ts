@@ -4,7 +4,10 @@
 
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
-import {getViewBindingRange, type GraphBufferHandle} from '@luma.gl/graph/gpu-core';
+import {
+  getViewBindingRange,
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {
   recordWGSLKernelNodes,
   getWGSLKernelNodeRecord,

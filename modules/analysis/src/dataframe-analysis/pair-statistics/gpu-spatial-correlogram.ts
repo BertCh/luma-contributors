@@ -10,13 +10,13 @@ import {
 import {ERFC_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -324,13 +324,13 @@ export class GPUSpatialCorrelogram implements GPUCommandNodeProducer {
       }
     }
     if (output.pairCounts) {
-      validatePackedUint32View(output.pairCounts, `${id} output.pairCounts`);
+      validateAnalysisIndexView(output.pairCounts, `${id} output.pairCounts`);
       if (output.pairCounts.length < bandCount) {
         throw new Error(`${id} output.pairCounts must hold bandCount rows`);
       }
     }
     if (output.peakBands) {
-      validatePackedUint32View(output.peakBands, `${id} output.peakBands`);
+      validateAnalysisIndexView(output.peakBands, `${id} output.peakBands`);
       if (output.peakBands.length < 2) {
         throw new Error(`${id} output.peakBands must hold 2 rows`);
       }

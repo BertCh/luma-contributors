@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {ClassificationKernelProps} from './classification-kernel-node';
 import {CLASS_BREAKS_STATE} from './class-breaks-kernels';
 import {GPU_CLASS_BREAKS_METHOD_CODES as METHOD_CODES} from './class-breaks-parameters';

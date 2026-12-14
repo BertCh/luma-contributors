@@ -3,12 +3,12 @@
 
 import {
   createTransientView,
-  GPUFlagOffsets,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUFlagOffsets} from '@luma.gl/graph/gpu-primitives';
 import type {
   GPUCompactOutput,
   GPUUint32Rows

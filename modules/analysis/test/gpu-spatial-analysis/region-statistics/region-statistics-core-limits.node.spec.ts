@@ -5,10 +5,10 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUGridIndexView,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {describe, expect, it} from 'vitest';
 import {
   GPUPickRegionMask,
@@ -74,7 +74,7 @@ function createGraph() {
   return {device, graph: new GPUCommandGraph(device, {id: 'region-core-limits'})};
 }
 
-function createIndex(graph: GPUCommandGraph, rows: number): GPUGridIndexView {
+function createIndex(graph: GPUCommandGraph, rows: number): GPURegionStatisticsGridIndex['index'] {
   return {
     gridSize: [64, 64],
     bounds: [0, 0, 10, 10],

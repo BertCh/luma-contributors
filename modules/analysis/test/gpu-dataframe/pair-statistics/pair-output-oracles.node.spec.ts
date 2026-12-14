@@ -16,7 +16,7 @@ import {
 } from './pair-output-oracles-fixture';
 import {computeCoregionalizationFitOnCPU} from '../../../src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation';
 import {getGPUCoregionalizationFitParameterValues} from '../../../src/dataframe-analysis/pair-statistics/coregionalization-parameters';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import type {GPUSpaceTimeDiggleTest} from '../../../src/dataframe-analysis/pair-statistics/gpu-space-time-diggle-test';
 import type {

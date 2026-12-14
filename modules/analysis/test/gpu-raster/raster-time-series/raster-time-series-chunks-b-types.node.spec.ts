@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURasterLaggedCorrelation} from '../../../src/raster-analysis/raster-time-series/gpu-raster-lagged-correlation';

@@ -4,7 +4,8 @@
 
 import {validateCPUHostOffsets} from '../../analysis-core/operations/compact-host-offsets';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   resolveGPUSpatialContext,
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
@@ -223,6 +224,101 @@ function getTrackRelativeTimestamps(
 }
 
 /**
+ * Keep live interior rows in an indexed min-heap ordered by (raw area, original row).
+ * Unlinking one row changes at most two triangles. Each update costs O(log n), so a
+ * complete line takes O(n log n) time and O(n) space. All links are line-local.
+ */
+function computeVisvalingamAreas(
+  positions: Float32Array,
+  importance: number[],
+  first: number,
+  last: number,
+  removals: number
+): void {
+  const end = last - first;
+  const previous = new Uint32Array(end + 1);
+  const next = new Uint32Array(end + 1);
+  const areas = new Float64Array(end + 1);
+  const slots = new Uint32Array(end + 1);
+  const heap = new Uint32Array(end - 1);
+  let size = heap.length;
+
+  function computeArea(row: number): number {
+    const origin = 2 * (first + previous[row]);
+    const middle = 2 * (first + row);
+    const target = 2 * (first + next[row]);
+    return (
+      Math.abs(
+        (positions[middle] - positions[origin]) * (positions[target + 1] - positions[origin + 1]) -
+          (positions[middle + 1] - positions[origin + 1]) * (positions[target] - positions[origin])
+      ) / 2
+    );
+  }
+
+  function precedes(left: number, right: number): boolean {
+    return areas[left] < areas[right] || (areas[left] === areas[right] && left < right);
+  }
+
+  function placeRow(slot: number, row: number): void {
+    heap[slot] = row;
+    slots[row] = slot;
+  }
+
+  function siftDown(slot: number, row: number): void {
+    while (2 * slot + 1 < size) {
+      let child = 2 * slot + 1;
+      if (child + 1 < size && precedes(heap[child + 1], heap[child])) child++;
+      if (!precedes(heap[child], row)) break;
+      placeRow(slot, heap[child]);
+      slot = child;
+    }
+    placeRow(slot, row);
+  }
+
+  function updateNeighbor(row: number, floor: number): void {
+    if (row === 0 || row === end) return;
+    // Live rows store their effective-area floor separately from the raw heap key.
+    importance[first + row] = Math.max(importance[first + row], floor);
+    const oldArea = areas[row];
+    areas[row] = computeArea(row);
+    let slot = slots[row];
+    if (areas[row] > oldArea) {
+      siftDown(slot, row);
+    } else if (areas[row] < oldArea) {
+      while (slot > 0) {
+        const parent = Math.floor((slot - 1) / 2);
+        if (!precedes(row, heap[parent])) break;
+        placeRow(slot, heap[parent]);
+        slot = parent;
+      }
+      placeRow(slot, row);
+    }
+  }
+
+  for (let row = 1; row < end; row++) {
+    previous[row] = row - 1;
+    next[row] = row + 1;
+    areas[row] = computeArea(row);
+    placeRow(row - 1, row);
+  }
+  for (let slot = Math.floor(size / 2) - 1; slot >= 0; slot--) siftDown(slot, heap[slot]);
+
+  for (let removed = 0; removed < removals; removed++) {
+    const row = heap[0];
+    const effectiveArea = Math.max(areas[row], importance[first + row]);
+    importance[first + row] = effectiveArea;
+    size--;
+    if (size === 0) break;
+    siftDown(0, heap[size]);
+    next[previous[row]] = next[row];
+    previous[next[row]] = previous[row];
+    updateNeighbor(previous[row], effectiveArea);
+    updateNeighbor(next[row], effectiveArea);
+  }
+  for (let slot = 0; slot < size; slot++) importance[first + heap[slot]] = Infinity;
+}
+
+/**
  * Computes a complete Douglas-Peucker split tree or sequential Visvalingam-Whyatt effective
  * areas, then selects rows using the packed tolerance. Intermediates stay in float64, including
  * comparisons to tolerance; the returned importance column is rounded only after selection.
@@ -327,41 +423,12 @@ export function computeLineSimplificationOnCPU(
       importance[first] = Infinity;
       importance[last] = Infinity;
       if (options.method === 'visvalingam') {
-        const survivors = Array.from({length: last - first + 1}, (_, index) => first + index);
-        const floors = new Map<number, number>();
-        const interiorCount = survivors.length - 2;
-        iterationCount = Math.max(iterationCount, Math.min(interiorCount, maximumIterations));
-        let removedCount = 0;
-        while (survivors.length > 2 && removedCount < maximumIterations) {
-          let bestSlot = 1;
-          let bestArea = Infinity;
-          for (let slot = 1; slot < survivors.length - 1; slot++) {
-            const previous = survivors[slot - 1];
-            const row = survivors[slot];
-            const next = survivors[slot + 1];
-            const area =
-              Math.abs(
-                (input.positions[row * 2] - input.positions[previous * 2]) *
-                  (input.positions[next * 2 + 1] - input.positions[previous * 2 + 1]) -
-                  (input.positions[row * 2 + 1] - input.positions[previous * 2 + 1]) *
-                    (input.positions[next * 2] - input.positions[previous * 2])
-              ) / 2;
-            if (area < bestArea) {
-              bestArea = area;
-              bestSlot = slot;
-            }
-          }
-          const row = survivors[bestSlot];
-          importance[row] = Math.max(bestArea, floors.get(row) ?? 0);
-          for (const neighbor of [survivors[bestSlot - 1], survivors[bestSlot + 1]])
-            floors.set(neighbor, Math.max(floors.get(neighbor) ?? 0, importance[row]));
-          survivors.splice(bestSlot, 1);
-          removedCount++;
-        }
-        if (survivors.length > 2) {
-          converged = 0;
-          for (const row of survivors.slice(1, -1)) importance[row] = Infinity;
-        }
+        const interiorCount = last - first - 1;
+        if (interiorCount < 1) continue;
+        const removals = Math.min(interiorCount, maximumIterations);
+        iterationCount = Math.max(iterationCount, removals);
+        computeVisvalingamAreas(input.positions, importance, first, last, removals);
+        if (removals < interiorCount) converged = 0;
       } else {
         const pending = [{first, last, parent: Infinity, round: 1}];
         while (pending.length > 0) {
@@ -439,7 +506,7 @@ export function computeLineSimplificationOnCPU(
 }
 
 /** CPU simplification honors explicit iteration budgets; neighborhood scheduling remains sequential. */
-export class CPULineSimplificationOperation extends GPUCPUOperation {
+export class CPULineSimplificationOperation extends CPUAnalysisOperation {
   constructor(
     props: LineSimplificationOperationProps & {storage?: 'compact' | 'resident-capacity'}
   ) {
@@ -514,12 +581,7 @@ export class CPULineSimplificationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const lineOffsets = getCPUOperationUint32Rows(id, inputs, 'lineOffsets');

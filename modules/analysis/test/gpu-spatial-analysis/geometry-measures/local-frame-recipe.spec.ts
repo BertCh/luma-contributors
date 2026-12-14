@@ -7,7 +7,7 @@ import {
   createTransientView,
   GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {GPUStatusScalar} from '../../../src/analysis-core/contracts/status';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

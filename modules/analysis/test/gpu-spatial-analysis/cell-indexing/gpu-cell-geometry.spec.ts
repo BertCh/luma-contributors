@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getDGGSCellBoundaryCapacity,
   GPUDGGSCellBoundary,
@@ -521,7 +521,7 @@ it('GPUCellGeometry keeps a narrow H3 ring on the east side of the antimeridian'
     expect(vertexCounts).toEqual([expected.length]);
     expected.forEach((reference, vertex) => {
       const point = boundaries.slice(2 * vertex, 2 * vertex + 2);
-      // Kepler writes these longitudes directly to GeoJSON. Angular distance alone equates
+      // Applications write these longitudes directly to GeoJSON. Angular distance alone equates
       // -180 and +180 and would miss the nearly 360-degree edges between them.
       expect(reference[0]).toBeGreaterThan(0);
       expect(point[0], `raw longitude at vertex ${vertex}`).toBeGreaterThan(0);

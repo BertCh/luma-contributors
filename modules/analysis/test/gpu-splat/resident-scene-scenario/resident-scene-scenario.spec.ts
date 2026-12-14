@@ -5,7 +5,7 @@
 import {GPUSplatToDSM} from '@luma-contributors/analysis/splat-analysis';
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {CompiledGPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {CompiledGPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {LabBuffers} from '../../../../../examples/splat/analysis-lab/src/lab-buffers';
 import {
@@ -117,7 +117,7 @@ it('destroys the production encoder when graph encoding throws', async () => {
   try {
     await expect(runResidentSceneScenario(device)).rejects.toBe(failure);
     expect(encode).toHaveBeenCalledTimes(1);
-    expect(encode.mock.calls[0][0].destroyed).toBe(true);
+    expect(encode.mock.calls[0][0]).toMatchObject({destroyed: true});
   } finally {
     encode.mockRestore();
   }

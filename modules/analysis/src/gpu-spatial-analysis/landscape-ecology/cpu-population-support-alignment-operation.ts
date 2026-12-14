@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {POPULATION_SUPPORT_ALIGNMENT_CODES} from './gpu-population-support-alignment';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -102,7 +103,7 @@ export function computePopulationSupportAlignmentOnCPU(
 }
 
 /** CPU support alignment stage for mixed GPUGraph programs; same ports as the GPU operation. */
-export class CPUPopulationSupportAlignmentOperation extends GPUCPUOperation {
+export class CPUPopulationSupportAlignmentOperation extends CPUAnalysisOperation {
   constructor(props: PopulationSupportAlignmentOperationProps) {
     const captured = captureConstructionFields(props, [
       'id',
@@ -119,12 +120,7 @@ export class CPUPopulationSupportAlignmentOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const targetIds = getCPUOperationUint32Rows(id, inputs, 'targetIds');
         validateRequirement(

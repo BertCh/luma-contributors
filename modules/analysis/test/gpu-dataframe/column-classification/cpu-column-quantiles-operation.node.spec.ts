@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import {createQuantilesSnapshotFixture} from './quantiles-snapshot.test-utils';
-import {GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 import {

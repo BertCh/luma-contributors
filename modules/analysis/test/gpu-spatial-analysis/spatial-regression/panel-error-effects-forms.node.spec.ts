@@ -7,7 +7,7 @@ import {
   GPUCommandGraph,
   type GPUCPUVector,
   type GPUCPUResult
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {GPUSpatialPanelErrorMaximumLikelihood} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-panel-error-maximum-likelihood';
 import {GPUSpatialErrorMaximumLikelihood} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-error-maximum-likelihood';
 import {GPUSpatialPanelErrorMaximumLikelihoodOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-panel-error-maximum-likelihood-operation';

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUStreetParcelSubdivisionOutput} from '../../../src/gpu-network/tensor-street-tracing/street-parcel-extraction/street-parcel-subdivision/index';
 import {getParcelOutputs, type FixtureFormat} from './street-parcel-fixture';
 

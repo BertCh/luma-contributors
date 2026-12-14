@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {validateFittingWritableViews} from '../../src/analysis-core/kernels/fitting-utils';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';

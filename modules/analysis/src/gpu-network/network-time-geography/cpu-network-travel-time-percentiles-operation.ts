@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -185,7 +186,7 @@ function solveNetworkTravelTimePercentiles(
  * incumbents; without status any invalid/unconverged departure suppresses travelTimes with NaN
  * and clears reachedCounts. The pure function always returns its certificate and incumbents.
  */
-export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
+export class CPUNetworkTravelTimePercentilesOperation extends CPUAnalysisOperation {
   constructor(inputProps: NetworkTravelTimePercentilesOperationProps) {
     const plan = getNetworkTravelTimePercentilesOperationPorts(inputProps);
     const {props} = plan;
@@ -200,12 +201,7 @@ export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
     super({
       id,
       inputs: plan.inputs,
-      outputs: Object.fromEntries(
-        Object.values(plan.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(plan.outputs),
       execute({inputs}) {
         const stateVertices = getCPUOperationUint32Rows(id, inputs, 'stateVertices');
         const transitions = getCPUOperationUint32Rows(id, inputs, 'transitions', 'uint32x2');

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import type {GPUFlowAggregation} from '../../../src/gpu-network/flow-aggregation/gpu-flow-aggregation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -62,7 +67,7 @@ for (const minimumJobs of [25, 400]) {
     const values = {gridSize: 1, excludeSelfFlows: 1, minimumJobs};
     const device = createNullWebGPUDevice();
     const graph = new GPUCommandGraph(device);
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     const arrays = new Map<GraphDataView, SceneArray>();
     const wrap = (id: string, format: string, data: SceneArray): SceneBuffer => {
       const view = createTransientView(

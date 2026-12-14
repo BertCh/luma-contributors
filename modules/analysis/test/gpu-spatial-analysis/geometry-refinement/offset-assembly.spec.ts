@@ -66,6 +66,13 @@ it.each(
       ...scene.components,
       ...Array(32 - scene.components.length).fill(0)
     ]);
+    // Each input fragment was committed or cancelled. Replay the same graph with
+    // no live rows to exercise the disabled serial and parallel dispatch slots.
+    status.poison();
+    components.poison();
+    submitGraph(device, compiled, undefined);
+    expect(await status.read()).toEqual(Array(8).fill(0));
+    expect(await components.read()).toEqual(Array(32).fill(0));
   } finally {
     compiled.destroy();
     fixture.destroy();

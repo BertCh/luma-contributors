@@ -162,7 +162,7 @@ it('UGE-07 maps clippedLengths in both operation backends', async () => {
 });
 
 it('UGE-07 generates valid planar and spherical clipping kernels with clippedLengths', async () => {
-  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUCommandGraph, createTransientView} = await import('@luma.gl/graph/api');
   const {createNullWebGPUDevice, getParsedKernelSources} = await import(
     '../../utils/gpu-contributor-test-utils'
   );

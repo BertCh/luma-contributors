@@ -21,7 +21,7 @@ import {
   type SplatLiDARRay
 } from '@luma-contributors/analysis/splat-analysis';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {Function as WGSLFunction, WgslParser} from 'wgsl_reflect';
 import {PHILOX_PURPOSES} from '../../src/analysis-core/kernels/philox-random';

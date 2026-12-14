@@ -5,10 +5,10 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateSinglePackedView
@@ -23,7 +23,11 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 
-import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges
+} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGeometryScratchByteLengths} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 const OPERATION = 'GPUGeometryOrientation';
@@ -141,14 +145,49 @@ export class GPUGeometryOrientation implements GPUCommandNodeProducer {
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUGeometryOrientationProps) {
-    this.id = props.id ?? 'geometry-orientation';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    this.props = props;
+  constructor(input: GPUGeometryOrientationProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'positions',
+      'output'
+    ]);
+    this.id = captured.id ?? 'geometry-orientation';
     const {id} = this;
-    if (props.mode !== 'reverse' && props.mode !== 'orient-polygons') {
+    this.spatialContext = resolveGPUSpatialContext(id, captured.spatialContext);
+    const {mode} = input;
+    if (mode !== 'reverse' && mode !== 'orient-polygons') {
       throw new Error(`${id} mode must be 'reverse' or 'orient-polygons'`);
     }
+    const shared = {
+      ...captured,
+      ...(captured.spatialContext && {spatialContext: this.spatialContext}),
+      output: captureConstructionFields(captured.output, ['positions', 'reversedRings'])
+    };
+    const props: GPUGeometryOrientationProps =
+      mode === 'orient-polygons'
+        ? Object.freeze({
+            ...shared,
+            mode,
+            ...captureConstructionFields(input, [
+              'ringOffsets',
+              'polygonOffsets',
+              'featureOffsets',
+              'parameters'
+            ])
+          })
+        : 'lineOffsets' in input
+          ? Object.freeze({...shared, mode, lineOffsets: input.lineOffsets})
+          : Object.freeze({
+              ...shared,
+              mode,
+              ...captureConstructionFields(input, [
+                'ringOffsets',
+                'polygonOffsets',
+                'featureOffsets'
+              ])
+            });
+    this.props = props;
     validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
     if (props.positions.length < 1) {
       throw new Error(`${id} needs at least one position`);
@@ -186,10 +225,18 @@ export class GPUGeometryOrientation implements GPUCommandNodeProducer {
         throw new Error(`${id} output.reversedRings must hold one row per ring`);
       }
     }
+    validateDisjointWritableViews(id, output);
+    // Feature offsets pass through to the next consumer even though the kernel only reads rings.
     validateGraphOutputsDisjointFromInputs(
       id,
       [output.positions, output.reversedRings],
-      [props.positions, ringOffsets, polygonOffsets, props.parameters]
+      [
+        props.positions,
+        ringOffsets,
+        polygonOffsets,
+        'featureOffsets' in props ? props.featureOffsets : undefined,
+        props.parameters
+      ]
     );
   }
 

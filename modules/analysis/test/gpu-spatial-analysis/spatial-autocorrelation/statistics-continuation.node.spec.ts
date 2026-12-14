@@ -6,7 +6,11 @@ import {GPUContiguityWeights} from '../../../src/gpu-spatial-analysis/spatial-we
 import {GPUAssuncaoReisStandardization} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/gpu-rate-standardization';
 import {GPULOSHResidualPermutationTest} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/gpu-losh-residual-permutation-test';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect, WgslParser, WgslExec} from 'wgsl_reflect';
 import {getLocalVariabilityMomentNodes} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/local-variability-moments';

@@ -7,7 +7,8 @@ import {
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateMaximumCount
@@ -422,7 +423,7 @@ export function computeSphericalArcOverlayOnCPU(
  * CPU arrangement without GPU input, private-array or output scratch-size caps.
  * Operand lengths come from the supplied vectors, just as they do on the GPU path.
  */
-export class CPUSphericalArcOverlayOperation extends GPUCPUOperation {
+export class CPUSphericalArcOverlayOperation extends CPUAnalysisOperation {
   constructor(props: SphericalArcOverlayOperationProps) {
     props = captureSphericalArcOverlayOperationProps(props);
     const operation = new GPUSphericalArcOverlayOperation(props);
@@ -431,12 +432,7 @@ export class CPUSphericalArcOverlayOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const getOperand = (name: 'left' | 'right') => {
           const positions = getCPUOperationFloat32Rows(id, inputs, `${name}Positions`, 'float32x3');

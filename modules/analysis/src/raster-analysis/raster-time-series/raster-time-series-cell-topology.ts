@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  type GraphVectorView,
-  validatePackedView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   isGraphVectorView,
   getGraphViewChunks,
@@ -74,7 +74,7 @@ export function planRasterTimeSeriesCellTopology(
       `${name} must match the cell chunk topology`
     );
     for (const [chunkIndex, chunk] of chunks.entries()) {
-      validatePackedView(
+      validateSinglePackedView(
         chunk,
         ['float32', 'uint32', 'sint32'],
         `${id} ${name} chunk ${chunkIndex}`

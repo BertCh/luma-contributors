@@ -5,11 +5,11 @@
 import {
   addGPUCommandNodes,
   createTransientView,
-  GPUCOOToCSR,
-  GPUSort,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '../../analysis-core/kernels/sorted-edge-offsets';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {createRecipeKernelNode} from '../recipes/expansion-recipe-utils';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -66,7 +66,7 @@ export type SparseResistanceSystem = {
 
 /**
  * Assembles the symmetric CSR conductance matrix of an undirected weighted edge list, the Jacobi
- * preconditioner and the component labels. Uses public `GPUSort` and `GPUCOOToCSR`.
+ * preconditioner and the component labels. Uses public `GPUSort` and `createSortedEdgeOffsets`.
  * @internal
  */
 export function addSparseResistanceSystemNodes<Parameters>(
@@ -203,7 +203,7 @@ ${IS_FINITE_VALUE_WGSL}${SPARSE_RESISTANCE_STATE_WGSL}`,
 
   addGPUCommandNodes(
     graph,
-    new GPUCOOToCSR({
+    createSortedEdgeOffsets({
       id: `${id}-csr`,
       rowIndices: sortedKeys,
       columnIndices: entryColumns,

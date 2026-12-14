@@ -4,12 +4,11 @@
 
 import {
   createTransientView,
-  GPUCompaction,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {fp64arithmetic} from '@luma.gl/shaders';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';

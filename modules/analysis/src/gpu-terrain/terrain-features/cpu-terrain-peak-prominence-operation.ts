@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCapacity,
@@ -146,7 +147,7 @@ function validateTerrainPeakProminenceNoDataValue(
 }
 
 /** CPU twin for buffer bands; no GPU tree scratch or storage-binding cell cap is required. */
-export class CPUTerrainPeakProminenceOperation extends GPUCPUOperation {
+export class CPUTerrainPeakProminenceOperation extends CPUAnalysisOperation {
   constructor(props: TerrainPeakProminenceOperationProps) {
     const operation = new GPUTerrainPeakProminenceOperation(props);
     const {id} = operation;
@@ -155,12 +156,7 @@ export class CPUTerrainPeakProminenceOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeTerrainPeakProminenceOnCPU(
           readRasterOperationBand(id, inputs, props.elevation),

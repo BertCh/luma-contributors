@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -200,8 +204,59 @@ export class GPUNetworkSubgraphFilter implements GPUCommandNodeProducer {
   /** Number of CSR slots, `topology.neighbors.length`. */
   readonly slotCount: number;
 
-  constructor(props: GPUNetworkSubgraphFilterProps) {
-    this.id = props.id ?? 'network-subgraph-filter';
+  constructor(inputProps: GPUNetworkSubgraphFilterProps) {
+    const {id, props} = captureContributorProps(inputProps, 'network-subgraph-filter', {
+      topology: {offsets: true, neighbors: true, nodePositions: true, weights: true},
+      directed: true,
+      pairUndirectedSlots: true,
+      nodeMask: true,
+      edgeMask: true,
+      nodeColumns: values => Object.freeze([...values] as const),
+      edgeColumns: values => Object.freeze([...values] as const),
+      edgeTimes: true,
+      edgeTimeWords: true,
+      parameters: true,
+      uint32Parameters: true,
+      dropIsolated: true,
+      output: {
+        nodeMask: true,
+        edgeMask: true,
+        counts: true,
+        liveNodes: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.liveNodes.status'
+            )
+        },
+        liveEdgeSlots: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.liveEdgeSlots.status'
+            )
+        },
+        inducedTopology: {
+          offsets: true,
+          neighbors: true,
+          sourceSlots: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['overflow'],
+              'output.inducedTopology.status'
+            )
+        }
+      }
+    });
+    this.id = id;
     this.props = props;
     const writable = props.output;
     validateNetworkWritableViews(this.id, writable, [
@@ -229,7 +284,6 @@ export class GPUNetworkSubgraphFilter implements GPUCommandNodeProducer {
         inputs: {edgeMask: writable.edgeMask}
       }
     ]);
-    const {id} = this;
     const shape = validateGPUNetworkTopology(id, props.topology);
     this.nodeCount = shape.nodeCount;
     this.slotCount = shape.edgeCount;

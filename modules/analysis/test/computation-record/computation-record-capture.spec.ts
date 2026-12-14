@@ -3,8 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
-import {GPUCommandGraph, createTransientView, getViewBinding} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphFrameHistory,
+  Kernel,
+  createTransientView,
+  getViewBinding
+} from '@luma.gl/graph/api';
 import {
   GPUComputationRecorder,
   GPUSnapshotArena,
@@ -13,6 +18,7 @@ import {
   createGPUComputationCaptures,
   describeGPUCommandGraph,
   createGPUComputationRecord,
+  submitGPUCommandGraphWithTimings,
   validateGPUComputationRecord,
   validateGPUComputationSidecars
 } from '@luma-contributors/analysis/computation-record';
@@ -72,7 +78,7 @@ function createChain(device: Device, recorder: GPUComputationRecorder, arena: GP
   return {graph, state};
 }
 
-test('taps snapshot an iterative transient while later iterations overwrite it', async () => {
+test('checked frame publishes history and preserves intermediate snapshots and timings', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const recorder = new GPUComputationRecorder();
@@ -82,6 +88,18 @@ test('taps snapshot an iterative transient while later iterations overwrite it',
     capacity: 3
   });
   const {graph} = createChain(device, recorder, arena);
+  const history = new GPUGraphFrameHistory<number>(device, [], 0);
+  graph.addCopyPass({
+    id: 'publish-captures',
+    requiresFrame: true,
+    dependsOn: ['observe-3'],
+    compile: () => ({
+      encode: ({frame}) => {
+        if (!frame) throw new Error('Missing graph frame');
+        history.beginFrame(frame, 3);
+      }
+    })
+  });
   const compiled = graph.compile();
   try {
     const {graph: described, sources} = describeGPUCommandGraph(compiled, {recorder});
@@ -93,9 +111,24 @@ test('taps snapshot an iterative transient while later iterations overwrite it',
     });
     expect(validateGPUComputationRecord(record)).toMatchObject({valid: true});
     expect(described.nodes.filter(node => node.attrs['observationTap'])).toHaveLength(3);
-    const commandEncoder = device.createCommandEncoder();
-    compiled.encode(commandEncoder, {parameters: undefined});
-    device.submit(commandEncoder.finish());
+    const pending = submitGPUCommandGraphWithTimings(
+      device,
+      compiled,
+      {parameters: undefined},
+      {checked: true}
+    );
+    expect(history.previousState).toBe(0);
+    const submission = await pending;
+    const timings = await submission.readTimings();
+    expect(history.previousState).toBe(3);
+    expect(submission.timestamped).toBe(device.features.has('timestamp-query'));
+    if (submission.timestamped) {
+      expect(
+        timings?.nodes.filter(node => node.gpuTimeMilliseconds !== undefined).map(node => node.id)
+      ).toEqual(['iteration-1', 'iteration-2', 'iteration-3']);
+    } else {
+      expect(timings).toBeUndefined();
+    }
     const snapshots = await arena.read({
       graph: described.id,
       resources: {state: 'state'},

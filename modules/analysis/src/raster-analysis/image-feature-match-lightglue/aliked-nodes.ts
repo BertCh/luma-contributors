@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {GPUMatMul, GPUSort} from '@luma.gl/graph/gpu-core';
+import {GPUMatMul, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   alignedAlikedPosition,

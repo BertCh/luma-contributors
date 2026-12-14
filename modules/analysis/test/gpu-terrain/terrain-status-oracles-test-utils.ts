@@ -3,10 +3,10 @@
 
 import {
   GPUCommandGraph,
-  type GPUCommandNodeProducer,
-  type GPUCPUOperation
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {type CPUAnalysisOperation} from '../../src/analysis-core/operations/cpu-analysis-operation';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect} from 'vitest';
 import type {GPUContributorOperation} from '../../src/analysis-core/operations/gpu-contributor-operation';
@@ -30,7 +30,7 @@ export type TerrainStatusFrame = {
 export type TerrainStatusOracle = {
   name: string;
   gpu(): GPUContributorOperation;
-  cpu(): Pick<GPUCPUOperation, 'inputs' | 'execute'>;
+  cpu(): Pick<CPUAnalysisOperation, 'inputs' | 'execute'>;
   frames: TerrainStatusFrame[];
 };
 

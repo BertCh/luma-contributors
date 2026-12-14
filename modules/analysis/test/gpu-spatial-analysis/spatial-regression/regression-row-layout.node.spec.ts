@@ -8,7 +8,7 @@ import {
   REGRESSION_TILE_MAXIMUM_TILE_COUNT,
   REGRESSION_TILE_MINIMUM_DEFAULT_ROW_COUNT
 } from '../../../src/gpu-spatial-analysis/spatial-regression/regression-row-tiles';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('resolves the shared default and preserves explicit regression widths', () => {

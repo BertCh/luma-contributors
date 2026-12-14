@@ -7,11 +7,11 @@ import {createGraphChunkGroupKernelNode} from '../../analysis-core/kernels/graph
 
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createWGSLKernelNode,
@@ -325,7 +325,7 @@ ${control ? 'preparationState[preparationStateOffset + 1u] = preparationControl[
     `${id}-blocked-dispatch-shapes`,
     Uint32Array.from(
       preparationKernels.flatMap((kernel, slot) => {
-        const layout = getBoundedDispatchLayout(
+        const layout = planAnalysisDispatch(
           'GPUConditionalGaussianSimulation',
           kernel.invocationCount,
           kernel.workgroupSize ?? 64,

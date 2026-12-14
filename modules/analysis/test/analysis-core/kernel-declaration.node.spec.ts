@@ -2,11 +2,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, Texture, type ComputePass, type ComputePipeline} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView, type GraphBufferUse} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createGraphChunkGroupKernelNode} from '../../src/analysis-core/kernels/graph-chunk-groups';
 import {
+  createKernelBindingResolver,
   createWGSLKernelNode,
+  createWGSLDispatchGate,
   getCompiledWGSLKernelNodeRecord,
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes,
@@ -128,7 +134,11 @@ it.each(
 
       compiled.encode(encoder, {parameters: undefined});
       compiled.encode(encoder, {parameters: undefined, buffers: {input: reboundBuffer}});
-      expect(setBindings).toHaveBeenCalledTimes(2);
+      compiled.encode(encoder, {parameters: undefined, buffers: {input: reboundBuffer}});
+      compiled.encode(encoder, {parameters: undefined});
+      expect(setBindings).toHaveBeenCalledTimes(4);
+      expect(setBindings.mock.calls[2][0]).toBe(setBindings.mock.calls[1][0]);
+      expect(setBindings.mock.calls[3][0].values.buffer).toBe(originalBuffer);
       expect(setBindings.mock.calls[0][0].values.buffer).toBe(originalBuffer);
       expect(setBindings.mock.calls[1][0].values.buffer).toBe(reboundBuffer);
       expect(setBindings.mock.calls[1][0].values).toMatchObject({offset: 0, size: 12});
@@ -186,6 +196,49 @@ it.each(KERNEL_BUILDERS)('publishes the $kind layout through upstream graph comp
   }
 });
 
+it('reuses unchanged ranges on texture rebind and retries interrupted resolutions', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const view = createTransientView(graph, 'values', 'uint32', 2);
+  const textureProps = {format: 'r32float', width: 2, height: 2, usage: Texture.SAMPLE} as const;
+  const texture = graph.createTextureView(
+    graph.createTransientTexture({id: 'field', ...textureProps})
+  );
+  const first = device.createTexture(textureProps);
+  const second = device.createTexture(textureProps);
+  const buffer = device.createBuffer({byteLength: 8, usage: Buffer.STORAGE});
+  const replacement = device.createBuffer({byteLength: 8, usage: Buffer.STORAGE});
+  try {
+    const resolve = createKernelBindingResolver(
+      [{name: 'values', view, type: 'u32', access: 'read'}],
+      [{name: 'field', texture, sampleType: 'unfilterable-float'}]
+    );
+    const initial = resolve({getBuffer: () => buffer, getTextureView: () => first.view});
+    const rebound = resolve({getBuffer: () => buffer, getTextureView: () => second.view});
+    expect(rebound['values']).toBe(initial['values']);
+    expect(initial['field']).toBe(first.view);
+    expect(rebound['field']).toBe(second.view);
+    expect(() =>
+      resolve({
+        getBuffer: () => replacement,
+        getTextureView: () => {
+          throw new Error('unavailable');
+        }
+      })
+    ).toThrow('unavailable');
+    expect(resolve({getBuffer: () => buffer, getTextureView: () => second.view})).toBe(rebound);
+    const retried = resolve({getBuffer: () => replacement, getTextureView: () => first.view});
+    expect(retried['values']).toHaveProperty('buffer', replacement);
+    expect(retried['field']).toBe(first.view);
+  } finally {
+    replacement.destroy();
+    buffer.destroy();
+    second.destroy();
+    first.destroy();
+    device.destroy();
+  }
+});
+
 it('captures a sampled texture descriptor and publishes its original layout after storage', () => {
   const device = createNullWebGPUDevice();
   const createPipeline = createPipelineSpy(device);
@@ -233,6 +286,40 @@ it('captures a sampled texture descriptor and publishes its original layout afte
     } finally {
       compiled.destroy();
     }
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  -1, 0.5, 0x100000000
+])('rejects invalid invocation count %s before dispatch padding', invocationCount => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {
+      id: 'invalid-count',
+      operation: 'KernelDeclaration',
+      bindings: [],
+      invocationCount,
+      body: '_ = index;'
+    };
+    expect(() => createWGSLKernelNode(graph, {...props, workgroupSize: 32})).toThrow(
+      /invocationCount/
+    );
+    expect(() => createWGSLKernelNode(graph, {...props, guardIndex: false})).toThrow(
+      /invocationCount/
+    );
+    expect(() =>
+      createWGSLDispatchGate(graph, {
+        id: props.id,
+        operation: props.operation,
+        shapes: [[invocationCount, 32]]
+      })
+    ).toThrow(/invocationCount/);
+    expect(createWGSLKernelNode(graph, {...props, invocationCount: 0})).toMatchObject({
+      workload: {maximumInvocationCount: 0, maximumWorkgroupCount: 1}
+    });
   } finally {
     device.destroy();
   }

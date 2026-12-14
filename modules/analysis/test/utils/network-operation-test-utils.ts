@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUCommandGraph,
-  createTransientView,
-  type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import type {GPUContributorOperation} from '../../src/analysis-core/operations/gpu-contributor-operation';
 import {onTestFinished} from 'vitest';
 import {createNullWebGPUDevice} from './gpu-contributor-test-utils';

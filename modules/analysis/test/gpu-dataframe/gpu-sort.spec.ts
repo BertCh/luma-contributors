@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Kernel} from '@luma.gl/graph/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUDataFrame,
   column,
@@ -13,8 +13,8 @@ import {
   type CompiledGPUDataFrameGlobalSort,
   type GPUDataFrameQueryParameters
 } from '@luma.gl/graph/gpu-dataframe';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {GPURecordBatch, GPUTable} from '@luma.gl/graph/gpu-tables';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
+import {GPURecordBatch, GPUTable} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {vi} from 'vitest';
@@ -38,7 +38,7 @@ it('GPUDataFrame stably sorts nullable floating-point batches without materializ
   const fixture = createGPUSortFixture(device);
   const createBufferSpy = vi.spyOn(device, 'createBuffer');
   const submitSpy = vi.spyOn(device, 'submit');
-  const query = fixture.frame.sortBy('score');
+  const query = fixture.frame.query().sortBy('score');
 
   expect(
     createBufferSpy.mock.calls.length,
@@ -115,22 +115,24 @@ it('GPUDataFrame orders nulls, NaNs, signed integers, and full-width unsigned va
     id: 'gpu-dataframe-null-nan-sort'
   });
   const nullable = fixture.frame
+    .query()
     .sortBy('score', {nulls: 'first', nans: 'first'})
     .compile(nullableGraph);
   const descendingGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-descending-sort'
   });
   const descending = fixture.frame
+    .query()
     .sortBy('score', {direction: 'descending'})
     .compile(descendingGraph);
   const signedGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-signed-sort'
   });
-  const signed = fixture.frame.sortBy('signed', {algorithm: 'radix'}).compile(signedGraph);
+  const signed = fixture.frame.query().sortBy('signed', {algorithm: 'radix'}).compile(signedGraph);
   const unsignedGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-unsigned-sort'
   });
-  const unsigned = fixture.frame.sortBy('category').compile(unsignedGraph);
+  const unsigned = fixture.frame.query().sortBy('category').compile(unsignedGraph);
 
   try {
     const commandEncoder = device.createCommandEncoder({
@@ -178,6 +180,7 @@ it('GPUDataFrame publishes filtered per-batch top-K rows and encoder-ordered par
     id: 'gpu-dataframe-filtered-top-k'
   });
   const compiled = fixture.frame
+    .query()
     .filter(column('score').greaterThan(parameter('minimumScore', -1)))
     .topK('score', 2)
     .compile(graph);
@@ -264,15 +267,16 @@ it('GPUDataFrame supports zero, oversized, and preordered per-batch top-K limits
   const emptyGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-zero-top-k'
   });
-  const empty = fixture.frame.topK('signed', 0).compile(emptyGraph);
+  const empty = fixture.frame.query().topK('signed', 0).compile(emptyGraph);
   const oversizedGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-oversized-top-k'
   });
-  const oversized = fixture.frame.topK('signed', 100).compile(oversizedGraph);
+  const oversized = fixture.frame.query().topK('signed', 100).compile(oversizedGraph);
   const orderedGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-ordered-top-k'
   });
   const ordered = fixture.frame
+    .query()
     .sortBy('signed', {direction: 'ascending'})
     .topK(2)
     .compile(orderedGraph);
@@ -320,6 +324,7 @@ it('GPUDataFrame sorts nullable derived columns and schema-only source tables', 
     id: 'gpu-dataframe-derived-stable-sort'
   });
   const derived = fixture.frame
+    .query()
     .withColumn('shiftedScore', column('score').add(literal(1)), {format: 'float32'})
     .sortBy('shiftedScore', {nulls: 'first'})
     .compile(derivedGraph);
@@ -345,12 +350,15 @@ it('GPUDataFrame sorts nullable derived columns and schema-only source tables', 
   const emptyGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
     id: 'gpu-dataframe-schema-only-sort'
   });
-  const empty = emptyFrame.sortBy('score').compile(emptyGraph);
-  const emptyGlobal = emptyFrame.sortByGlobal('score').compile(
-    new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-      id: 'gpu-dataframe-schema-only-global-sort'
-    })
-  );
+  const empty = emptyFrame.query().sortBy('score').compile(emptyGraph);
+  const emptyGlobal = emptyFrame
+    .query()
+    .sortByGlobal('score')
+    .compile(
+      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+        id: 'gpu-dataframe-schema-only-global-sort'
+      })
+    );
 
   try {
     const commandEncoder = device.createCommandEncoder({
@@ -390,16 +398,22 @@ it('GPUDataFrame globally sorts stable nullable floating-point keys across prese
   requireTestDevice(device);
 
   const fixture = createGPUSortFixture(device, {sourceOffsets: [100, 400, 900]});
-  const sorted = fixture.frame.sortByGlobal('score').compile(
-    new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-      id: 'gpu-dataframe-global-float-sort'
-    })
-  );
-  const nullsFirst = fixture.frame.sortByGlobal('score', {nulls: 'first', nans: 'first'}).compile(
-    new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-      id: 'gpu-dataframe-global-null-nan-sort'
-    })
-  );
+  const sorted = fixture.frame
+    .query()
+    .sortByGlobal('score')
+    .compile(
+      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+        id: 'gpu-dataframe-global-float-sort'
+      })
+    );
+  const nullsFirst = fixture.frame
+    .query()
+    .sortByGlobal('score', {nulls: 'first', nans: 'first'})
+    .compile(
+      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+        id: 'gpu-dataframe-global-null-nan-sort'
+      })
+    );
 
   try {
     const encoder = device.createCommandEncoder({id: 'gpu-dataframe-global-float-sort-encode'});
@@ -442,11 +456,13 @@ it('GPUDataFrame applies one globally stable top-K and reconciles source-aligned
 
   const fixture = createGPUSortFixture(device);
   const highest = fixture.frame
+    .query()
     .topKGlobal('score', 4)
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'gpu-dataframe-global-top-k'})
     );
   const lowest = fixture.frame
+    .query()
     .sortByGlobal('signed')
     .topK(3)
     .compile(
@@ -455,6 +471,7 @@ it('GPUDataFrame applies one globally stable top-K and reconciles source-aligned
       })
     );
   const empty = fixture.frame
+    .query()
     .topKGlobal('category', 0)
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'gpu-dataframe-global-zero-k'})
@@ -505,6 +522,7 @@ it('GPUDataFrame globally orders filtered derived keys and preserves reusable qu
 
   const fixture = createGPUSortFixture(device);
   const compiled = fixture.frame
+    .query()
     .filter(column('signed').greaterThan(parameter('minimumSigned', -4)))
     .withColumn('shiftedSigned', column('signed').add(literal(0)), {format: 'sint32'})
     .topKGlobal('shiftedSigned', 2)
@@ -591,11 +609,14 @@ it('GPUDataFrame globally orders preserved batches through bounded three-dimensi
   let compiled: CompiledGPUDataFrameGlobalSort<GPUSortSourceSchema> | undefined;
 
   try {
-    compiled = frame.topKGlobal('score', 25, {algorithm: 'bitonic'}).compile(
-      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-        id: 'gpu-dataframe-global-bounded-sort'
-      })
-    );
+    compiled = frame
+      .query()
+      .topKGlobal('score', 25, {algorithm: 'bitonic'})
+      .compile(
+        new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+          id: 'gpu-dataframe-global-bounded-sort'
+        })
+      );
     const encoder = device.createCommandEncoder({id: 'gpu-dataframe-global-bounded-sort-encode'});
     compiled.encode(encoder);
     device.submit(encoder.finish());
@@ -713,7 +734,7 @@ function createGPUSortData<Format extends 'float32' | 'sint32' | 'uint32'>(
     ...(values.byteLength > 0 ? {data: values} : {})
   });
   sourceBuffers.push(buffer);
-  return new GPUData({buffer, format, length: values.length, ownsBuffer: true});
+  return new GPUData({buffer, format, length: values.length, bufferOwnership: 'adopt'});
 }
 
 function getGPUSortBuffer(data: GPUData): Buffer {

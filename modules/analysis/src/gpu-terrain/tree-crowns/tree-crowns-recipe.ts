@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPURasterConvolution, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterBand} from '../../analysis-core/contracts/raster-band';
 import {

@@ -9,13 +9,13 @@ import {
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {GUARDED_ATAN2_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
@@ -318,7 +318,7 @@ export class GPUVariogram implements GPUCommandNodeProducer {
       }
     }
     if (output.pairCounts) {
-      validatePackedUint32View(output.pairCounts, `${id} output.pairCounts`);
+      validateAnalysisIndexView(output.pairCounts, `${id} output.pairCounts`);
       if (output.pairCounts.length < binCount) {
         throw new Error(`${id} output.pairCounts must hold lagCount * directionCount rows`);
       }

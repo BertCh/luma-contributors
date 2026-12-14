@@ -8,7 +8,7 @@ import {
   GPUSplatOutlierDetection,
   GPUSplatOverlap
 } from '@luma-contributors/analysis/splat-analysis';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createInputBuffer, createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {makeClusteringProps} from './gpu-splat-clustering-test-utils';

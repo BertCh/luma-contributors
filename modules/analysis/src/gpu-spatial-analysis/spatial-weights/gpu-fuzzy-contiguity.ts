@@ -6,13 +6,13 @@ import {snapshotPolygonReviewProps} from './weights-review-snapshot';
 import {createWeightsCountNodes} from './spatial-weights-count';
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import type {GPUPolygonGeometryPort} from '../../analysis-core/contracts/ports';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -168,7 +168,7 @@ export class GPUFuzzyContiguity implements GPUCommandNodeProducer {
         if (other) {
           validateRequirement(
             this.id,
-            !doGraphDataViewsOverlap(view, other),
+            !analysisViewsOverlap(view, other),
             `${name} must not overlap writable bytes of ${otherName}`
           );
         }

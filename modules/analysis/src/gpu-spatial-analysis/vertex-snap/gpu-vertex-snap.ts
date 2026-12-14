@@ -6,13 +6,13 @@ import {
   captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateSinglePackedView
@@ -226,8 +226,8 @@ export class GPUVertexSnap implements GPUCommandNodeProducer {
       throw new Error(`${id} featureOffsets and referenceOffsets must be given together`);
     }
     if (props.featureOffsets && props.referenceOffsets) {
-      validatePackedUint32View(props.featureOffsets, `${id} featureOffsets`);
-      validatePackedUint32View(props.referenceOffsets, `${id} referenceOffsets`);
+      validateAnalysisIndexView(props.featureOffsets, `${id} featureOffsets`);
+      validateAnalysisIndexView(props.referenceOffsets, `${id} referenceOffsets`);
       if (props.featureOffsets.length < 2) {
         throw new Error(`${id} featureOffsets must contain at least two rows`);
       }
@@ -246,7 +246,7 @@ export class GPUVertexSnap implements GPUCommandNodeProducer {
       throw new Error(`${id} output.positions must hold ${props.positions.length} rows`);
     }
     if (props.output.referenceRows) {
-      validatePackedUint32View(props.output.referenceRows, `${id} output.referenceRows`);
+      validateAnalysisIndexView(props.output.referenceRows, `${id} output.referenceRows`);
       if (props.output.referenceRows.length !== props.positions.length) {
         throw new Error(`${id} output.referenceRows must hold ${props.positions.length} rows`);
       }

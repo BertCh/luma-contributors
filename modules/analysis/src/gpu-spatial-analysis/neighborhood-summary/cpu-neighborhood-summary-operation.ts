@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   hasCPUWeightsLoss,
   type CPUWeightsLossInput
@@ -273,7 +274,7 @@ export function computeNeighborhoodSummaryOnCPU(
 }
 
 /** CPU twin with uncapped medians and the same upstream loss bindings as the named GPU form. */
-export class CPUNeighborhoodSummaryOperation extends GPUCPUOperation {
+export class CPUNeighborhoodSummaryOperation extends CPUAnalysisOperation {
   constructor(props: NeighborhoodSummaryOperationProps) {
     props = snapshotNeighborhoodSummaryOperationProps(props);
     const id = props.id ?? 'neighborhood-summary';
@@ -306,48 +307,11 @@ export class CPUNeighborhoodSummaryOperation extends GPUCPUOperation {
         props.weights.information.rowCount === props.rowCount,
         'weights.information.rowCount must equal rowCount'
       );
-    new GPUNeighborhoodSummaryOperation(props);
-    const outputs = {
-      ...(props.output.table !== undefined
-        ? {
-            [props.output.table]: gpuGraph.vector('float32', {
-              length: props.rowCount * statistics.length
-            })
-          }
-        : {}),
-      ...(props.output.modes !== undefined
-        ? {[props.output.modes]: gpuGraph.vector('uint32', {length: props.rowCount})}
-        : {}),
-      ...(props.output.entropy !== undefined
-        ? {[props.output.entropy]: gpuGraph.vector('float32', {length: props.rowCount})}
-        : {}),
-      ...(props.output.status !== undefined
-        ? {[props.output.status.overflow]: gpuGraph.vector('uint32', {length: 1})}
-        : {})
-    };
+    const operation = new GPUNeighborhoodSummaryOperation(props);
     super({
       id,
-      inputs: {
-        offsets: props.weights.offsets,
-        neighbors: props.weights.neighbors,
-        weights: props.weights.weights,
-        ...(props.weights.status?.overflow !== undefined
-          ? {weightsOverflow: props.weights.status.overflow}
-          : {}),
-        ...(props.weights.status?.candidateOverflow !== undefined
-          ? {weightsCandidateOverflow: props.weights.status.candidateOverflow}
-          : {}),
-        ...(props.weights.status?.iterationLimitReached !== undefined
-          ? {weightsIterationLimitReached: props.weights.status.iterationLimitReached}
-          : {}),
-        ...(props.weights.status?.converged !== undefined
-          ? {weightsConverged: props.weights.status.converged}
-          : {}),
-        ...(props.values !== undefined ? {values: props.values} : {}),
-        ...(props.categories !== undefined ? {categories: props.categories} : {}),
-        ...(props.mask !== undefined ? {mask: props.mask} : {})
-      },
-      outputs,
+      inputs: operation.inputs,
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const values = inputs['values'];
         const valuesFormat =

@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPU_GRID_COORDINATE_WGSL,
-  type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getExactFloat32ProductWGSL} from '../../analysis-core/kernels/exact-float32-product-wgsl';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
@@ -41,7 +38,7 @@ fn centerAtOrAboveEdge(numerator: u32, denominator: u32, edge: f32) -> bool {
 `;
 
 const TRANSFORMED_PATCH_OWNERSHIP_WGSL = /* wgsl */ `
-${GPU_GRID_COORDINATE_WGSL}
+${ANALYSIS_GRID_COORDINATE_WGSL}
 ${RECTANGULAR_GRID_COORDINATE_WGSL}
 
 fn centerAtOrAboveMappedEdge(

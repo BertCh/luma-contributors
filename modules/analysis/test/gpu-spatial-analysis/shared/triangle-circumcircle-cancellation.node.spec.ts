@@ -11,7 +11,7 @@
 // s = 8192: (-67084289.5, 67100671.5), radius 94883096.563; s = 2^23: (-70368719011841.5,
 // 70368735789055.5), radius 99516408656650.2.
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {EXACT_ORIENTATION_WGSL} from '../../../src/analysis-core/kernels/exact-orientation-wgsl';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';

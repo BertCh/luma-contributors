@@ -5,10 +5,10 @@
 import type {
   GPUCommandGraph,
   GPUCommandGraphNodeCondition,
-  GPUCommandNode,
-  GraphBufferUse,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferUse as GraphBufferUse,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,
@@ -222,6 +222,8 @@ export type AffineTransformNodeProps = {
   parameters?: GraphDataView<'float32'>;
   /** `6 * featureCount` rows of `[a, b, d, e, xoff, yoff]`. */
   featureTransforms?: GraphDataView<'float32'>;
+  /** Use the point itself when the center mode is selected for singleton points. */
+  usesPointCenter: boolean;
   /** Per-feature bounds; present when the `'center'` origin is compiled. */
   bounds?: GraphDataView<'float32x4'>;
   /** Per-feature centroids; present when the `'centroid'` origin is compiled. */
@@ -311,6 +313,7 @@ export function createAffineTransformNode<Parameters>(
   let translation = vec2<f32>(parameters[parametersOffset + 4u], parameters[parametersOffset + 5u]);
   var origin = vec2<f32>(parameters[parametersOffset + 6u], parameters[parametersOffset + 7u]);
   let originMode = u32(parameters[parametersOffset + 8u] + 0.5);
+  ${props.usesPointCenter ? 'if (originMode == 1u) { origin = point; }' : ''}
   ${
     props.bounds
       ? `if (originMode == 1u) {
@@ -365,7 +368,7 @@ ${getUpperBoundSource('findFeature', 'featureOffsets', 'FEATURE_OFFSET_COUNT')}`
 ${READ_POINT_SOURCE}`,
     body: /* wgsl */ `
   let point = readPoint(index);
-  var featureIndex = 0u;
+  var featureIndex = index;
   ${featureLookup}
   ${transform}
   outputPositions[outputPositionsOffset + 2u * index] = result.x;

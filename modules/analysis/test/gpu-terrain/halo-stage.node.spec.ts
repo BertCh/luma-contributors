@@ -4,7 +4,7 @@
 
 import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../src/raster-analysis/isolines/isobands-parameters';
 import {readFileSync} from 'node:fs';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createSourceFile, isClassDeclaration, ScriptTarget} from 'typescript';
 import {makeGPURasterMetadata} from '../../src/raster-analysis/raster-grid/index';

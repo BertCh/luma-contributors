@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type BindingDeclaration} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type BindingDeclaration} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
-  GraphVectorView,
-  validatePackedView,
-  type GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getGraphViewChunks,
   type GPUGraphPortDescriptor,
@@ -149,7 +149,7 @@ export function createRasterTimeSeriesKernelNode<Parameters>(
       RASTER_TIME_SERIES_DISPATCH_PARAMETER_WORD_COUNT - 1
     )
   );
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     props.invocationCount,
     workgroupSize,
@@ -179,7 +179,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(local_invocation
   props.bindings.forEach((binding, index) => {
     parameterValues[index + 1] = getViewElementOffset(binding.view);
   });
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources: props.bindings.map(binding => ({
       buffer: binding.view,
@@ -244,7 +245,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(local_invocation
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
 
 function getField(props: object, path: string): unknown {

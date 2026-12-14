@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {validateSpatialOutputViews} from '../../../src/gpu-spatial-analysis/spatial-clustering/spatial-output-validation';
 import {validateRegressionOutputDispatches} from '../../../src/gpu-spatial-analysis/spatial-regression/regression-output-dispatches';

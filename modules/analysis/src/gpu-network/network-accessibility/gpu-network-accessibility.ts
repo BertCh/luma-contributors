@@ -6,13 +6,13 @@ import {validateNetworkViewBindings, validateNetworkWritableViews} from '../netw
 
 import {
   createTransientView,
-  GPUTranspose,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUTranspose} from '@luma.gl/graph/gpu-primitives';
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,

@@ -7,14 +7,14 @@ import {snapshotLocationAllocationProps} from './location-allocation-constructio
 import {createFacilitySwapNodes, type FacilitySwapContext} from './facility-swap-phases';
 import {getFacilityCompactionLevelCounts} from './facility-selected-compaction';
 import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLDispatchGate,

@@ -8,12 +8,12 @@ import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-c
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createStatisticsKernelNode as createWGSLKernelNode} from '../spatial-weights/statistics-kernel-node';
 import {
@@ -293,7 +293,7 @@ export class GPUAssuncaoReisStandardization implements GPUCommandNodeProducer {
       }
     }
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       if (props.mask.length !== rows) {
         throw new Error(`${id} mask length must equal the events length`);
       }
@@ -309,7 +309,7 @@ export class GPUAssuncaoReisStandardization implements GPUCommandNodeProducer {
     }
     const invalidCount = output.status?.invalidCount;
     if (invalidCount) {
-      validatePackedUint32View(invalidCount, `${id} output.status.invalidCount`);
+      validateAnalysisIndexView(invalidCount, `${id} output.status.invalidCount`);
       validateCapacity(id, 'output.status.invalidCount length', invalidCount.length);
     }
     validateDisjointWritableViews(id, {

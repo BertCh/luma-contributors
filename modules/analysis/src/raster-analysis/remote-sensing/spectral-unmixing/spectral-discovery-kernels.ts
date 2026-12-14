@@ -5,8 +5,8 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {getDenseCholeskyWGSL} from '../../../analysis-core/kernels/dense-solve-wgsl';
 import {IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {

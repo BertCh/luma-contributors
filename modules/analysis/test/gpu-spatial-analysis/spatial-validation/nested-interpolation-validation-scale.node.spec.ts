@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView, getViewBindingRange} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, getViewBindingRange} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   getWGSLKernelNodeRecord,
@@ -118,6 +118,61 @@ it('keeps shader and pipeline counts constant as outer fold count grows', () => 
     }
   }
   expect(counts).toEqual([counts[0], counts[0], counts[0]]);
+});
+
+it('shares training data across candidates and only sends held-out positions to both fits', () => {
+  const fixture = createFixture(3);
+  try {
+    recordWGSLKernelNodes(fixture.graph);
+    const contributor = new GPUNestedInterpolationValidation({
+      ...fixture.props,
+      neighborCount: 2,
+      candidates: [
+        {mode: 'ordinary-kriging', covariance: {model: 'spherical', sill: 1, range: 1}},
+        {mode: 'rbf', kernel: 'gaussian', epsilon: 1},
+        {mode: 'rbf', kernel: 'gaussian', epsilon: 2}
+      ],
+      output: {...fixture.props.output, scores: fixture.view('float32', 18)}
+    });
+    const nodes = contributor.getCommandNodes(fixture.graph);
+    const masks = nodes.filter(node => /-split-\d+-mask$/.test(node.id));
+    expect(masks).toHaveLength(2 * (2 + 1));
+    const node = masks.find(candidate => candidate.id.endsWith('fold-0-split-1-mask'))!;
+    const record = getWGSLKernelNodeRecord(fixture.graph, node.id)!;
+    const queryBuffer = record.bindings.find(binding => binding.name === 'queries')!.view.buffer;
+    const fitQueries = nodes
+      .filter(candidate => /fold-0-candidate-\d+-split-1-fit/.test(candidate.id))
+      .flatMap(candidate => getWGSLKernelNodeRecord(fixture.graph, candidate.id)?.bindings ?? [])
+      .filter(binding => binding.name === 'supports' || binding.name === 'queries');
+    expect(fitQueries).toHaveLength(3);
+    for (const binding of fitQueries) expect(binding.view.buffer).toBe(queryBuffer);
+    const buffers: Record<string, Float32Array | Uint32Array> = {
+      parameters: Uint32Array.of(0, 0, 1, 0),
+      mask: Uint32Array.of(0, 1, 1, 1, 0, 0),
+      testing: Uint32Array.of(1, 0, 0, 0, 7, 0),
+      response: Float32Array.of(10, 11, 12),
+      positions: Float32Array.of(1, 2, 3, 4, 5, 6),
+      queries: new Float32Array(6),
+      observations: new Float32Array(12),
+      values: new Float32Array(3)
+    };
+    const bindings = Object.fromEntries(
+      record.bindings.map((binding, index) => [index, buffers[binding.name]])
+    );
+    new WgslExec(
+      new WgslParser().parse(record.source.replace(/^\s*_\s*=[^;]*;/gm, ''))
+    ).dispatchWorkgroups(
+      'main',
+      [...record.workgroups],
+      {0: bindings},
+      {constants: record.constants}
+    );
+    expect(Array.from(buffers['queries'])).toEqual([NaN, NaN, 3, 4, NaN, NaN]);
+    expect(Array.from(buffers['observations'])).toEqual([10, 0, 0, 1, 11, 0, 0, 0, 12, 0, 0, 0]);
+    expect(Array.from(buffers['values'])).toEqual([10, NaN, NaN]);
+  } finally {
+    fixture.device.destroy();
+  }
 });
 
 it('preflights nested candidate scratch before declaring any resources or subviews', () => {

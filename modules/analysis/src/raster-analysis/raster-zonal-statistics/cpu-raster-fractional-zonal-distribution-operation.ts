@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -416,7 +416,7 @@ export function computeRasterFractionalZonalDistributionOnCPU(
 }
 
 /** CPU twin without GPU tuple, probability or zone caps. */
-export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperation {
+export class CPURasterFractionalZonalDistributionOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterFractionalZonalDistributionOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -500,20 +500,20 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
       outputs: Object.fromEntries([
         ...Object.entries(packedOutput).map(([port, value]) => [
           value,
-          gpuGraph.vector(
-            port === 'validity' || port === 'status' || port === 'quantileValidity'
-              ? 'uint32'
-              : 'float32',
-            {
-              length:
-                props.zoneCount *
-                (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
-            }
-          )
+          {
+            type: 'vector',
+            format:
+              port === 'validity' || port === 'status' || port === 'quantileValidity'
+                ? 'uint32'
+                : 'float32',
+            length:
+              props.zoneCount *
+              (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
+          }
         ]),
         ...statusEntries.map(([, value]) => [
           value,
-          gpuGraph.vector('uint32', {length: props.zoneCount})
+          {type: 'vector', format: 'uint32', length: props.zoneCount}
         ])
       ]),
       execute({inputs}) {

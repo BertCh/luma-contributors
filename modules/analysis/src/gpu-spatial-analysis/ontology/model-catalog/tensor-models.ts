@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_FFT2D_MAX_DIMENSION, GPU_FFT2D_MIN_DIMENSION} from '@luma.gl/graph/gpu-core';
+import {
+  MAXIMUM_TRANSFORM_SIDE,
+  MINIMUM_TRANSFORM_SIDE
+} from '../../../analysis-core/kernels/analysis-spectral-limits';
 import {
   DENSE_NETWORK_MAXIMUM_LAYERS,
   DENSE_NETWORK_MAXIMUM_WIDTH
@@ -167,8 +170,8 @@ export const RASTER_TENSOR_MODELS = {
         'Lifting, pointwise, complex spectral and projection tensors. The optional reader decodes F32/F16 checkpoint tensors.'
     },
     shapeLimits: {
-      'grid.width': [GPU_FFT2D_MIN_DIMENSION, GPU_FFT2D_MAX_DIMENSION],
-      'grid.height': [GPU_FFT2D_MIN_DIMENSION, GPU_FFT2D_MAX_DIMENSION],
+      'grid.width': [MINIMUM_TRANSFORM_SIDE, MAXIMUM_TRANSFORM_SIDE],
+      'grid.height': [MINIMUM_TRANSFORM_SIDE, MAXIMUM_TRANSFORM_SIDE],
       inputChannelCount: [1, MAXIMUM_FOURIER_NEURAL_OPERATOR_CHANNEL_COUNT],
       hiddenChannelCount: [1, MAXIMUM_FOURIER_NEURAL_OPERATOR_CHANNEL_COUNT],
       outputChannelCount: [1, MAXIMUM_FOURIER_NEURAL_OPERATOR_CHANNEL_COUNT],

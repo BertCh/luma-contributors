@@ -3,8 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 export {createGeoParquetPointGeometryView, GPUGeoParquetTable} from './gpu-geoparquet-table';
-export {frameGeoParquetFile, routeGeoParquetFileUpload} from './geoparquet-file';
+export {
+  frameGeoParquetFile,
+  routeGeoParquetFileUpload,
+  scanGeoParquetRowGroups
+} from './geoparquet-file';
 export type {
+  GeoParquetScanOptions,
   GeoParquetFileFrame,
   GeoParquetFileOptions,
   GeoParquetFileRowGroup,

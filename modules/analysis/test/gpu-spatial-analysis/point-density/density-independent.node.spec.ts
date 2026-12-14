@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  GPUCommandGraph,
-  GPU_GRID_COORDINATE_WGSL
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../../src/analysis-core/kernels/analysis-grid';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUAdaptiveBandwidthKernelDensity} from '../../../src/gpu-spatial-analysis/point-density/gpu-adaptive-bandwidth-kernel-density';
 import {GPUSpaceTimeKernelDensity} from '../../../src/gpu-spatial-analysis/point-density/gpu-space-time-kernel-density';
@@ -99,7 +96,7 @@ it.each([
           times: createTransientView(graph, 'times', 'float32', 4)
         });
   const sources = getGPUCommandNodeKernelSources(density.getCommandNodes(graph));
-  expect(sources.some(kernel => kernel.source.includes(GPU_GRID_COORDINATE_WGSL))).toBe(true);
+  expect(sources.some(kernel => kernel.source.includes(ANALYSIS_GRID_COORDINATE_WGSL))).toBe(true);
   for (const kernel of sources)
     expect(() => new WgslReflect(kernel.source), kernel.id).not.toThrow();
   device.destroy();

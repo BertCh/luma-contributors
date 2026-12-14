@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphEntry} from '@luma.gl/graph/api';
 import {Buffer, Texture, type Device, type TextureFormat} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphBufferHandle,
-  type GraphDataView,
-  type GraphTextureHandle
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphTextureHandle as GraphTextureHandle
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import type {WGSLDeclaredBinding} from './kernel-audit-wgsl';
 
@@ -233,7 +234,8 @@ export function createKernelAuditContext(id: string): KernelAuditContext {
     }
   }
   const add = graph.add.bind(graph);
-  graph.add = node => measure('declaration', () => add(node));
+  (graph as {add(entry: GPUCommandGraphEntry): void}).add = node =>
+    measure('declaration', () => add(node));
   return context;
 }
 

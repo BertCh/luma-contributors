@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from './raster-band-utils';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {validateGPUStatusPort} from '../analysis-core/contracts/status';
 import {
@@ -14,10 +19,10 @@ import {
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -66,10 +71,23 @@ export class GPURasterSkeleton implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   private readonly roundCount: number;
 
-  constructor(props: GPURasterSkeletonProps) {
-    this.id = props.id ?? 'raster-skeleton';
+  constructor(inputProps: GPURasterSkeletonProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-skeleton', {
+      grid: snapshotRasterGrid,
+      input: true,
+      maximumIterations: true,
+      output: {
+        skeleton: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'iterationCount',
+            'converged',
+            'iterationLimitReached'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     validateRasterExpansionPorts(
       id,
       props,
@@ -309,8 +327,13 @@ export type GPURasterMedialAxisProps = {
 export class GPURasterMedialAxis implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURasterMedialAxisProps;
-  constructor(props: GPURasterMedialAxisProps) {
-    this.id = props.id ?? 'raster-medial-axis';
+  constructor(inputProps: GPURasterMedialAxisProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-medial-axis', {
+      grid: snapshotRasterGrid,
+      input: true,
+      output: {medialAxis: true, radius: true}
+    });
+    this.id = id;
     this.props = props;
     validateRasterExpansionPorts(this.id, props, {
       input: ['uint32'],

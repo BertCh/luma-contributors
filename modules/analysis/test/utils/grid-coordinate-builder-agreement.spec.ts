@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createGridBuilderAgreementFixture} from './grid-coordinate-builder-agreement-fixture';
 import {GRID_COORDINATE_CASES, WIDE_GRID_COORDINATE_CASES} from './grid-coordinate-bump-fixtures';

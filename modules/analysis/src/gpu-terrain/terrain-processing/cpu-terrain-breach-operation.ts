@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -263,7 +264,7 @@ function validateBreachOptions(id: string, options: CPUTerrainBreachOptions): nu
 }
 
 /** CPU breach twin; searches one pit at a time, without GPU scratch/binding limits. */
-export class CPUTerrainBreachOperation extends GPUCPUOperation {
+export class CPUTerrainBreachOperation extends CPUAnalysisOperation {
   constructor(inputProps: TerrainBreachOperationProps) {
     const {id, inputs, outputs, props} = getTerrainBreachOperationPorts(inputProps);
     const count = validateBreachOptions(id, props);
@@ -282,12 +283,7 @@ export class CPUTerrainBreachOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const pitCells = getCPUOperationUint32Rows(id, inputs, 'pitCells');
         validateViewLength(id, 'pitCells', pitCells, props.pitCount);

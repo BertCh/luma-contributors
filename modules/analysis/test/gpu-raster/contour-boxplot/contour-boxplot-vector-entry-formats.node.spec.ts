@@ -17,7 +17,7 @@ it('composes contour boxplot producers and vector recipes in both native entry d
     const contents = `
 export {GPUContourBoxplot, addContourBoxplotVectorRecipe} from './modules/analysis/src/raster-analysis/contour-boxplot/index.ts';
 export {NullDevice} from '@luma.gl/core/test-utils';
-export {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+export {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 export {contourGrid, contourOutput} from './modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-oracle.ts';
 export {createPolygonDestination} from './modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vector-oracle.ts';
 `;

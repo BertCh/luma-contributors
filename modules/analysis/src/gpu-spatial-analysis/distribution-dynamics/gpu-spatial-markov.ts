@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {GPUClassBreaks} from '../../dataframe-analysis/column-classification/gpu-class-breaks';
 import type {GPUClassBreaksMethod} from '../../dataframe-analysis/column-classification/class-breaks-parameters';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -229,7 +229,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       this.rowCount
     );
     validateSinglePackedView(props.values, ['float32'], `${id} values`);
-    validatePackedUint32View(props.classes, `${id} classes`);
+    validateAnalysisIndexView(props.classes, `${id} classes`);
     validateCapacity(id, 'periodCount', props.periodCount, 2);
     const lagIntervalClosure = props.lagIntervalClosure ?? 'left';
     validateRequirement(
@@ -241,7 +241,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       throw new Error(`${id} values and classes length must equal rowCount * periodCount`);
     }
     if (props.mask) {
-      validatePackedUint32View(props.mask, `${id} mask`);
+      validateAnalysisIndexView(props.mask, `${id} mask`);
       if (props.mask.length !== this.rowCount) {
         throw new Error(`${id} mask length must equal the weights row count`);
       }

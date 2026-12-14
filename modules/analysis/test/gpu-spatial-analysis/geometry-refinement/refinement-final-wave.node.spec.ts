@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  GPUCommandGraph,
-  type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GRID_HALF_UP_ROUNDING_WGSL} from '../../../src/gpu-spatial-analysis/geometry-edit/half-up-rounding';
 import {usePrecisionExecutorHooks} from './precision-executor-hooks';

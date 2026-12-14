@@ -6,10 +6,10 @@ import {afterEach, expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {Buffer, type Device} from '@luma.gl/core';
 import {
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUImageMultiviewDepth,
   GPUImageMultiviewDepthOperation,

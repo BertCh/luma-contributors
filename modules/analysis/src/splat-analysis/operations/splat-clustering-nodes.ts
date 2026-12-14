@@ -4,11 +4,10 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {fp64arithmetic} from '@luma.gl/shaders';
 import {
   GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT as PRODUCER_INCOMPLETE,

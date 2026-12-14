@@ -3,14 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   getViewBindingRange,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {GPURaster, type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUApproximationStatusPort} from '../../analysis-core/contracts/status';
 import {
@@ -33,6 +37,8 @@ import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wg
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -117,10 +123,25 @@ export class GPURasterContrastEqualization implements GPUCommandNodeProducer {
   readonly histogramLength: number;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPURasterContrastEqualizationProps) {
-    this.id = props.id ?? 'raster-contrast-equalization';
+  constructor(inputProps: GPURasterContrastEqualizationProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-contrast-equalization', {
+      grid: snapshotRasterGrid,
+      input: captureRasterBand,
+      mode: true,
+      reference: {grid: snapshotRasterGrid, input: captureRasterBand},
+      binCount: true,
+      tileWidth: true,
+      tileHeight: true,
+      parameters: true,
+      output: {
+        values: true,
+        validity: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['approximation'])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const matching = props.mode === 'match-histograms';
     validateRequirement(
       id,

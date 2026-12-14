@@ -17,12 +17,12 @@ import {
   createTransientView,
   type GPUCommandGraph,
   type GPUCommandGraphNodeCondition,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphBufferUse,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   getGPUGridIndexMaximumCellCount,
   getGraphViewChunks,
@@ -64,7 +64,7 @@ import {getRasterGridCorners} from '../spatial-interpolation/spatial-interpolati
 import {getRectangleScanWGSL} from '../spatial-interpolation/grid-neighbor-scan';
 import {createGridCellRowOrderNodes} from '../shared/grid-cell-row-order';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {
   getDensityDomainConstantsWGSL,
   getDensityNeighborBoundsWGSL,
@@ -1668,7 +1668,7 @@ export class GPUKernelDensity<
           invocationCount: positions.length,
           runtimeConstants: {ROW_START: splitPointScratch ? 0 : start},
           declarations: `${domainConstants}
-${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'diggle' ? kernel : undefined) : edgeCorrection === 'diggle' ? getWindowMassWGSL(kernel) : ''}`,
           body: `let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
   let bandwidth = ${bandwidthExpression};
@@ -1828,7 +1828,7 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
             invocationCount: this.cellCount,
             workgroupSize: 64,
             ...binned?.exactGate,
-            declarations: `${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}${getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'uniform' ? kernel : undefined)}`,
+            declarations: `${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}${getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'uniform' ? kernel : undefined)}`,
             body: `let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
   let gridEnd = vec2f(params[paramsOffset + 2u], params[paramsOffset + 3u]);
   let cellSize = (gridEnd - gridStart) / vec2f(${width}.0, ${height}.0);
@@ -1975,7 +1975,7 @@ const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SUPPORT_FACTOR: f32 = ${getWGSLFloatLiteral(supportRadiusFactor)};
 const MAXIMUM_SUPPORT_RADIUS: f32 = ${getWGSLFloatLiteral(KERNEL_DENSITY_EXACT_RADIUS_LIMIT)};
 ${domainConstants}
-${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 ${DENSITY_QUERY_ROUNDING_WGSL}
 ${ROUNDED_DIFFERENCE_WGSL}
 ${getKernelValueWGSL(kernel)}
@@ -2046,7 +2046,7 @@ ${edgeCorrection === 'none' ? '' : getWindowMassWGSL(kernel)}`,
           : []),
         {name: 'valuesOut', view: inputs.values, type: 'f32', access: 'read_write'}
       ],
-      declarations: `${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
+      declarations: `${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}
 ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 'uniform' ? kernel : undefined) : edgeCorrection === 'uniform' ? getWindowMassWGSL(kernel) : ''}`,
       body: `let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
   let gridEnd = vec2f(params[paramsOffset + 2u], params[paramsOffset + 3u]);

@@ -4,7 +4,7 @@
 
 import {Texture, type Buffer} from '@luma.gl/core';
 import {GPURasterTextureToBuffer} from '@luma.gl/graph/gpu-raster';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {decodeSavedLICSettings} from './saved-flow-parameters';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {it} from 'vitest';

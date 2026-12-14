@@ -6,10 +6,10 @@ import {addPreparedRecipe} from '../../gpu-spatial-analysis/recipes/prepared-rec
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   validateRequirement,
   validateSinglePackedView,

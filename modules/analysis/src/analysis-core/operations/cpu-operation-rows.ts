@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCPUVector, GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector, GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {validateRequirement} from '../kernels/gpu-contributor-utils';
 
 /** Inputs the published mixed executor passes to a `GPUCPUOperation` callback. */

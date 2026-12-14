@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Rigi contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {
   GPURasterBufferBand,
   GPURasterMetadata,

@@ -6,8 +6,8 @@ import {
   createTransientView,
   type GPUCommandGraph,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUContributorOperationViewGetter} from '../../src/analysis-core/operations/gpu-contributor-operation';
 
 /** Resolves operation ports to real graph views on the null device for constructor checks. */

@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import type {GPUNetworkVisibilityGraphCSRProps} from '@luma-contributors/analysis/gpu-network';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {addVisibilityGraphRecipe} from '@luma-contributors/analysis/gpu-network';
 import {

@@ -4,7 +4,11 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView, type GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPURasterBestAvailablePixel} from '../../../src/raster-analysis/raster-time-series/gpu-raster-best-available-pixel';
 import {GPURasterBFASTMonitor} from '../../../src/raster-analysis/raster-time-series/gpu-raster-bfast-monitor';

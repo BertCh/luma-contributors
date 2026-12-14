@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {log} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/index';
 import {getPointInPolygonContainmentContext} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';

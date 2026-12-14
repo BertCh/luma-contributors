@@ -9,7 +9,7 @@ import {
   getComparisonFloat32Key,
   getOrderedFloat32Key
 } from '../../../src/dataframe-analysis/column-classification/column-classification-shared';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 import {

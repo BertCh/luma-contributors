@@ -3,7 +3,7 @@
 
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   GPUFlowAggregation,
@@ -18,7 +18,7 @@ import {
   type NetworkFlowOperationProps
 } from '../../src/gpu-network/network-optimization/gpu-network-flow-operation';
 import {CPUNetworkFlowOperation} from '../../src/gpu-network/network-optimization/cpu-network-flow-operation';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {constructNetworkOperationContributor} from '../utils/network-operation-test-utils';
 import {
   createTerrainBranchingFlowNodes,

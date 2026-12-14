@@ -444,7 +444,7 @@ for (const maximumPower of [3, 4, 17]) {
 }
 
 // Execute the production search, independently of the reference scanner's endpoint logic.
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {

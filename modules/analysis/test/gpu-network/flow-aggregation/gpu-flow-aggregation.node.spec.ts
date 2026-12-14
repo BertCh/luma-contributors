@@ -4,7 +4,7 @@
 
 import {getResourceBuffer} from '../network-resource-buffers';
 import {Buffer, type ComputePass, type CommandEncoder} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getForbiddenFlowWGSLIdentifiers} from '../flow-aggregation/flow-wgsl-review';

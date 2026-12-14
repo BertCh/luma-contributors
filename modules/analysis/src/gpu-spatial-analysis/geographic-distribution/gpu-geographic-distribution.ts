@@ -29,12 +29,11 @@ import {
 } from './spatial-analysis-packed-kernel';
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLDispatchGate,
@@ -47,7 +46,7 @@ import {
   getSegmentSumDispatchShape,
   getSortKeyBits
 } from '../../analysis-core/kernels/sorted-segment-sums';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateMaximumCount,

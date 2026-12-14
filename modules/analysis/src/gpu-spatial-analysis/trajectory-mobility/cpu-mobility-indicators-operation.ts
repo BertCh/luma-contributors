@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {resolveGyrationCenter, type GyrationCenter} from './gyration-center';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -444,7 +445,7 @@ export function computeMobilityIndicatorsOnCPU(
 }
 
 /** CPU mobility twin; full sequence entropy replaces the GPU's bounded estimator. */
-export class CPUMobilityIndicatorsOperation extends GPUCPUOperation {
+export class CPUMobilityIndicatorsOperation extends CPUAnalysisOperation {
   constructor(props: MobilityIndicatorsOperationProps) {
     props = snapshotMobilityIndicatorsOperationProps(props);
     const id = props.id ?? 'mobility-indicators';
@@ -481,12 +482,7 @@ export class CPUMobilityIndicatorsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const timestamps =
           props.timestampFormat === 'uint32x2'

@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUBVH,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';

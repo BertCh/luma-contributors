@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getCoreDefaultBuffer} from '../contracts/network-topology';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {getGraphViewBufferIdentity, getGraphViewPhysicalBufferIdentity} from './buffer-identity';
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
@@ -35,16 +35,16 @@ export function validateGeometryReadWriteViews(
   reads: readonly (GraphDataView | undefined)[],
   writes: readonly (GraphDataView | undefined)[]
 ): void {
-  const physical = (view: GraphDataView) =>
-    view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
   const readBuffers = new Set(
-    reads.filter((view): view is GraphDataView => Boolean(view?.length)).map(physical)
+    reads
+      .filter((view): view is GraphDataView => Boolean(view?.length))
+      .map(getGraphViewPhysicalBufferIdentity)
   );
   for (const view of writes)
     if (view?.length)
       validateRequirement(
         id,
-        !readBuffers.has(physical(view)),
+        !readBuffers.has(getGraphViewPhysicalBufferIdentity(view)),
         'read-only and writable storage views in one dispatch must use separate physical buffers'
       );
 }
@@ -63,14 +63,13 @@ export function validateGeometryRetainedViews(
   retained: readonly GraphDataView[],
   writes: readonly (GraphDataView | undefined)[]
 ): void {
-  const physical = (view: GraphDataView) =>
-    view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
   for (const input of retained)
     for (const output of writes)
       if (output?.length && input.length) {
         validateRequirement(
           id,
-          physical(input) !== physical(output) ||
+          getGraphViewPhysicalBufferIdentity(input) !==
+            getGraphViewPhysicalBufferIdentity(output) ||
             input.byteOffset + input.length * input.rowByteLength <= output.byteOffset ||
             output.byteOffset + output.length * output.rowByteLength <= input.byteOffset,
           'writable outputs must not overlap retained input logical byte ranges'
@@ -86,12 +85,10 @@ export function resolveGeometryUint32StatusView(
   legacy: GraphDataView<'uint32'> | undefined
 ): GraphDataView<'uint32'> | undefined {
   if (canonical && legacy) {
-    const physical = (view: GraphDataView) =>
-      view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
     validateRequirement(
       id,
       canonical.format === legacy.format &&
-        physical(canonical) === physical(legacy) &&
+        getGraphViewBufferIdentity(canonical) === getGraphViewBufferIdentity(legacy) &&
         canonical.byteOffset === legacy.byteOffset &&
         canonical.length === legacy.length &&
         canonical.rowByteLength === legacy.rowByteLength,

@@ -4,10 +4,10 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import {snapshotCellConstruction} from '../../../src/gpu-spatial-analysis/cell-indexing/cell-construction-snapshot';

@@ -7,10 +7,10 @@ export async function checkPackedStatusDestinations(packageName = '@luma-contrib
   const {createRequire} = await import('node:module');
   const {Buffer} = await import('@luma.gl/core');
   const {NullDevice} = await import('@luma.gl/core/test-utils');
-  const {createTransientView, GPUCommandGraph} = await import('@luma.gl/graph/gpu-core');
-  const {GPUData} = await import('@luma.gl/graph/gpu-data');
+  const {createTransientView, GPUCommandGraph} = await import('@luma.gl/graph/api');
+  const {GPUData} = await import('@luma.gl/graph/api');
   const require = createRequire(import.meta.url);
-  const requiredGraph = require('@luma.gl/graph/gpu-core');
+  const requiredGraph = require('@luma.gl/graph/api');
   const spatialEntry = `${packageName}/gpu-spatial-analysis`;
   const {GPUTransitionDiagnostics} = require(spatialEntry);
   const importedSpatial = await import(spatialEntry);
@@ -29,7 +29,7 @@ export async function checkPackedStatusDestinations(packageName = '@luma-contrib
     const completeView = createTransientView(graph, 'complete', 'uint32', 1);
     const completeVector = graph.importGPUVector('complete-vector', {
       length: 1,
-      data: [new GPUData({buffer, format: 'uint32', length: 1, ownsBuffer: false})]
+      data: [new GPUData({buffer, format: 'uint32', length: 1, bufferOwnership: 'borrow'})]
     });
     const props = {id, counts, classCount: 2};
     assert.strictEqual(

@@ -6,9 +6,9 @@ import {
   createTransientView,
   getViewBindingRange,
   GPUCommandGraph,
-  GraphVectorView,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import {
   GPUGroupStatistics,

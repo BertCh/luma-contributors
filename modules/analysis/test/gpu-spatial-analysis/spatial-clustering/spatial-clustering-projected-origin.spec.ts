@@ -9,7 +9,7 @@
 // arithmetic is transcribed in test/analysis-core/point-neighbor-grid-unit-position.node.spec.ts.
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {

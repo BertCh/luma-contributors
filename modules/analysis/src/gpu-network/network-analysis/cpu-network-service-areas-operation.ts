@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -241,7 +242,7 @@ export function computeNetworkServiceAreasOnCPU(
 }
 
 /** CPU twin retaining explicit cost, label and tie budgets. */
-export class CPUNetworkServiceAreasOperation extends GPUCPUOperation {
+export class CPUNetworkServiceAreasOperation extends CPUAnalysisOperation {
   constructor(props: NetworkServiceAreasOperationProps) {
     props = snapshotNetworkServiceAreasOperationProps(props);
     const id = props.id ?? 'network-service-areas';
@@ -268,12 +269,7 @@ export class CPUNetworkServiceAreasOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const topology = {
           offsets: getCPUOperationUint32Rows(id, inputs, 'offsets'),

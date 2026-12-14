@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Bindings, type BindingsByGroup, type ComputePipeline} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Buffer, type Bindings, type BindingsByGroup, type ComputePipeline} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   getViewBinding,
-  type GPUComputeCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 
 /**
  * GPU-gates Louvain sort and reduction nodes through their public encode interface.

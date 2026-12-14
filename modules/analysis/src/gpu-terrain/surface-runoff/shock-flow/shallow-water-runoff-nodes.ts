@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUReductionOperation,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {type AnalysisReductionOperation} from '../../../analysis-core/kernels/analysis-port-types';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -153,7 +153,7 @@ export function getShallowWaterRunoffNodes<Parameters>(
   const reduce = (
     name: string,
     result: GraphDataView<'float32'>,
-    reduction: GPUReductionOperation,
+    reduction: AnalysisReductionOperation,
     gated = false
   ) => {
     const passes = new GPUReduction({

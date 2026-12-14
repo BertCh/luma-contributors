@@ -101,7 +101,7 @@ import {createOutputOracleFixture} from './output-oracle-test-utils';
 import {GPULocalFrameProjectionOperation} from '../../../src/gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection-operation';
 import {createGPULocalFrame} from '../../../src/analysis-core/contracts/local-frame';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/contracts/network-topology';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUS2CapCovering} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-cap-covering';
 import {
   recordWGSLKernelNodes,

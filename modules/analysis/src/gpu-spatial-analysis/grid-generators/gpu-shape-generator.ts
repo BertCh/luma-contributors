@@ -3,12 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -224,8 +228,19 @@ export class GPUShapeGenerator implements GPUCommandNodeProducer {
   /** Compile-time maximum segment count. */
   readonly maximumSegments: number;
 
-  constructor(props: GPUShapeGeneratorProps) {
-    const id = props.id ?? 'shape-generator';
+  constructor(inputProps: GPUShapeGeneratorProps) {
+    const {id, props} = captureContributorProps(inputProps, 'shape-generator', {
+      shape: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      ellipseSpacing: true,
+      maximumSegments: true,
+      centers: true,
+      radii: true,
+      bearings: true,
+      rotations: true,
+      parameters: true,
+      output: {positions: true, offsets: true, vertexCount: true}
+    });
     this.id = id;
     this.props = props;
     if (props.shape !== 'circle' && props.shape !== 'sector' && props.shape !== 'ellipse') {

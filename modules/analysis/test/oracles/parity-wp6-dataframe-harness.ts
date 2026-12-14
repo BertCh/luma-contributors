@@ -5,8 +5,13 @@
 /// <reference types="vite/client" />
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {GPURecordBatch, GPUTable} from '@luma.gl/graph/gpu-tables';
+import {
+  GPUData,
+  GPUVector,
+  type GPUGraphVectorView,
+  GPURecordBatch,
+  GPUTable
+} from '@luma.gl/graph/api';
 import {GPUDataFrame, column, literal, parameter} from '@luma.gl/graph/gpu-dataframe';
 import {decodeOracleFixture} from './oracle-fixture';
 import {compareParity} from './parity-wp6-compare';
@@ -103,7 +108,7 @@ export function createParityDataFrame(device: Device, scene: ParityDataFrameScen
       usage: Buffer.STORAGE | Buffer.VERTEX | Buffer.COPY_SRC | Buffer.COPY_DST,
       ...(values.length ? {data: values} : {})
     });
-    return new GPUData({buffer, format, length: values.length, ownsBuffer: true});
+    return new GPUData({buffer, format, length: values.length, bufferOwnership: 'adopt'});
   }
   const table = new GPUTable<ParityDataFrameSchema>({
     batches: batches.map((batch, batchIndex) => {
@@ -156,6 +161,7 @@ export function createParityDataFrame(device: Device, scene: ParityDataFrameScen
 
 export function createParityDataFrameQuery(frame: GPUDataFrame<ParityDataFrameSchema>) {
   return frame
+    .query()
     .withColumn('score', column('value').multiply(literal(2)).add(literal(0.5)), {
       format: 'float32'
     })
@@ -163,16 +169,16 @@ export function createParityDataFrameQuery(frame: GPUDataFrame<ParityDataFrameSc
 }
 
 export async function readDataFrameVector(
-  vector: GPUVector,
+  vector: GPUVector | GPUGraphVectorView,
   lengths?: number[]
 ): Promise<number[][]> {
   return Promise.all(
     vector.data.map(async (chunk, index) => {
       const length = lengths?.[index] ?? chunk.length;
       if (!length) return [];
-      const buffer = chunk.buffer instanceof Buffer ? chunk.buffer : chunk.buffer.buffer;
-      const byteOffset = chunk.byteOffset;
-      const bytes = await buffer.readAsync(byteOffset, length * 4);
+      const buffer = 'readAsync' in chunk.buffer ? chunk.buffer : chunk.buffer.defaultBuffer;
+      if (!buffer) throw new Error('Parity readback requires persistent storage');
+      const bytes = await buffer.readAsync(chunk.byteOffset, length * 4);
       return Array.from(
         chunk.format === 'float32'
           ? new Float32Array(bytes.buffer, bytes.byteOffset, length)
@@ -187,7 +193,11 @@ export async function compareDataFrameSelection(
   scene: ParityDataFrameScene,
   frameIndex: number,
   encoding: number,
-  compiled: {selectionMask: GPUVector; selectedCounts: GPUVector; rowIndices: GPUVector}
+  compiled: {
+    selectionMask: GPUVector | GPUGraphVectorView<'uint32'>;
+    selectedCounts: GPUVector | GPUGraphVectorView<'uint32'>;
+    rowIndices: GPUVector | GPUGraphVectorView<'uint32'>;
+  }
 ): Promise<void> {
   const batches = getDataFrameBatches(scene);
   const counts = (await readDataFrameVector(compiled.selectedCounts)).flat();

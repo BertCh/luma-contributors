@@ -16,11 +16,13 @@ export function computePointCloudVoxelMeans(
     positions.length % 3 === 0,
     'positions must contain complete XYZ triples'
   );
+  const cellSize = Math.fround(voxelSize);
   validateRequirement(
     identifier,
-    Math.fround(voxelSize) > 0 && Number.isFinite(Math.fround(voxelSize)),
+    cellSize > 0 && Number.isFinite(cellSize),
     'voxelSize must be positive and finite in float32'
   );
+  const gridOrigin = [Math.fround(origin[0]), Math.fround(origin[1]), Math.fround(origin[2])];
   for (let axis = 0; axis < 3; axis++) {
     validateRequirement(
       identifier,
@@ -29,7 +31,7 @@ export function computePointCloudVoxelMeans(
     );
     validateRequirement(
       identifier,
-      Number.isFinite(Math.fround(origin[axis])),
+      Number.isFinite(gridOrigin[axis]),
       `origin[${axis}] must be finite in float32`
     );
   }
@@ -41,21 +43,20 @@ export function computePointCloudVoxelMeans(
   );
   const means = new Float64Array(voxelCount * 3);
   const counts = new Uint32Array(voxelCount);
-  for (let row = 0; row < positions.length / 3; row++) {
-    const position = positions.subarray(row * 3, row * 3 + 3);
-    const cell = Array.from(position, (value, axis) =>
-      Math.floor(
-        Math.fround(Math.fround(value - Math.fround(origin[axis])) / Math.fround(voxelSize))
-      )
-    );
-    if (
-      !cell.every((value, axis) => Number.isFinite(value) && value >= 0 && value < gridSize[axis])
-    )
+  // Round both subtraction and division as in the GPU grid calculation.
+  const cellIndex = (value: number, offset: number) =>
+    Math.floor(Math.fround(Math.fround(value - offset) / cellSize));
+  const [width, height, depth] = gridSize;
+  for (let offset = 0; offset < positions.length; offset += 3) {
+    const column = cellIndex(positions[offset], gridOrigin[0]);
+    const row = cellIndex(positions[offset + 1], gridOrigin[1]);
+    const layer = cellIndex(positions[offset + 2], gridOrigin[2]);
+    if (!(column >= 0 && column < width && row >= 0 && row < height && layer >= 0 && layer < depth))
       continue;
-    const voxel = (cell[2] * gridSize[1] + cell[1]) * gridSize[0] + cell[0];
+    const voxel = (layer * height + row) * width + column;
     const count = ++counts[voxel];
     for (let axis = 0; axis < 3; axis++)
-      means[voxel * 3 + axis] += (position[axis] - means[voxel * 3 + axis]) / count;
+      means[voxel * 3 + axis] += (positions[offset + axis] - means[voxel * 3 + axis]) / count;
   }
-  return Float32Array.from(means);
+  return new Float32Array(means);
 }

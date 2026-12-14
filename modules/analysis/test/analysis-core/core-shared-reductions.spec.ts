@@ -167,3 +167,45 @@ it('LUMA-115 public and local trees preserve empty groups, prefixes, tails and g
     test.destroy();
   }
 });
+
+it.each([
+  'min',
+  'max'
+] as const)('segmented %s preserves active offsets, empty groups and output tails', async reduction => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const test = createFittingTestGraph(device);
+  try {
+    const values = Array<number>(257).fill(3);
+    values[256] = 9;
+    const input = test.floats('values', [...values, -5, -2], 1);
+    const segmentOffsets = test.uints('offsets', [0, 257, 257, 259, 0xffffffff], 1);
+    const outputs = ['public', 'local'].map(name => test.floats(name, [77, 77, 77, 88], 1));
+    test.graph.add({
+      getCommandNodes: graph =>
+        outputs.map((output, index) =>
+          createSegmentSumNode(graph, {
+            id: index === 0 ? 'public' : 'local',
+            operation: 'ParityExtrema',
+            reduction,
+            segmentCount: 3,
+            input,
+            segmentOffsets,
+            output,
+            ...(index === 1 ? {extraResources: []} : {})
+          })
+        )
+    });
+    test.run();
+    for (const output of outputs) {
+      expect(await test.readFloatStorage(output)).toEqual([
+        12345,
+        ...(reduction === 'min' ? [3, 0, -5] : [9, 0, -2]),
+        88,
+        12345
+      ]);
+    }
+  } finally {
+    test.destroy();
+  }
+});

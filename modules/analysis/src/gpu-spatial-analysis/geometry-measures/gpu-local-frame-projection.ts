@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureGraphCommandNodes} from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {GPUFloat32Positions, GPUGeospatialPositions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions, GPUGeospatialPositions} from '@luma.gl/graph/gpu-geospatial';
 import {GPUProjection, type GPUProjectionValidity} from '@luma.gl/graph/gpu-project';
 import {compileProjectionPlan} from '@luma.gl/graph/gpu-project';
 import type {ProjectionBounds, ProjectionPlan} from '@luma.gl/graph/gpu-project';

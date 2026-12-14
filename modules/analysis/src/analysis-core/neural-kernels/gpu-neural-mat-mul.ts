@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
-import {GPUMatMul, type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {GPUMatMul} from '@luma.gl/graph/gpu-primitives';
+import {type GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../kernels/construction-snapshot';
 import {validateCapacity, validateRequirement} from '../kernels/gpu-contributor-utils';
 import {

@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  GPU_FFT2D_MAX_DIMENSION,
-  GPU_FFT2D_MIN_DIMENSION,
-  makeGPUFFT2DStats
-} from '@luma.gl/graph/gpu-core';
+  MAXIMUM_TRANSFORM_SIDE,
+  MINIMUM_TRANSFORM_SIDE
+} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -64,7 +64,10 @@ export type FourierNeuralOperatorWeights<Values> = {
   projection: FourierNeuralOperatorAffineWeights<Values>;
 };
 
-export function planFourierNeuralOperator(id: string, shape: FourierNeuralOperatorShape) {
+export function planFourierNeuralOperator(
+  id: string,
+  shape: FourierNeuralOperatorShape
+): FourierNeuralOperatorPlan {
   const {grid, inputChannelCount, hiddenChannelCount, outputChannelCount, layers} =
     captureConstructionFields(shape, [
       'grid',
@@ -79,7 +82,7 @@ export function planFourierNeuralOperator(id: string, shape: FourierNeuralOperat
     ['grid.width', width],
     ['grid.height', height]
   ] as const) {
-    validatePowerOfTwo(id, name, dimension, GPU_FFT2D_MIN_DIMENSION, GPU_FFT2D_MAX_DIMENSION);
+    validatePowerOfTwo(id, name, dimension, MINIMUM_TRANSFORM_SIDE, MAXIMUM_TRANSFORM_SIDE);
   }
   for (const [name, count] of [
     ['inputChannelCount', inputChannelCount],
@@ -158,7 +161,22 @@ export function planFourierNeuralOperator(id: string, shape: FourierNeuralOperat
   };
 }
 
-export type FourierNeuralOperatorPlan = ReturnType<typeof planFourierNeuralOperator>;
+export type FourierNeuralOperatorPlan = FourierNeuralOperatorShape['grid'] &
+  Omit<FourierNeuralOperatorShape, 'grid' | 'layers'> & {
+    cellCount: number;
+    hiddenLength: number;
+    inputLength: number;
+    outputLength: number;
+    transformStatistics: ReturnType<typeof makeGPUFFT2DStats>;
+    layers: {
+      modeCountX: number;
+      modeCountY: number;
+      negativeRowModeCount: number;
+      retainedRowModeCount: number;
+      spectralWeightCount: number;
+      activationWGSL: string;
+    }[];
+  };
 
 /**
  * Decodes caller-provided F32, F16 or BF16 checkpoint tensors into upload-ready float32 arrays.

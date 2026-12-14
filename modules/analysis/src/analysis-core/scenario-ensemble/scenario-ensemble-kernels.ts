@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {GPUData} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
 import {getGPUEnsembleFoldStateLengths} from '../ensemble-fold/ensemble-fold-parameters';
 import {GPUEnsembleFold} from '../ensemble-fold/gpu-ensemble-fold';
 import {COUNTER_RANDOM_STREAM_WGSL} from '../counter-random-stream/counter-random-stream-kernels';
@@ -43,7 +43,7 @@ export function importScenarioEnsembleView<
 ): GraphDataView<Format> {
   return graph.importGPUData<Format>(
     name,
-    new GPUData<Format>({buffer, format, length, ownsBuffer: false})
+    new GPUData<Format>({buffer, format, length, bufferOwnership: 'borrow'})
   );
 }
 
@@ -147,35 +147,34 @@ export function getScenarioEnsembleSummaryNodes<Parameters>(
           destination: laneValidity
         });
       }
-      nodes.push(
-        createGPUCopyCommandNode<Parameters>({
-          id: `${laneId}-stage`,
-          resources: copies.flatMap(({source, destination}) => [
-            {buffer: source, usage: 'copy-source' as const},
-            {buffer: destination, usage: 'copy-destination' as const}
-          ]),
-          workload: {
-            operation: 'GPUScenarioEnsemble',
-            commandCount: copies.length,
-            maximumInvocationCount: 0,
-            readByteLength: laneByteLength * copies.length,
-            writeByteLength: laneByteLength * copies.length
-          },
-          compile: () => ({
-            encode: ({commandEncoder, getBuffer}) => {
-              for (const {source, destination} of copies) {
-                commandEncoder.copyBufferToBuffer({
-                  sourceBuffer: getBuffer(source),
-                  sourceOffset: source.byteOffset,
-                  destinationBuffer: getBuffer(destination),
-                  destinationOffset: destination.byteOffset,
-                  size: laneByteLength
-                });
-              }
+      nodes.push({
+        type: 'copy',
+        id: `${laneId}-stage`,
+        resources: copies.flatMap(({source, destination}) => [
+          {buffer: source, usage: 'copy-source' as const},
+          {buffer: destination, usage: 'copy-destination' as const}
+        ]),
+        workload: {
+          operation: 'GPUScenarioEnsemble',
+          commandCount: copies.length,
+          maximumInvocationCount: 0,
+          readByteLength: laneByteLength * copies.length,
+          writeByteLength: laneByteLength * copies.length
+        },
+        compile: () => ({
+          encode: ({commandEncoder, getBuffer}) => {
+            for (const {source, destination} of copies) {
+              commandEncoder.copyBufferToBuffer({
+                sourceBuffer: getBuffer(source),
+                sourceOffset: source.byteOffset,
+                destinationBuffer: getBuffer(destination),
+                destinationOffset: destination.byteOffset,
+                size: laneByteLength
+              });
             }
-          })
+          }
         })
-      );
+      } satisfies GPUCommandGraphCopyNode<Parameters>);
       nodes.push(
         ...new GPUEnsembleFold({
           id: laneId,

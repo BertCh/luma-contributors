@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {DataType, Vector, type Decimal} from 'apache-arrow';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -202,7 +202,7 @@ export function makeDecimal128WordVectors(
         new GPUData({
           format: 'uint32x4',
           length: chunk.length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: wordBuffer
         })
       );
@@ -221,7 +221,7 @@ export function makeDecimal128WordVectors(
         new GPUData({
           format: 'uint32',
           length: chunk.length,
-          ownsBuffer: true,
+          bufferOwnership: 'adopt',
           buffer: validityBuffer
         })
       );

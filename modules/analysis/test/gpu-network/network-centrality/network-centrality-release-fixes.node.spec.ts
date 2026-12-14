@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {expect, it, type MockInstance, vi} from 'vitest';
 import {GPUNetworkCentrality} from '../../../src/gpu-network/network-centrality/gpu-network-centrality';
 import {

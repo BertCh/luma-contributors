@@ -4,7 +4,11 @@
 
 import {createRequire} from 'node:module';
 import {Buffer, Texture} from '@luma.gl/core';
-import {GPUCommandGraph, GraphTextureView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphTextureView as GraphTextureView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import type {GPURasterTextureBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
@@ -390,8 +394,8 @@ it.each([
   'explicit',
   'implicit-jacobi'
 ] as const)('declares %s diffusion with textures from the CommonJS graph entry', method => {
-  const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = createRequire(import.meta.url)(
-    '@luma.gl/graph/gpu-core'
+  const requiredGraph: typeof import('@luma.gl/graph/api') = createRequire(import.meta.url)(
+    '@luma.gl/graph/api'
   );
   const {device, graph, props} = setup(3, 3, requiredGraph.GPUCommandGraph);
   try {
@@ -413,7 +417,7 @@ it.each([
     });
     const diffusivity = textureBand(graph, 'diffusivity');
     const source = textureBand(graph, 'source');
-    expect(source.storage.view).toBeInstanceOf(requiredGraph.GraphTextureView);
+    expect(source.storage.view).toBeInstanceOf(requiredGraph.GPUGraphTextureView);
     expect(source.storage.view).not.toBeInstanceOf(GraphTextureView);
 
     const options = {...props, method, maximumIterations: 0, diffusivity};

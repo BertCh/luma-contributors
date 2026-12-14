@@ -56,3 +56,4 @@ export {computeGeodesicPairsOnCPU, CPUGeodesicPairsOperation} from './cpu-geodes
 export type {CPUGeodesicPairsInput, CPUGeodesicPairsResult} from './cpu-geodesic-pairs-operation';
 export {GPUGeodesicPairsOperation} from './gpu-geodesic-pairs-operation';
 export type {GeodesicPairsOperationProps} from './gpu-geodesic-pairs-operation';
+export {gpuGreatCircleDestination, gpuGreatCirclePairs} from './gpu-great-circle-pairs';

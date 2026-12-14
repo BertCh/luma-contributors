@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GraphDataView,
-  GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';

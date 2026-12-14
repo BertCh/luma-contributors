@@ -7,7 +7,8 @@
 
 import {resolvePointToCellPrecision, S2_POINT_INDEX_BOUNDARY_TOLERANCE} from './cell-precision';
 import {resolveCellLongitudePolicy, wrapCellLongitudeDegrees} from './cell-longitude-policy';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -132,7 +133,7 @@ export function computePointToCellOnCPU(
 }
 
 /** CPU twin with the same vector ports and packed keys as GPUPointToCellOperation. */
-export class CPUPointToCellOperation extends GPUCPUOperation {
+export class CPUPointToCellOperation extends CPUAnalysisOperation {
   constructor(inputProps: PointToCellOperationProps) {
     const props = snapshotPointToCellOperationProps(inputProps);
     const unresolvedCount = props.output.status?.unresolvedCount;
@@ -143,12 +144,7 @@ export class CPUPointToCellOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

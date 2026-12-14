@@ -4,7 +4,7 @@
 
 /// <reference types="vite/client" />
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import type {RasterRunLayer, RunBuffer} from '../../../../../website/src/gpu/runs/define-run';
 import neuralFieldRun from '../../../../../website/src/gpu/runs/entries/raster-bands-indices/raster-neural-field';

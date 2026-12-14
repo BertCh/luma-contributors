@@ -5,11 +5,11 @@
 import type {
   GPUCommandGraph,
   GPUCommandGraphNodeCondition,
-  GPUCommandNode,
-  GraphBufferUse,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferUse as GraphBufferUse,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding,

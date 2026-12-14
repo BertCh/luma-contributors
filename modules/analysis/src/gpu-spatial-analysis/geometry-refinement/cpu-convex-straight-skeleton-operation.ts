@@ -4,7 +4,8 @@
 
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   validateCapacity,
@@ -302,7 +303,7 @@ export function computeConvexStraightSkeletonOnCPU(
 }
 
 /** CPU twin: explicit iteration budgets bind; maximumVertices retains its layout role. */
-export class CPUConvexStraightSkeletonOperation extends GPUCPUOperation {
+export class CPUConvexStraightSkeletonOperation extends CPUAnalysisOperation {
   constructor(props: ConvexStraightSkeletonOperationProps) {
     props = snapshotRefinementOperationProps(props, 'convex');
     const id = props.id ?? 'convex-straight-skeleton';
@@ -318,12 +319,7 @@ export class CPUConvexStraightSkeletonOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const ringOffsets = getCPUOperationUint32Rows(id, inputs, 'ringOffsets');
         if (ringOffsets.length !== props.polygonCount + 1)

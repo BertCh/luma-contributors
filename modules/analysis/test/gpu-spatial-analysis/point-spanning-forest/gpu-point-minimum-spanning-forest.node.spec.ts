@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  type GraphDataView,
-  GPUCommandGraph,
-  GPUGridIndex
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  GPUCommandGraph
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   findNonFiniteBitcasts,

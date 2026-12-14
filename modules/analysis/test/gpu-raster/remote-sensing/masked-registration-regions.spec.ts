@@ -6,7 +6,7 @@ import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/in
 
 import {expect, it} from 'vitest';
 import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createInputBuffer,
   createOutputBuffer,

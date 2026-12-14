@@ -11,7 +11,7 @@
 // not reached and the code is unchanged; this spec pins that.
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUSphericalPolygonContains} from '../../../src/gpu-spatial-analysis/global-coordinates/gpu-spherical-polygon-contains';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

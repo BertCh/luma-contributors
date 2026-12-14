@@ -3,13 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, vi} from 'vitest';
 import {
   GPUParameterBuffer,
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPULineGeometryOutput} from '../../../src/gpu-spatial-analysis/line-segmentize/line-segmentize-types';
 import {
   createInputBuffer,

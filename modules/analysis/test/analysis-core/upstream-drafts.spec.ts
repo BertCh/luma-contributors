@@ -2,12 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {
-  GPUCommandGraph,
-  GPUHistogram,
-  GPUGridIndex,
-  GPUGridIndexQuery
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
+import {GPUGridIndex, GPUPointSpatialQuery} from '@luma.gl/graph/gpu-geospatial';
 import {
   GPUGraphAlgorithmsBreadthFirstSearch,
   GPUGraphAlgorithmsConnectedComponents
@@ -168,16 +165,17 @@ it.each([
     const count = test.uints('candidate-count', [0xdeadbeef]);
     const overflow = test.uints('candidate-overflow', [0xdeadbeef]);
     test.graph.add(index);
-    test.graph.add(
-      new GPUGridIndexQuery({
-        index,
-        kind: 'bounds',
-        query: test.floats('query', [fixture.query, 0.5, fixture.query, 0.5]),
-        output,
-        count,
-        overflow
-      })
-    );
+    new GPUPointSpatialQuery({
+      positions,
+      index: {
+        ...index,
+        cellOffsets: index.cellOffsets as typeof objectIds,
+        rowIndices: objectIds
+      },
+      kind: 'bounds',
+      query: test.floats('query', [fixture.query, 0.5, fixture.query, 0.5]),
+      output: {ids: output, count, overflow}
+    }).addToGraph(test.graph);
     test.run();
     const actual = {
       indexCount: await test.readUints(indexCount),

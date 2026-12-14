@@ -3,9 +3,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {CLEARANCE_DISTANCE_WGSL} from './clearance-distance-wgsl';

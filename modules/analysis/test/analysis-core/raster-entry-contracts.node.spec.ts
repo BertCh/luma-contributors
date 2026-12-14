@@ -12,7 +12,7 @@ import typescript, {
   SyntaxKind
 } from 'typescript';
 import {expect, expectTypeOf, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import * as pointcloud from '@luma-contributors/analysis/pointcloud-analysis';
 import type {GPUNetworkIsochronesOutput} from '@luma-contributors/analysis/gpu-network';
 import type {GPUSpatialScanStatisticOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';

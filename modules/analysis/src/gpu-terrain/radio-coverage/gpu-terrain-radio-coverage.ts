@@ -19,11 +19,11 @@ import {
 } from '@luma-contributors/analysis/analysis-core';
 import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView,
-  GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {GPURaster, type GPURasterBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {

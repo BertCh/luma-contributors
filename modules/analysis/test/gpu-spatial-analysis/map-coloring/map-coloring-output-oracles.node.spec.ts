@@ -4,7 +4,7 @@
 import {expect, it} from 'vitest';
 import {computeMapColoringOnCPU} from '../../../src/gpu-spatial-analysis/map-coloring/cpu-map-coloring-operation';
 import {CPUMapColoringOperation} from '../../../src/gpu-spatial-analysis/map-coloring/cpu-map-coloring-operation';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {
   GPUMapColoringOperation,
   type MapColoringOperationProps

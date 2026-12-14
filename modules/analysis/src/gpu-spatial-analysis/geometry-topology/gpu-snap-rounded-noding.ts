@@ -11,15 +11,15 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -237,12 +237,12 @@ export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
       throw new Error(`${id} lines must be linestring geometry`);
     }
     validateSinglePackedView(lines.positions, ['float32x2'], `${id} lines.positions`);
-    validatePackedUint32View(lines.lineOffsets, `${id} lines.lineOffsets`);
+    validateAnalysisIndexView(lines.lineOffsets, `${id} lines.lineOffsets`);
     if (lines.lineOffsets.length < 2 || lines.positions.length < 1) {
       throw new Error(`${id} lines require at least one line and one vertex`);
     }
     if (lines.sourceIds) {
-      validatePackedUint32View(lines.sourceIds, `${id} lines.sourceIds`);
+      validateAnalysisIndexView(lines.sourceIds, `${id} lines.sourceIds`);
     }
     if (!Number.isFinite(props.gridSize) || !(props.gridSize > 0) || props.gridSize > 2 ** 127) {
       throw new Error(`${id} gridSize must be finite and positive`);
@@ -271,7 +271,7 @@ export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
       ['sourceRingIds', output.sourceRingIds],
       ['sourceEdgeIds', output.sourceEdgeIds]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.${name}`);
+      validateAnalysisIndexView(view, `${id} output.${name}`);
       if (view.length !== capacity) {
         throw new Error(`${id} output.${name} length must equal output.endpoints length`);
       }
@@ -287,7 +287,7 @@ export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
     }
     for (const [name, view] of Object.entries(output.status)) {
       if (view) {
-        validatePackedUint32View(view, `${id} output.status.${name}`);
+        validateAnalysisIndexView(view, `${id} output.status.${name}`);
         if (view.length < 1) {
           throw new Error(`${id} output.status.${name} must contain one row`);
         }

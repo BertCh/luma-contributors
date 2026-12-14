@@ -3,7 +3,7 @@
 
 import {readFileSync} from 'node:fs';
 import {GPUCubeLayoutTranspose} from '../../../src/dataframe-analysis/cube-layout/gpu-cube-layout-transpose';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPURasterTemporalResample,

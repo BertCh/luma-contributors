@@ -3,7 +3,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {expect, it, onTestFinished} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUContributorOperation} from '../../src/analysis-core/operations/gpu-contributor-operation';
 import {constructNetworkOperationContributor} from './network-operation-test-utils';
 

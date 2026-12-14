@@ -13,7 +13,7 @@ import type {
   GPUCellCompaction,
   GPUCellSetOutline
 } from '../../../src/gpu-spatial-analysis';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 
 it('W5-06 explains column-dependent feasibility, limits and retained-input sizing', () => {
   const guide = readGuide('operators-cells');

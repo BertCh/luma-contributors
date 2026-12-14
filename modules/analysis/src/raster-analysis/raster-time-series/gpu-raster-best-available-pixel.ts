@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {
-  GraphDataView,
-  GraphVectorView,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView,
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createRasterTimeSeriesKernelNode,
   planRasterTimeSeriesChunks,

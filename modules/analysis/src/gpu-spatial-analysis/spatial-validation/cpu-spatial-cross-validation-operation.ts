@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   isWithinValidationRadiusOnCPU,
   isWithinValidationNeighborOnCPU
@@ -714,7 +715,7 @@ export function computeSpatialCrossValidationOnCPU(
  * each cap at 4,294,967,295 entries.
  * The explicit iteration budget still applies to environmental clustering.
  */
-export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
+export class CPUSpatialCrossValidationOperation extends CPUAnalysisOperation {
   constructor(props: SpatialCrossValidationOperationProps) {
     props = snapshotSpatialCrossValidationProps(props);
     const id = props.id ?? 'spatial-cross-validation';
@@ -737,12 +738,7 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: ports.inputs,
-      outputs: Object.fromEntries(
-        Object.values(ports.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(ports.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

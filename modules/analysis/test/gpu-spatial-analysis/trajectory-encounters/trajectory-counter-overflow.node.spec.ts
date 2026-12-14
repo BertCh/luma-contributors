@@ -6,7 +6,7 @@ import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   createNullWebGPUDevice,

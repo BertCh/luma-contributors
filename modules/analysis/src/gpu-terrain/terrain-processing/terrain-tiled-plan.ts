@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
+import type {Device} from '@luma.gl/core/api';
 import {getTerrainBranchingFlowCommandNodeCount} from './terrain-branching-flow-budget';
 import {
   validateCapacity,

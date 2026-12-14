@@ -2,19 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPU_GRID_COORDINATE_WGSL,
-  getViewBindingRange,
-  getBoundedDispatchLayout
-} from '@luma.gl/graph/gpu-core';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
+import {getViewBindingRange} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import type {
   GPUCommandGraph,
   GPUCommandGraphGPUIndirectCondition,
-  GPUCommandNode,
-  GPUComputeCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {getGraphViewChunks} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getSegmentTreeSumWGSL,
@@ -49,7 +47,7 @@ function createFlowChunkNode<Parameters>(
     chunkLength: number;
   }
 ): GPUCommandNode<Parameters> {
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     OPERATION,
     props.chunkLength,
     FLOW_CHUNK_WORKGROUP_SIZE,
@@ -195,7 +193,7 @@ const ROWS: u32 = ${props.gridSize[1]}u;
 const NO_ZONE: u32 = 0xffffffffu;
 ${IS_FINITE_VALUE_WGSL}
 ${props.kind === 'hexagon' ? GPU_POINT_DENSITY_HEXAGON_WGSL : ''}
-${GPU_GRID_COORDINATE_WGSL}
+${ANALYSIS_GRID_COORDINATE_WGSL}
 ${props.kind === 'grid' ? RECTANGULAR_GRID_COORDINATE_WGSL : ''}`,
     body: `${boundsSource}
   ${

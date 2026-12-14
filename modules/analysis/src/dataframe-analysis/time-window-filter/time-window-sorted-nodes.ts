@@ -6,7 +6,11 @@ import {
   getSortedTimeRangeMaximumSearchSteps,
   SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS
 } from '../temporal-reduction/sorted-range-bounds';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding

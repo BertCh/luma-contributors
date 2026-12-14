@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUSort,
-  GPUUint32Gather,
-  type GPUSortAlgorithm,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort, GPUUint32Gather, type GPUSortAlgorithm} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from './wgsl-kernel-nodes';
 import {validateCapacity, validateRequirement} from './gpu-contributor-utils';
 

@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUGather, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getSortedSegmentSumNodes} from '../../src/analysis-core/kernels/sorted-segment-sums';

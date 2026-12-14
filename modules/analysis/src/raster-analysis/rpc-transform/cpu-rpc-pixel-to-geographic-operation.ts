@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -148,7 +148,7 @@ function invertRPCPixelRows(
 }
 
 /** Named mixed-graph adapter for the CPU fixed-height inverse camera transform. */
-export class CPURPCPixelToGeographicOperation extends GPUCPUOperation {
+export class CPURPCPixelToGeographicOperation extends CPUAnalysisOperation {
   constructor(inputProps: CPURPCPixelToGeographicOperationProps) {
     const props = captureConstructionFields(inputProps, [
       'id',
@@ -216,14 +216,14 @@ export class CPURPCPixelToGeographicOperation extends GPUCPUOperation {
       id,
       inputs: {lineSample, ellipsoidalHeights},
       outputs: {
-        [output.ground]: gpuGraph.vector('float32x3', rowShape),
-        [output.reprojectionResidual]: gpuGraph.vector('float32', rowShape),
-        [output.validity]: gpuGraph.vector('uint32', rowShape),
-        [status.iterationCount]: gpuGraph.vector('uint32', rowShape),
-        [status.converged]: gpuGraph.vector('uint32', rowShape),
-        [status.iterationLimitReached]: gpuGraph.vector('uint32', rowShape),
-        [status.singularJacobian]: gpuGraph.vector('uint32', rowShape),
-        [status.stalled]: gpuGraph.vector('uint32', rowShape)
+        [output.ground]: {type: 'vector', format: 'float32x3', ...rowShape},
+        [output.reprojectionResidual]: {type: 'vector', format: 'float32', ...rowShape},
+        [output.validity]: {type: 'vector', format: 'uint32', ...rowShape},
+        [status.iterationCount]: {type: 'vector', format: 'uint32', ...rowShape},
+        [status.converged]: {type: 'vector', format: 'uint32', ...rowShape},
+        [status.iterationLimitReached]: {type: 'vector', format: 'uint32', ...rowShape},
+        [status.singularJacobian]: {type: 'vector', format: 'uint32', ...rowShape},
+        [status.stalled]: {type: 'vector', format: 'uint32', ...rowShape}
       },
       execute({inputs}) {
         const pixels = getCPUOperationFloat32Rows(id, inputs, 'lineSample', 'float32x2');

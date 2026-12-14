@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
-import {GraphDataView} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUDistanceField} from './distance-field/gpu-distance-field';

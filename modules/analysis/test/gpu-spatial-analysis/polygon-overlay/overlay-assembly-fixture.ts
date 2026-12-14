@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import type {Device} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUPolygonOverlay} from '../../../src/gpu-spatial-analysis/polygon-overlay';
 import {createOutputOracleFixture} from '../outline-geometry/output-oracle-fixture';
 

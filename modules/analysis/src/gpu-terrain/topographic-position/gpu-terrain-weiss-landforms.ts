@@ -2,20 +2,22 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
+import {captureTerrainWindow, getTerrainWindowElevation} from './terrain-window';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphViewsBelongToGraph,
@@ -25,13 +27,10 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getRasterBandViews,
-  getRasterBufferBandNodes,
-  snapshotRasterBand,
   RASTER_WGSL_HELPERS,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
   validateParameterTarget,
-  validateRasterGrid,
   validateRasterGridAxisAligned,
   validateRasterGridOrthogonal,
   validateRasterParameters
@@ -42,6 +41,7 @@ import {
   writeTerrainGeomorphometryCellSettings
 } from '../terrain-curvature/terrain-geomorphometry-utils';
 import {
+  validateTopographicScales,
   GPUTerrainTopographicPosition,
   type GPUTerrainTopographicPositionScale
 } from './gpu-terrain-topographic-position';
@@ -198,15 +198,6 @@ type GPUTerrainWeissLandformsOutputSnapshot<
   Output extends GPUTerrainWeissLandformsOutput = GPUTerrainWeissLandformsOutput
 > = Output extends unknown ? Readonly<Pick<Output, (typeof OUTPUT_FIELDS)[number]>> : never;
 
-const GRID_FIELDS = [
-  'width',
-  'height',
-  'affine',
-  'pixelInterpretation',
-  'coordinateReferenceSystem',
-  'level',
-  'levelZeroOrigin'
-] as const satisfies readonly (keyof GPURasterMetadata)[];
 const SCALE_FIELDS = ['radius', 'innerRadius'] as const satisfies readonly (keyof NonNullable<
   GPUTerrainWeissLandformsProps['smallScale']
 >)[];
@@ -216,7 +207,7 @@ type GPUTerrainWeissLandformsSnapshot = Readonly<
     GPUTerrainWeissLandformsProps,
     Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'grid' | 'smallScale' | 'largeScale'>
   > & {
-    grid: Readonly<Pick<GPURasterMetadata, (typeof GRID_FIELDS)[number]>>;
+    grid: Readonly<GPURasterMetadata>;
     smallScale?: Readonly<
       Pick<NonNullable<GPUTerrainWeissLandformsProps['smallScale']>, (typeof SCALE_FIELDS)[number]>
     >;
@@ -261,17 +252,15 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
 
   constructor(inputProps: GPUTerrainWeissLandformsProps) {
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
-    const grid = captureConstructionFields(captured.grid, GRID_FIELDS);
+    const id = captured.id ?? 'terrain-weiss-landforms';
+    const {grid, elevation, cellCount: pixelCount} = captureTerrainWindow(id, captured);
     const smallScale = captureConstructionFields(captured.smallScale ?? {radius: 3}, SCALE_FIELDS);
     const largeScale = captureConstructionFields(captured.largeScale ?? {radius: 15}, SCALE_FIELDS);
     // Topology is validated once. Keep later graph construction and halo metadata on that
     // footprint even when the caller reuses its grid or scale objects for another contributor.
     const props = Object.freeze({
       ...captured,
-      grid: Object.freeze({
-        ...grid,
-        affine: Object.freeze([...grid.affine]) as GPURasterMetadata['affine']
-      }),
+      grid,
       smallScale: Object.freeze({
         radius: smallScale.radius,
         innerRadius: smallScale.innerRadius ?? 0
@@ -280,30 +269,17 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
         radius: largeScale.radius,
         innerRadius: largeScale.innerRadius ?? 0
       }),
-      elevation: snapshotRasterBand(captured.elevation),
+      elevation,
       output: captureConstructionFields(
         captured.output,
         OUTPUT_FIELDS
       ) as GPUTerrainWeissLandformsOutputSnapshot
     });
-    this.id = props.id ?? 'terrain-weiss-landforms';
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
-    const pixelCount = validateRasterGrid(id, props.grid);
     const scales = this.getScales();
-    for (const scale of scales) {
-      const innerRadius = scale.innerRadius ?? 0;
-      if (
-        !Number.isSafeInteger(scale.radius) ||
-        scale.radius < 1 ||
-        !Number.isSafeInteger(innerRadius) ||
-        innerRadius < 0 ||
-        innerRadius >= scale.radius
-      ) {
-        throw new Error(`${id} scales need integer radius >= 1 and 0 <= innerRadius < radius`);
-      }
-    }
+    validateTopographicScales(id, props.grid, scales, props.quantum);
     this.localRadius = Math.max(1, ...scales.map(scale => scale.radius));
     if (!['global', 'local'].includes(props.standardization ?? 'global')) {
       throw new Error(`${id} standardization must be global or local`);
@@ -376,7 +352,8 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
       getGPUTerrainSummedAreaMaximumCellCount(graph.device)
     );
     const isGlobal = (props.standardization ?? 'global') === 'global';
-    const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
+    validateTerrainBindings(graph, id, props);
+    const source = getTerrainWindowElevation(graph, id, props);
     const elevationValidity = source.band.validity;
     if (!elevationValidity) {
       throw new Error(`${id} canonical elevation is missing validity`);

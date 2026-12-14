@@ -4,8 +4,8 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUNetworkFlow} from '../../../src/gpu-network/network-optimization/gpu-network-flow';
@@ -76,7 +76,7 @@ class TableAuditRig {
     return view;
   }
 
-  run(...producers: Parameters<GPUCommandGraph['add']>[0][]): void {
+  run(...producers: import('@luma.gl/graph/api').GPUCommandGraphEntry[]): void {
     for (const producer of producers) this.graph.add(producer);
     const compiled = this.graph.compile();
     this.compiled = compiled;

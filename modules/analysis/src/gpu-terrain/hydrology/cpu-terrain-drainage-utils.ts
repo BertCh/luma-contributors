@@ -63,8 +63,9 @@ export function getTerrainDrainageReceiver(
   width: number,
   height: number
 ): number {
-  const direction = GPU_RASTER_D8_DIRECTIONS.find(entry => entry.code === code);
-  if (!direction) return TERRAIN_DRAINAGE_NONE;
+  // D8 codes are 1 << index. Check the selected code as well to reject multi-bit words.
+  const direction = GPU_RASTER_D8_DIRECTIONS[31 - Math.clz32(code)];
+  if (direction?.code !== code) return TERRAIN_DRAINAGE_NONE;
   const column = (cell % width) + direction.columnOffset;
   const row = Math.floor(cell / width) + direction.rowOffset;
   return column < 0 || row < 0 || column >= width || row >= height

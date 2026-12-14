@@ -7,7 +7,7 @@ import {GPUSpatialWeightsMinimumSpanningTree} from '../../../src/gpu-spatial-ana
 import {GPUWardRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-ward-regions-operation';
 import {getWorkgroupArgminWGSL} from '../../../src/gpu-spatial-analysis/spatial-regionalization/regionalization-wgsl';
 import {getWardMutualSelectionNodes} from '../../../src/gpu-spatial-analysis/spatial-regionalization/ward-mutual-selection';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode

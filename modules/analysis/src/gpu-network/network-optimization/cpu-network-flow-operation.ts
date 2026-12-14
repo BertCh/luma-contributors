@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
@@ -401,7 +402,7 @@ function getObjectiveBits(objective: bigint): number {
 }
 
 /** Exact CPU flow twin with explicit augmentation budgets and no GPU signed-cost cap. */
-export class CPUNetworkFlowOperation extends GPUCPUOperation {
+export class CPUNetworkFlowOperation extends CPUAnalysisOperation {
   constructor(props: NetworkFlowOperationProps) {
     props = snapshotNetworkFlowOperationProps(props);
     const id = props.id ?? 'network-flow';
@@ -421,12 +422,7 @@ export class CPUNetworkFlowOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs}) {
         const capacities = getCPUOperationUint32Rows(id, inputs, 'capacities');
         if (capacities.length !== props.edgeCount)

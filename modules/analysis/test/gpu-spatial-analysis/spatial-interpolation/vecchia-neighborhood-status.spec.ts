@@ -6,9 +6,9 @@ import {
   expectVecchiaMarginalTotals,
   expectVecchiaSuppressedTotals
 } from './vecchia-marginal-expectations';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {

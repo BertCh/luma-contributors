@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
 } from '../kernels/graph-chunk-dispatch';
-import {getCoreDefaultBuffer} from '../contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from './buffer-identity';
 import {
   isGraphDataView,
   validateCapacity,
@@ -19,7 +19,7 @@ type CellFields = Readonly<Record<string, GraphDataView | undefined>>;
 
 /** Physical storage identity also covers separately imported views of the same default buffer. @internal */
 export function getCellDispatchBuffer(view: GraphDataView): unknown {
-  return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
+  return getGraphViewPhysicalBufferIdentity(view);
 }
 
 /** Metal usage scopes forbid read-only and writable storage bindings of one physical buffer. @internal */

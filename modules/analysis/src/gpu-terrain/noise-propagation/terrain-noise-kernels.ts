@@ -8,12 +8,11 @@ import {
 } from '@luma-contributors/analysis/analysis-core';
 import {
   createTransientView,
-  GPUReduction,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getRasterBufferBandNodes} from '../../raster-analysis/raster-band-utils';
 import {

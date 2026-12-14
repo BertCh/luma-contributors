@@ -4,7 +4,8 @@
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotPolygonTriangulationOperationProps} from '../../analysis-core/polygon-triangulation/gpu-polygon-triangulation-operation';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {validateCapacity, validateOption} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -146,7 +147,7 @@ export type CPUConstrainedDelaunayTriangulationOperationProps =
     Pick<CPUConstrainedDelaunayTriangulationOptions, 'storage'>;
 
 /** CPU constrained triangulation twin with an optional per-polygon flip budget. */
-export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperation {
+export class CPUConstrainedDelaunayTriangulationOperation extends CPUAnalysisOperation {
   constructor(props: CPUConstrainedDelaunayTriangulationOperationProps) {
     props = captureConstructionFields(props, [
       'id',
@@ -192,12 +193,7 @@ export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperatio
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const polygonOffsets = getCPUOperationUint32Rows(id, inputs, 'polygonOffsets');
         if (polygonOffsets.length !== props.polygonCount + 1)

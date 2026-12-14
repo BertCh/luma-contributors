@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {runInNewContext} from 'node:vm';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUKernelFlowSmoothing} from '../../src/gpu-network/flow-aggregation/gpu-kernel-flow-smoothing';
 import {GPUMapMatchedEdgeVolumes} from '../../src/gpu-network/flow-aggregation/gpu-map-matched-edge-volumes';

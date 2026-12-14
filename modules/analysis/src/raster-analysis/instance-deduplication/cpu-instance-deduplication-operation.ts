@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -51,15 +52,15 @@ export type CPUInstanceDeduplicationBoxResult = {
 type Box = {row: number; bounds: Float32Array; area: number; score: number};
 
 function intersectionOverUnion(first: Box, second: Box): number {
-  const [firstLeft, firstTop, firstRight, firstBottom] = first.bounds;
-  const [secondLeft, secondTop, secondRight, secondBottom] = second.bounds;
+  const firstBounds = first.bounds;
+  const secondBounds = second.bounds;
   const overlapWidth = Math.max(
     0,
-    Math.min(firstRight, secondRight) - Math.max(firstLeft, secondLeft)
+    Math.min(firstBounds[2], secondBounds[2]) - Math.max(firstBounds[0], secondBounds[0])
   );
   const overlapHeight = Math.max(
     0,
-    Math.min(firstBottom, secondBottom) - Math.max(firstTop, secondTop)
+    Math.min(firstBounds[3], secondBounds[3]) - Math.max(firstBounds[1], secondBounds[1])
   );
   const intersection = overlapWidth * overlapHeight;
   return intersection / (first.area + second.area - intersection);
@@ -112,7 +113,7 @@ export function computeBoxInstanceDeduplicationOnCPU(
       ? Number.isFinite(sigma) && sigma >= MINIMUM_NORMAL_FLOAT32
       : Number.isFinite(threshold) && threshold >= 0 && threshold <= 1);
 
-  let candidates: Box[] = [];
+  const candidates: Box[] = [];
   for (const [row, score] of scores.entries()) {
     const bounds = boxes.subarray(4 * row, 4 * row + 4);
     if (
@@ -146,23 +147,39 @@ export function computeBoxInstanceDeduplicationOnCPU(
   candidates.sort(compare);
 
   let required = 0;
+  let selectedIndex = 0;
   while (usableParameters && candidates.length > 0) {
-    const selected = candidates[0];
+    const selected = candidates[selectedIndex];
     if (!hard && selected.score < scoreFloor) break;
     if (required < capacity) {
       ids[required] = selected.row;
       selectedScores[required] = selected.score;
     }
     required++;
-    candidates = candidates.slice(1).filter(other => {
-      if (!classAgnostic && classIds[selected.row] !== classIds[other.row]) return true;
-      const overlap = intersectionOverUnion(selected, other);
-      if (hard) return overlap <= threshold;
-      if (suppression === 'gaussian') other.score *= Math.exp(-(overlap ** 2) / sigma);
-      else if (overlap >= threshold) other.score *= 1 - overlap;
-      return other.score >= scoreFloor;
-    });
-    if (!hard) candidates.sort(compare);
+    // Compact in place. Hard suppression preserves rank order. Soft suppression only
+    // needs the next highest score after decay, with the input row breaking ties.
+    let retained = 0;
+    let nextIndex = 0;
+    for (let index = 0; index < candidates.length; index++) {
+      if (index === selectedIndex) continue;
+      const other = candidates[index];
+      if (classAgnostic || classIds[selected.row] === classIds[other.row]) {
+        const overlap = intersectionOverUnion(selected, other);
+        if (hard) {
+          if (overlap > threshold) continue;
+        } else if (suppression === 'gaussian') {
+          other.score *= Math.exp(-(overlap ** 2) / sigma);
+        } else if (overlap >= threshold) {
+          other.score *= 1 - overlap;
+        }
+      }
+      if (!hard && other.score < scoreFloor) continue;
+      candidates[retained] = other;
+      if (!hard && compare(other, candidates[nextIndex]) < 0) nextIndex = retained;
+      retained++;
+    }
+    candidates.length = retained;
+    selectedIndex = nextIndex;
   }
   return {
     ids,
@@ -176,7 +193,7 @@ export function computeBoxInstanceDeduplicationOnCPU(
 }
 
 /** Float64 CPU twin for box suppression through the mixed graph executor. */
-export class CPUInstanceDeduplicationOperation extends GPUCPUOperation {
+export class CPUInstanceDeduplicationOperation extends CPUAnalysisOperation {
   constructor(props: GPUInstanceDeduplicationOperationProps) {
     const {id, inputs, outputs, options} = snapshotInstanceDeduplicationOperation(props, false);
     validateOperationGraphNames(
@@ -189,12 +206,7 @@ export class CPUInstanceDeduplicationOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: values}) {
         const scores = getCPUOperationFloat32Rows(id, values, 'scores');
         validateCapacity(id, 'boxCount', scores.length, options.boxCount, options.boxCount);

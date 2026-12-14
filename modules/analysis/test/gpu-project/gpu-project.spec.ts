@@ -4,7 +4,11 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, GraphVectorView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   compileProjectionPlan,
   evaluateProjectionPlan,
@@ -14,7 +18,7 @@ import {
   PROJECTION_PLAN_BOUNDS_WORD_LENGTH,
   PROJECTION_PATCH_WORD_LENGTH
 } from '@luma.gl/graph/gpu-project';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 

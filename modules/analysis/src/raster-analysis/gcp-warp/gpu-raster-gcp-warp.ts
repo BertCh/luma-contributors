@@ -4,9 +4,9 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {

@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {COUNTER_RANDOM_STREAM_WGSL} from '../../analysis-core/counter-random-stream/index';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {

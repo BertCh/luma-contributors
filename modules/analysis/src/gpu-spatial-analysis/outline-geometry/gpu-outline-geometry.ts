@@ -3,13 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getGPUSphereRadius,
   resolveGPUSpatialContext,
@@ -255,8 +260,27 @@ export class GPUOutlineGeometry implements GPUCommandNodeProducer {
   readonly boundaryOffsets?: GraphDataView<'uint32'>;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUOutlineGeometryProps) {
-    this.id = props.id ?? 'outline-geometry';
+  constructor(inputProps: GPUOutlineGeometryProps) {
+    const {id, props} = captureContributorProps(inputProps, 'outline-geometry', {
+      geometryType: true,
+      positions: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      joinSegments: true,
+      parameters: true,
+      output: {
+        layout: true,
+        positions: true,
+        vertexOffsets: true,
+        sourceRows: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['count', 'requiredCount', 'overflow'])
+      },
+      lineOffsets: true,
+      featureOffsets: true,
+      polygonOffsets: true,
+      ringOffsets: true
+    });
+    this.id = id;
     this.props = props;
     this.estimatedCommandNodeCount =
       props.output.layout === 'compact' ? 4 + MAXIMUM_SCAN_COMMAND_NODE_COUNT : 1;
@@ -276,7 +300,6 @@ export class GPUOutlineGeometry implements GPUCommandNodeProducer {
     );
     this.joinSegments = props.joinSegments ?? GPU_OUTLINE_GEOMETRY_DEFAULT_JOIN_SEGMENTS;
     this.verticesPerInput = getGPUOutlineGeometryVerticesPerInput(this.joinSegments);
-    const {id} = this;
     this.boundaryOffsets =
       props.geometryType === 'lines'
         ? props.lineOffsets

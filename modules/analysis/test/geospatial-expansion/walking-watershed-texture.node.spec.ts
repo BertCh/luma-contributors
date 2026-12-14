@@ -5,7 +5,7 @@ import {createWalkingWatershedTextureScene} from './walking-watershed-texture-sc
 import {computeRasterWalkingCostOnCPU} from '../../src/raster-analysis/cost-distance/cpu-raster-walking-cost-operation';
 import {computeRasterWatershedSegmentationOnCPU} from '../../src/raster-analysis/raster-watershed/cpu-raster-watershed-segmentation-operation';
 import {Texture} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it, vi} from 'vitest';
 import {

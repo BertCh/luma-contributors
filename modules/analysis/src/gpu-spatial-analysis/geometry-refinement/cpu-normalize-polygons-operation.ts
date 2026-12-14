@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
@@ -144,7 +145,7 @@ export function computeNormalizePolygonsOnCPU(
 }
 
 /** CPU canonical polygons with exact winding and stable sorting. */
-export class CPUNormalizePolygonsOperation extends GPUCPUOperation {
+export class CPUNormalizePolygonsOperation extends CPUAnalysisOperation {
   constructor(props: NormalizePolygonsOperationProps) {
     const id = props.id ?? 'normalize-polygons';
     for (const name of ['rowCount', 'ringCount', 'polygonCount', 'featureCount'] as const)
@@ -153,12 +154,7 @@ export class CPUNormalizePolygonsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const input = {
           positions: getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2'),

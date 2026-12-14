@@ -4,12 +4,12 @@
 
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {Device} from '@luma.gl/core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {Device} from '@luma.gl/core/api';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getStorageBindingElementLimit,

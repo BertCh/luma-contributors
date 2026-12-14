@@ -3,16 +3,16 @@
 
 import {afterEach, expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {DynamicBuffer} from '@luma.gl/graph/api';
 import {createRequire} from 'node:module';
 import {validateNetworkOptimizationInputOutputBuffers} from '../../../src/gpu-network/network-optimization/network-optimization-bindings';
 import {
   GPUCommandGraph,
   createTransientView,
   getViewBindingRange,
-  type GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUNetworkFlow} from '../../../src/gpu-network/network-optimization/gpu-network-flow';
 import {GPUNetworkFacilityOptimization} from '../../../src/gpu-network/network-optimization/gpu-network-facility-optimization';
 import {GPUNetworkTimeRouting} from '../../../src/gpu-network/network-optimization/gpu-network-time-routing';
@@ -390,7 +390,7 @@ it('reports the same indexed error across disjoint imports of raw and dynamic bu
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const {DynamicBuffer: CommonJSDynamicBuffer} = createRequire(import.meta.url)(
-    '@luma.gl/core/dynamic'
+    '@luma.gl/graph/api'
   ) as {DynamicBuffer: typeof DynamicBuffer};
   expect(CommonJSDynamicBuffer).not.toBe(DynamicBuffer);
   const importView = (id: string, buffer: Buffer | DynamicBuffer, byteOffset: number) =>

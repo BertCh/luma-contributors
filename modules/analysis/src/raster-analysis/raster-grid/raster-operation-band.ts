@@ -7,7 +7,7 @@ import type {
   GPURasterMetadata,
   GPURasterScalarFormat
 } from '@luma.gl/graph/gpu-raster';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -142,15 +143,15 @@ export function computeTerrainWatershedsOnCPU(
     });
     // Read one snapshot per round, as explicitly budgeted GPU watershed rounds do.
     // Both forms must spend an unchanged round before reporting convergence.
+    let nextPointers = new Uint32Array(count);
     for (; iterationCount < maximumIterations; ) {
-      const nextPointers = pointers.slice();
       changed = false;
       for (let cell = 0; cell < count; cell++) {
         const next = pointers[pointers[cell]];
         nextPointers[cell] = next;
         changed ||= next !== pointers[cell];
       }
-      pointers = nextPointers;
+      [pointers, nextPointers] = [nextPointers, pointers];
       iterationCount++;
       if (!changed) break;
     }
@@ -169,7 +170,7 @@ export function computeTerrainWatershedsOnCPU(
 }
 
 /** CPU watershed twin. Explicit budgets bound pointer rounds; cycles remain unresolved. */
-export class CPUTerrainWatershedsOperation extends GPUCPUOperation {
+export class CPUTerrainWatershedsOperation extends CPUAnalysisOperation {
   constructor(inputProps: TerrainWatershedsOperationProps) {
     const props = snapshotTerrainWatershedsOperationProps(inputProps);
     const operation = new GPUTerrainWatershedsOperation(props);
@@ -186,12 +187,7 @@ export class CPUTerrainWatershedsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeTerrainWatershedsOnCPU(
           getCPUOperationUint32Rows(id, inputs, 'flowDirections'),

@@ -9,7 +9,7 @@
 // point is inside the shell when max(|y|, |z|) < 0.3 and inside the hole when it is below 0.1.
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUSphericalPolygonContains} from '../../../src/gpu-spatial-analysis/global-coordinates/gpu-spherical-polygon-contains';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

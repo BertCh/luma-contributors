@@ -3,7 +3,7 @@
 
 import {runInNewContext} from 'node:vm';
 import {expect, it} from 'vitest';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import type {GPUCPUVector} from '@luma.gl/graph/api';
 import {decodeGPUNetworkPathExtractionOutput} from '../../src/gpu-network/network-analysis/network-path-readback';
 import {computeAlternativeRoutesOnCPU} from '../../src/gpu-network/alternative-routes/cpu-alternative-routes-operation';
 import {decodeGPUAlternativeRoutes} from '../../src/gpu-network/alternative-routes/gpu-alternative-routes';
@@ -15,7 +15,7 @@ import {
 } from '../../src/gpu-network/network-optimization/gpu-network-time-routing-operation';
 import * as visibility from '../../src/gpu-network/visibility-graph';
 import {GPURadiationFlowModel} from '../../src/gpu-network/flow-aggregation/gpu-radiation-flow-model';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {constructNetworkOperationContributor} from '../utils/network-operation-test-utils';
 import type {GPUNetworkTimeRouting} from '../../src/gpu-network/network-optimization/gpu-network-time-routing';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';

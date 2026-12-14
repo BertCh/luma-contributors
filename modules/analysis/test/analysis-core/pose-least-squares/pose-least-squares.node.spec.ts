@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import type {GPUCPUVector, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core';
+import type {GPUCPUVector, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   computePoseLeastSquaresOnCPU,
   CPUPoseLeastSquaresOperation,
@@ -158,6 +159,15 @@ it('refuses invalid shape, layout, context and aliases with named limits', () =>
   try {
     const props = createPoseLeastSquaresAuditProps(context, 1, 8);
     const {output} = props;
+    const descriptor = {byteLength: 24, usage: Buffer.STORAGE};
+    const nativeHandle = {};
+    const importAlias = (id: string) => {
+      const wrapper = context.device.createBuffer(descriptor);
+      Object.defineProperty(wrapper, 'handle', {value: nativeHandle});
+      return context.graph.importBuffer({id, ...descriptor}, wrapper);
+    };
+    const step = context.graph.createDataView(importAlias('step'), {format: 'float32', length: 6});
+    const flags = context.graph.createDataView(importAlias('flags'), {format: 'uint32', length: 1});
     const cases: [Partial<GPUPoseLeastSquaresProps>, string][] = [
       [{batchCount: 0}, 'batchCount must be an integer in [1, 4096]'],
       [{batchCount: 4097}, 'batchCount must be an integer in [1, 4096]'],
@@ -183,6 +193,10 @@ it('refuses invalid shape, layout, context and aliases with named limits', () =>
         'output.diagnostics must have 1 rows'
       ],
       [{output: {...output, flags: context.view('uint32', 2)}}, 'output.flags must have 1 rows'],
+      [
+        {output: {...output, step, flags}},
+        'output.step, output.diagnostics and output.flags must use distinct buffers'
+      ],
       [
         {damping: context.graph.createDataView(output.step.buffer, {format: 'float32', length: 1})},
         'outputs must not share buffers with inputs: output.step conflicts with damping'

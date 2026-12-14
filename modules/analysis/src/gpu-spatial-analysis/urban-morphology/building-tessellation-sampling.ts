@@ -5,13 +5,10 @@
 import {getSpatialAnalysisPackedKernelNodes} from '../geographic-distribution/spatial-analysis-packed-kernel';
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GPUReduction,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation, GPUReduction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {createLoadBalancedForEachNode} from '../../analysis-core/kernels/load-balanced-for-each';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';

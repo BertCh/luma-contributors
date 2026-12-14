@@ -5,13 +5,13 @@
 export {
   getGPUAnalysisOperator,
   getGPUAnalysisOperatorForms,
-  queryGPUAnalysisOperators,
-  searchGPUAnalysisTasks
+  queryGPUAnalysisOperators
 } from './gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
-export type {
-  GPUAnalysisOperatorFormDetails,
-  GPUAnalysisTaskResult
-} from './gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+export type {GPUAnalysisOperatorFormDetails} from './gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+export {
+  searchGPUAnalysisTasks,
+  type GPUAnalysisTaskResult
+} from './gpu-spatial-analysis/ontology/all-entry-points/analysis-task-search';
 export type {GPUAnalysisQuestion} from './gpu-spatial-analysis/ontology/analysis-experience/analysis-experience-types';
 export type {
   GPUAnalysisArrayForm,

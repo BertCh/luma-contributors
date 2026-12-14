@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPULineMerge} from '../../../src/gpu-spatial-analysis/line-merge/index';
 
 export type OracleView = <Format extends 'uint32' | 'float32' | 'float32x2'>(

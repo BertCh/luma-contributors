@@ -4,7 +4,7 @@
 
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import type {Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {expect, it, vi} from 'vitest';
 import {

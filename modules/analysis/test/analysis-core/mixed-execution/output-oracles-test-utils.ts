@@ -5,11 +5,11 @@ import {Buffer} from '@luma.gl/core';
 import type {
   GPUCommandGraph,
   GPUCommandGraphCopyNode,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   GPUCPUVector,
   GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {expect} from 'vitest';
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 

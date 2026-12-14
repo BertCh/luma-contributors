@@ -5,9 +5,23 @@
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
   GPUContributorOperation,
-  type GPUContributorOperationOutput
+  type GPUContributorOperationOutput,
+  type GPUContributorOperationProps
 } from '../../analysis-core/operations/gpu-contributor-operation';
-import {GPUGeodesicPairs} from './gpu-geodesic-pairs';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPU_GEODESIC_DEFAULT_ITERATIONS} from './geodesic-kernels';
+import {
+  GPUGeodesicPairs,
+  captureGeodesicOutput,
+  GEODESIC_PAIR_COLUMNS,
+  GEODESIC_STATUS_COLUMNS,
+  resolveGeodesicSpatialContext,
+  validateGeodesicOptions
+} from './gpu-geodesic-pairs';
 
 /** Graph-value properties shared by the GPU operation and CPU twin. */
 export type GeodesicPairsOperationProps = {
@@ -26,105 +40,101 @@ export type GeodesicPairsOperationProps = {
   };
 };
 
-/** Capture compile-time geodesic options independently of caller-owned records. @internal */
-export function captureGeodesicPairsOperationProps(
-  props: GeodesicPairsOperationProps
-): GeodesicPairsOperationProps {
-  const {spatialContext, output} = props;
-  const ellipsoid = spatialContext.ellipsoid;
-  const status = output.status;
-  return {
-    id: props.id,
-    origins: props.origins,
-    targets: props.targets,
-    pairCount: props.pairCount,
-    maximumIterations: props.maximumIterations,
-    spatialContext: {
-      coordinateSpace: spatialContext.coordinateSpace,
-      metric: spatialContext.metric,
-      units: spatialContext.units,
-      sphereRadius: spatialContext.sphereRadius,
-      edgeModel: spatialContext.edgeModel,
-      datum: spatialContext.datum,
-      gridFamily: spatialContext.gridFamily,
-      gridResolution: spatialContext.gridResolution,
-      frame: spatialContext.frame,
-      ellipsoid: ellipsoid && {
-        semiMajorAxis: ellipsoid.semiMajorAxis,
-        flattening: ellipsoid.flattening
-      }
-    },
-    output: {
-      distances: output.distances,
-      initialBearings: output.initialBearings,
-      finalBearings: output.finalBearings,
-      midpoints: output.midpoints,
-      status: status && {
-        converged: status.converged,
-        approximation: status.approximation,
-        iterationLimitReached: status.iterationLimitReached
-      }
-    }
-  };
-}
-
 /** GPU geodesic pairs as an operation. */
 export class GPUGeodesicPairsOperation extends GPUContributorOperation {
   constructor(props: GeodesicPairsOperationProps) {
-    props = captureGeodesicPairsOperationProps(props);
-    const outputs: Record<string, GPUContributorOperationOutput> = {};
-    for (const port of ['distances', 'initialBearings', 'finalBearings', 'midpoints'] as const) {
-      if (props.output[port] !== undefined)
-        outputs[port] = {
-          value: props.output[port]!,
-          format: port === 'midpoints' ? 'float32x2' : 'float32',
-          length: props.pairCount
-        };
-    }
-    for (const port of ['converged', 'approximation', 'iterationLimitReached'] as const) {
-      const value = props.output.status?.[port];
-      if (value !== undefined) outputs[port] = {value, format: 'uint32', length: props.pairCount};
-    }
-    super({
-      id: props.id ?? 'geodesic-pairs',
-      inputs: {origins: props.origins, targets: props.targets},
-      outputs,
-      createContributor: getView =>
-        new GPUGeodesicPairs({
-          id: props.id,
-          spatialContext: props.spatialContext,
-          origins: getView('origins', 'float32x2'),
-          targets: getView('targets', 'float32x2'),
-          maximumIterations: props.maximumIterations,
-          output: {
-            distances:
-              props.output.distances !== undefined ? getView<'float32'>('distances') : undefined,
-            initialBearings:
-              props.output.initialBearings !== undefined
-                ? getView<'float32'>('initialBearings')
-                : undefined,
-            finalBearings:
-              props.output.finalBearings !== undefined
-                ? getView<'float32'>('finalBearings')
-                : undefined,
-            midpoints:
-              props.output.midpoints !== undefined ? getView<'float32x2'>('midpoints') : undefined,
-            status: {
-              converged:
-                props.output.status?.converged !== undefined
-                  ? getView<'uint32'>('converged')
-                  : undefined,
-              approximation:
-                props.output.status?.approximation !== undefined
-                  ? getView<'uint32'>('approximation')
-                  : undefined,
-              iterationLimitReached:
-                props.output.status?.iterationLimitReached !== undefined
-                  ? getView<'uint32'>('iterationLimitReached')
-                  : undefined
-            }
-          }
-        })
-    });
+    super(prepareGeodesicPairsOperation(props).declaration);
   }
+}
+
+/** Capture the same options and graph-value contract for both implementations. @internal */
+export function prepareGeodesicPairsOperation(input: GeodesicPairsOperationProps) {
+  const captured = captureConstructionFields(input, [
+    'id',
+    'origins',
+    'targets',
+    'pairCount',
+    'maximumIterations',
+    'spatialContext',
+    'output'
+  ]);
+  const id = captured.id ?? 'geodesic-pairs';
+  validateCapacity(id, 'pairCount', captured.pairCount);
+  const {model, radius, ellipsoid, spatialContext} = resolveGeodesicSpatialContext(
+    id,
+    captured.spatialContext
+  );
+  const props: GeodesicPairsOperationProps = Object.freeze({
+    ...captured,
+    spatialContext,
+    output: captureGeodesicOutput(id, captured.output, GEODESIC_PAIR_COLUMNS, 'resource-names')
+  });
+  validateGeodesicOptions(
+    id,
+    model,
+    radius,
+    props.maximumIterations ?? GPU_GEODESIC_DEFAULT_ITERATIONS,
+    ellipsoid
+  );
+  validateRequirement(
+    id,
+    props.output.status?.converged === undefined || model === 'wgs84',
+    "output.status.converged requires metric 'ellipsoidal'"
+  );
+  const outputs: Record<string, GPUContributorOperationOutput> = {};
+  for (const port of GEODESIC_PAIR_COLUMNS) {
+    if (props.output[port] !== undefined)
+      outputs[port] = {
+        value: props.output[port]!,
+        format: port === 'midpoints' ? 'float32x2' : 'float32',
+        length: props.pairCount
+      };
+  }
+  for (const port of GEODESIC_STATUS_COLUMNS) {
+    const value = props.output.status?.[port];
+    if (value !== undefined) outputs[port] = {value, format: 'uint32', length: props.pairCount};
+  }
+  validateRequirement(id, Object.keys(outputs).length > 0, 'output requires at least one column');
+  const declaration: GPUContributorOperationProps = {
+    id,
+    inputs: {origins: props.origins, targets: props.targets},
+    outputs,
+    createContributor: getView =>
+      new GPUGeodesicPairs({
+        id: props.id,
+        spatialContext: props.spatialContext,
+        origins: getView('origins', 'float32x2'),
+        targets: getView('targets', 'float32x2'),
+        maximumIterations: props.maximumIterations,
+        output: {
+          distances:
+            props.output.distances !== undefined ? getView<'float32'>('distances') : undefined,
+          initialBearings:
+            props.output.initialBearings !== undefined
+              ? getView<'float32'>('initialBearings')
+              : undefined,
+          finalBearings:
+            props.output.finalBearings !== undefined
+              ? getView<'float32'>('finalBearings')
+              : undefined,
+          midpoints:
+            props.output.midpoints !== undefined ? getView<'float32x2'>('midpoints') : undefined,
+          status: {
+            converged:
+              props.output.status?.converged !== undefined
+                ? getView<'uint32'>('converged')
+                : undefined,
+            approximation:
+              props.output.status?.approximation !== undefined
+                ? getView<'uint32'>('approximation')
+                : undefined,
+            iterationLimitReached:
+              props.output.status?.iterationLimitReached !== undefined
+                ? getView<'uint32'>('iterationLimitReached')
+                : undefined
+          }
+        }
+      })
+  };
+  return {props, declaration};
 }

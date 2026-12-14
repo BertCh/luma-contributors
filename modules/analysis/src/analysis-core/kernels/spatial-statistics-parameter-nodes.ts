@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getTypedArrayName, GPUParameterBuffer} from './gpu-contributor-utils';
 
 /**
@@ -49,7 +49,8 @@ export function createSpatialStatisticsParameterNodes<Parameters>(
   return {
     parameters,
     nodes: [
-      createGPUCopyCommandNode<Parameters>({
+      {
+        type: 'copy',
         id: `${id}-upload`,
         resources: [{buffer: parameters, usage: 'copy-destination'}],
         compile: ({device}) => {
@@ -73,7 +74,7 @@ export function createSpatialStatisticsParameterNodes<Parameters>(
             destroy: () => defaults.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphCopyNode<Parameters>
     ]
   };
 }

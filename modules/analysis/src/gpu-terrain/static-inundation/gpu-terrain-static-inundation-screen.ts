@@ -4,10 +4,10 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {validateCommandNodeBudget} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import type {StaticInundationElevation} from './static-inundation-elevation';

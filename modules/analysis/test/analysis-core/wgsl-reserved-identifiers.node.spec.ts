@@ -4,7 +4,7 @@
 
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSkaterRegions} from '../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions';
 import {
   createNullWebGPUDevice,

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode
@@ -35,7 +35,7 @@ export function gateDorlingPhase<Parameters>(
   status: GraphDataView<'uint32'>,
   rowCount: number
 ): GPUCommandNode<Parameters>[] {
-  const sortLayout = getBoundedDispatchLayout(
+  const sortLayout = planAnalysisDispatch(
     'Dorling keyed sort',
     rowCount,
     DORLING_GRID_WORKGROUP_SIZE,

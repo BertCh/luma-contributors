@@ -5,8 +5,8 @@ import {
   createTransientView,
   GPUCommandGraph,
   type GPUGraphVectorFormat,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {CPUProfilePeaksOperation} from '../../../src/gpu-terrain/terrain-features/cpu-profile-peaks-operation';
 import {GPUProfilePeaksOperation} from '../../../src/gpu-terrain/terrain-features/gpu-profile-peaks-operation';

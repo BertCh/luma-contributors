@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  GPUCOOToCSR,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '../../analysis-core/kernels/sorted-edge-offsets';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -245,7 +244,7 @@ const MAXIMUM_INCIDENT_TRIANGLES: u32 = ${MESH_DIFFERENTIAL_MAXIMUM_INCIDENT_TRI
   entryColumns[entryColumnsOffset + destination] = key % VERTEX_COUNT;
   entryValues[entryValuesOffset + destination] = stiffness;`
     }),
-    ...new GPUCOOToCSR({
+    ...createSortedEdgeOffsets({
       id: `${id}-csr`,
       rowIndices: entryRows,
       columnIndices: entryColumns,

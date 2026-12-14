@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {isTrajectoryLocationWithin} from './trajectory-location-membership';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -236,7 +237,7 @@ export function computeTrajectoryLocationsOnCPU(
  * CPU locations operation. When bounded propagation exhausts its rounds, it sets the required
  * `output.status.iterationLimitReached` graph value.
  */
-export class CPUTrajectoryLocationsOperation extends GPUCPUOperation {
+export class CPUTrajectoryLocationsOperation extends CPUAnalysisOperation {
   constructor(props: TrajectoryLocationsOperationProps) {
     props = snapshotTrajectoryLocationsOperationProps(props);
     const id = props.id ?? 'trajectory-locations';
@@ -264,12 +265,7 @@ export class CPUTrajectoryLocationsOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const centroids = getCPUOperationFloat32Rows(id, inputs, 'centroids', 'float32x2');
         if (centroids.length !== capacity * 2)

@@ -5,10 +5,10 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {getGraphViewChunks} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getTiledKeyUnionNodes} from '../../analysis-core/kernels/tiled-key-union';
 import {getGroupStructureNodes} from './group-statistics-sort';

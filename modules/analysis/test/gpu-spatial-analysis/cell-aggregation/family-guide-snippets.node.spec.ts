@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, it, vi} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {computeS2CapCoveringOnCPU} from '../../../src/gpu-spatial-analysis/cell-topology/cpu-s2-cap-covering-operation';
 import {computeTrajectoryThinningOnCPU} from '../../../src/gpu-spatial-analysis/trajectory-cleaning/cpu-trajectory-thinning-operation';
 import {computeTrajectoryLocationsOnCPU} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/cpu-trajectory-locations-operation';
@@ -31,7 +31,7 @@ import {
 it('DOC-110 family guides declare public imports and typed caller inputs', () => {
   const fenceCounts = {
     'operators-cells': 9, // Includes the cell-table comparison example.
-    'operators-lines': 19, // Includes antimeridian cutting and linear network conflation.
+    'operators-lines': 21, // Includes resident Deck attributes and fixed graph ports for routes.
     'movement-semantics': 1,
     'global-coordinates': 2,
     'track-similarity-measures': 1

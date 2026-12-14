@@ -6,8 +6,8 @@ import {
   GPUCommandGraph,
   createTransientView,
   getViewBindingRange,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {ScalarData, WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   recordWGSLKernelNodes,

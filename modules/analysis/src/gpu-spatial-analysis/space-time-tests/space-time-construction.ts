@@ -3,10 +3,11 @@
 
 import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   captureConstructionFields,
-  snapshotConstructionSpatialContext
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import type {GPUNeighborSearchOutput} from '../neighbor-search/gpu-neighbor-search';
@@ -171,33 +172,5 @@ export function snapshotSpaceTimeTestProps<
 
 /** Capture temporal metadata, including calendar steps, without copying any live data. @internal */
 export function snapshotSpaceTimeTemporalContext(context: GPUTemporalContext) {
-  const captured = captureConstructionFields(context, [
-    'unit',
-    'epoch',
-    'encoding',
-    'timeZone',
-    'axis'
-  ]);
-  const axis = captured.axis;
-  // Preserve invalid declarations for the named temporal-context validator to reject.
-  if (!axis) return captured;
-  const capturedKind = captureConstructionFields(axis, ['kind']);
-  const kind = capturedKind.kind;
-  if (kind !== 'regular' && kind !== 'irregular') return captured;
-  if (kind === 'irregular') return Object.freeze({...captured, axis: Object.freeze({kind})});
-  const capturedStep = captureConstructionFields(
-    axis as Extract<GPUTemporalContext['axis'], {kind: 'regular'}>,
-    ['step']
-  );
-  const step = capturedStep.step;
-  return Object.freeze({
-    ...captured,
-    axis: Object.freeze({
-      kind,
-      step:
-        step && typeof step === 'object'
-          ? captureConstructionFields(step, ['calendarUnit', 'interval'])
-          : step
-    })
-  });
+  return snapshotConstructionTemporalContext(context);
 }

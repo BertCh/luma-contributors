@@ -7,10 +7,10 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   getViewBinding,
   GPUCommandGraph,
-  GPUReduction,
-  GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {createGraphChunkGather} from '../../src/analysis-core/kernels/graph-chunk-gather';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphDataView as GraphDataView,
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {rasterBinding} from '../raster-kernel-utils';
 import type {GPURasterSpectralFitStatus} from './spectral-unmixing-parameters';

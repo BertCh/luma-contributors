@@ -3,13 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUData, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {GPUData, getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {
   GPUCommandGraph,
-  type GraphBufferHandle,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 
 /** Shared partition fixtures. Empty chunks retain their positions in the imported vector. */
 export const BATCH_PARTITIONS = [

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUPolygonizeOutput} from '../../../src/gpu-spatial-analysis/geometry-topology/topology-types';
 
 type Format = 'uint32' | 'float32' | 'float32x2' | 'float32x4';

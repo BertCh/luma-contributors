@@ -10,8 +10,8 @@ import {
   makeCPUVector,
   getCPUVectorRows
 } from '../../utils/mixed-execution-test-utils';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import type {MultiscaleGeographicallyWeightedRegressionOperationProps} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-multiscale-geographically-weighted-regression-operation';
 
 it('rejects output float32 overflow on both backends instead of publishing an infinite limit iterate', async () => {

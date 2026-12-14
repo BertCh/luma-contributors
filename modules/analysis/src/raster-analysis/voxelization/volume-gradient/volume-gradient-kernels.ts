@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUFiniteDifference3D} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUFiniteDifference3D,
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUFiniteDifference3DPlanProps,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {type AnalysisFiniteDifference3DPlanProps} from '../../../analysis-core/kernels/analysis-port-types';
 import {allocateScratchResource} from '../../../analysis-core/kernels/allocate-scratch-resource';
 import {createSpatialStatisticsParameterNodes} from '../../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
@@ -130,7 +130,7 @@ fn getAxisGradient(row: u32, position: u32, extent: u32, stride: u32,
 export function getVolumeGradientDifferencePlan(
   [width, height, depth]: VolumeDimensions,
   boundary: GPUVolumeGradientBoundary
-): GPUFiniteDifference3DPlanProps {
+): AnalysisFiniteDifference3DPlanProps {
   return {width, height, depth, operator: 'gradient', boundary, spacing: [1, 1, 1]};
 }
 

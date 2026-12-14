@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
+import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, addGPUCommandNodes} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength

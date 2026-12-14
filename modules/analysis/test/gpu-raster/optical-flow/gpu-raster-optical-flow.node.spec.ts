@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {Buffer} from '@luma.gl/core';
 import {afterEach, expect, it} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPURasterOpticalFlow,
   GPURasterOpticalFlowOperation,

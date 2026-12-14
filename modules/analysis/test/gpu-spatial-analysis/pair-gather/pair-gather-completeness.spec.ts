@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import type {Buffer} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUPairGather} from '../../../src/gpu-spatial-analysis/pair-gather/index';
 import {

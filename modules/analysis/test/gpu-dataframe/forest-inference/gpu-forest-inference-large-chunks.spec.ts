@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUForestInference} from '../../../src/dataframe-analysis/forest-inference/gpu-forest-inference';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {doGraphDataViewsOverlap, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -33,7 +34,7 @@ export function validateSpatialStatisticsWritableDispatches(
       );
       validateRequirement(
         id,
-        !doGraphDataViewsOverlap(view, other),
+        !analysisViewsOverlap(view, other),
         `${name} and ${otherName} logical byte ranges must not overlap`
       );
     }

@@ -606,7 +606,7 @@ function createPackageFixture() {
       }
     })
   );
-  const packageNames = ['analysis', 'lenses', 'kepler'];
+  const packageNames = ['analysis', 'acoustics', 'lenses'];
   write(
     directory,
     'tsconfig.build.json',
@@ -636,7 +636,7 @@ function createPackageFixture() {
 
 it('measures the real package build pipeline including cold and reused CommonJS outputs in a private source snapshot', () => {
   const directory = createPackageFixture();
-  const packageNames = ['analysis', 'lenses', 'kepler'];
+  const packageNames = ['analysis', 'acoustics', 'lenses'];
   const result = run(directory, [
     '--project',
     'tsconfig.build.json',
@@ -782,7 +782,7 @@ it('R4 defaults packages to the patched compiler and loads sibling re-exports in
     readFileSync(join(ROOT, 'tsconfig.json'), 'utf8')
   ).compilerOptions.plugins;
   write(directory, 'tsconfig.json', JSON.stringify(configuration));
-  for (const packageName of ['analysis', 'lenses', 'kepler']) {
+  for (const packageName of ['analysis', 'acoustics', 'lenses']) {
     write(directory, `modules/${packageName}/src/index.ts`, "export {value} from './value';");
     write(directory, `modules/${packageName}/src/value.ts`, 'export const value = 3;');
   }
@@ -795,7 +795,7 @@ it('R4 defaults packages to the patched compiler and loads sibling re-exports in
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
   const reportMatch = result.stdout.match(/Report: (.*)/);
   const snapshot = join(directory, dirname(reportMatch![1]), 'workspace');
-  for (const packageName of ['analysis', 'lenses', 'kepler']) {
+  for (const packageName of ['analysis', 'acoustics', 'lenses']) {
     const entry = join(snapshot, `modules/${packageName}/dist/index`);
     const consumer = spawnSync(
       process.execPath,

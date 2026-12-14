@@ -6,10 +6,10 @@ import {
   GPUCommandGraph,
   GPUGraph,
   gpuGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   computeSkaterRegionsOnCPU,

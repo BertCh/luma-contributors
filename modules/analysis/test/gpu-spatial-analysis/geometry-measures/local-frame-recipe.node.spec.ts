@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
+import {gpuLocalFrameRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
@@ -315,6 +316,34 @@ function oneRowRecipeProps(graph: GPUCommandGraph): GPULocalFrameRecipeProps {
     })
   };
 }
+
+it('transfers local frame cleanup to the command graph when declared by definition', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = oneRowRecipeProps(graph);
+    const destroy = vi.fn();
+    const options: GPULocalFrameRecipeProps & {id: string} = {
+      ...props,
+      id: 'local',
+      createPlanarStage: (ports, target) => {
+        const stage = props.createPlanarStage(ports, target);
+        return {contributor: {...stage.contributor, destroy}};
+      }
+    };
+    graph.add(gpuLocalFrameRecipe, options);
+    expect(graph.getContribution('local', gpuLocalFrameRecipe).outputs.positions).toBe(
+      props.output.positions
+    );
+    expect(destroy).toHaveBeenCalledTimes(1);
+    graph.destroy();
+    graph.destroy();
+    expect(destroy).toHaveBeenCalledTimes(2);
+  } finally {
+    graph.destroy();
+    device.destroy();
+  }
+});
 
 it('refuses a planar stage that can resurrect a rejected row by overwriting the input mask', () => {
   const device = createNullWebGPUDevice();

@@ -18,13 +18,13 @@ const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../
 const GUARD_SCRIPT = 'scripts/check-upstream-first.mjs';
 const GUARD_TIMEOUT_MILLISECONDS = 120_000;
 const INTERNAL_BASELINE = 'scripts/upstream-first-internal-baseline.json';
-const GPU_CORE_ENTRY = '@luma.gl/graph/gpu-core';
+const GPU_CORE_ENTRY = '@luma.gl/graph/api';
 const IMPORT_FIXTURE = 'modules/analysis/test/tagged-import.ts';
 const TAGGED_IMPORT_TOTALS =
   /^luma\.gl @internal imports by name:\n(?: {2}\d+ \w+ <- @luma\.gl\/\S+\n)+/;
 
 const PUBLIC_FIXTURE = [
-  "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+  "import {GPUCommandGraph} from '@luma.gl/graph/api';",
   "import type {Device} from '@luma.gl/core';",
   "import {dggs} from '@luma.gl/shaders';",
   "// A comment that names '@luma.gl/graph/_internal/arrow' is not an import.",
@@ -50,7 +50,7 @@ const VIOLATING_FIXTURE = [
   `export const fourth = import('${VIOLATING_SPECIFIERS.dynamicInternal}');`,
   `import {fifth} from '${VIOLATING_SPECIFIERS.internalOfUncheckedPackage}';`,
   `import {sixth} from '${VIOLATING_SPECIFIERS.deepDistributionPath}';`,
-  "export {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+  "export {GPUCommandGraph} from '@luma.gl/graph/api';",
   'export type FixtureThird = Third;',
   'export const fixtureValues = [first, second, fifth, sixth];',
   ''
@@ -124,23 +124,23 @@ describe('scripts/check-upstream-first.mjs', () => {
   it.each([
     [
       're-exported value',
-      "import {validatePackedView} from '@luma.gl/graph/gpu-core';",
-      'validatePackedView'
+      "import {getViewBindingRange} from '@luma.gl/graph/api';",
+      'getViewBindingRange'
     ],
     [
       'renamed type',
-      "import {type GPUBoundedDispatchLayout as DispatchLayout} from '@luma.gl/graph/gpu-core';",
-      'GPUBoundedDispatchLayout'
+      "import {type GPUCommandGraphBuilder as DispatchLayout} from '@luma.gl/graph/api';",
+      'GPUCommandGraphBuilder'
     ],
     [
       'type-only declaration',
-      "import type {GPUBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';",
-      'GPUBoundedDispatchLayout'
+      "import type {GPUCommandGraphBuilder} from '@luma.gl/graph/api';",
+      'GPUCommandGraphBuilder'
     ],
     [
       'value from an escaped entry after a regex literal',
-      String.raw`const quote = /'/; import {validatePackedView} from '\u0040luma.gl/graph/gpu-core';`,
-      'validatePackedView'
+      String.raw`const quote = /'/; import {getViewBindingRange} from '\u0040luma.gl/graph/api';`,
+      'getViewBindingRange'
     ]
   ])('rejects a new @internal import of a %s', (_, source, name) => {
     withImportWorkspace(directory => {
@@ -157,14 +157,14 @@ describe('scripts/check-upstream-first.mjs', () => {
       'ambient module',
       IMPORT_FIXTURE,
       `declare module 'my-kernels' {
-        import type {GPUBoundedDispatchLayout as DispatchLayout} from '${GPU_CORE_ENTRY}';
+        import type {GPUCommandGraphBuilder as DispatchLayout} from '${GPU_CORE_ENTRY}';
         export function plan(): DispatchLayout;
       }`
     ],
     [
       'JavaScript JSDoc',
       'modules/analysis/test/tagged-import.js',
-      `/** @import {GPUBoundedDispatchLayout as DispatchLayout} from '${GPU_CORE_ENTRY}' */
+      `/** @import {GPUCommandGraphBuilder as DispatchLayout} from '${GPU_CORE_ENTRY}' */
       /** @type {DispatchLayout | undefined} */
       let layout;`
     ]
@@ -173,7 +173,7 @@ describe('scripts/check-upstream-first.mjs', () => {
       const run = runImportWorkspace(directory, source, {file});
       expect(run.exitCode, run.output).toBe(1);
       expect(run.output).toContain(
-        `NEW ${file}: luma.gl @internal import 'GPUBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'`
+        `NEW ${file}: luma.gl @internal import 'GPUCommandGraphBuilder' from '${GPU_CORE_ENTRY}'`
       );
     });
   });
@@ -231,13 +231,13 @@ describe('scripts/check-upstream-first.mjs', () => {
     withImportWorkspace(directory => {
       const file = 'modules/analysis/test/jsdoc-tagged-import-type.js';
       const source = [
-        `/** @typedef {import('${GPU_CORE_ENTRY}').GPUBoundedDispatchLayout} DispatchLayout */`,
-        `/** @type {typeof import('${GPU_CORE_ENTRY}').validatePackedView} */`,
+        `/** @typedef {import('${GPU_CORE_ENTRY}').GPUCommandGraphBuilder} DispatchLayout */`,
+        `/** @type {typeof import('${GPU_CORE_ENTRY}').getViewBindingRange} */`,
         'let validate;'
       ].join('\n');
       const run = runImportWorkspace(directory, source, {file});
       expect(run.exitCode, run.output).toBe(1);
-      for (const name of ['GPUBoundedDispatchLayout', 'validatePackedView']) {
+      for (const name of ['GPUCommandGraphBuilder', 'getViewBindingRange']) {
         expect(run.output).toContain(
           `NEW ${file}: luma.gl @internal import '${name}' from '${GPU_CORE_ENTRY}'`
         );
@@ -249,13 +249,13 @@ describe('scripts/check-upstream-first.mjs', () => {
     withImportWorkspace(directory => {
       const file = 'modules/analysis/test/jsdoc-nested-import-type.js';
       const source = [
-        `/** @type {typeof import('${GPU_CORE_ENTRY}').validatePackedView.length} */`,
+        `/** @type {typeof import('${GPU_CORE_ENTRY}').getViewBindingRange.length} */`,
         'let length;'
       ].join('\n');
       const run = runImportWorkspace(directory, source, {file});
       expect(run.exitCode, run.output).toBe(1);
       expect(run.output).toContain(
-        `NEW ${file}: luma.gl @internal import 'validatePackedView' from '${GPU_CORE_ENTRY}'`
+        `NEW ${file}: luma.gl @internal import 'getViewBindingRange' from '${GPU_CORE_ENTRY}'`
       );
     });
   });
@@ -288,19 +288,19 @@ describe('scripts/check-upstream-first.mjs', () => {
 
   it('accepts a baselined import and shows it with --all', () => {
     withImportWorkspace(directory => {
-      writeInternalAllowance(directory, 'getBoundedDispatchLayout');
+      writeInternalAllowance(directory, 'getViewBindingRange');
       const source = [
-        "import {getBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';",
-        "import {getBoundedDispatchLayout as planLayout} from '@luma.gl/graph/gpu-core';"
+        "import {getViewBindingRange} from '@luma.gl/graph/api';",
+        "import {getViewBindingRange as planLayout} from '@luma.gl/graph/api';"
       ].join('\n');
       const ordinary = runImportWorkspace(directory, source);
       expect(ordinary.exitCode, ordinary.output).toBe(0);
-      expect(ordinary.output).toContain(`  1 getBoundedDispatchLayout <- ${GPU_CORE_ENTRY}\n`);
+      expect(ordinary.output).toContain(`  1 getViewBindingRange <- ${GPU_CORE_ENTRY}\n`);
       expect(ordinary.output).not.toContain(IMPORT_FIXTURE);
       const all = runImportWorkspace(directory, source, {arguments_: ['--all']});
       expect(all.exitCode, all.output).toBe(0);
       expect(all.output).toContain(
-        `\n${IMPORT_FIXTURE}: luma.gl @internal import 'getBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'\n`
+        `\n${IMPORT_FIXTURE}: luma.gl @internal import 'getViewBindingRange' from '${GPU_CORE_ENTRY}'\n`
       );
     });
   });
@@ -308,7 +308,7 @@ describe('scripts/check-upstream-first.mjs', () => {
   it('rejects a stale allowance and accepts the adjacent untagged declaration', () => {
     withImportWorkspace(directory => {
       writeInternalAllowance(directory, 'getViewBindingRange');
-      const source = "import {getViewElementOffset} from '@luma.gl/graph/gpu-core';";
+      const source = "import {getViewElementOffset} from '@luma.gl/graph/api';";
       const stale = runImportWorkspace(directory, source);
       expect(stale.exitCode, stale.output).toBe(1);
       expect(stale.output).toContain(
@@ -332,14 +332,14 @@ describe('scripts/check-upstream-first.mjs', () => {
       const baselinePath = join(directory, INTERNAL_BASELINE);
       const original = readFileSync(baselinePath, 'utf8');
       const file = 'modules/analysis/test/replacement-import.ts';
-      const source = `import {getBoundedDispatchLayout} from '${GPU_CORE_ENTRY}';`;
+      const source = `import {getViewBindingRange} from '${GPU_CORE_ENTRY}';`;
       const update = runImportWorkspace(directory, source, {
         file,
         arguments_: ['--update-internal-baseline']
       });
       expect(update.exitCode, update.output).toBe(1);
       expect(update.output).toContain(
-        `NEW ${file}: luma.gl @internal import 'getBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'`
+        `NEW ${file}: luma.gl @internal import 'getViewBindingRange' from '${GPU_CORE_ENTRY}'`
       );
       expect(readFileSync(baselinePath, 'utf8')).toBe(original);
     });
@@ -361,7 +361,7 @@ describe('scripts/check-upstream-first.mjs', () => {
     ],
     ["import {Device as DEVICE} from '@luma.gl/core'; export const ANALYSIS_DEVICE = DEVICE;", 1],
     [
-      "import {GPU_FFT2D_MAX_DIMENSION as limit} from '@luma.gl/graph/gpu-core'; export const ANALYSIS_LIMIT = (limit);",
+      "import {GPU_FFT2D_MAX_DIMENSION as limit} from '@luma.gl/graph/api'; export const ANALYSIS_LIMIT = (limit);",
       0
     ]
   ] as const)('round 1 [B10] shares originating member and namespace semantics: %s', (text, count) => {
@@ -448,7 +448,7 @@ describe('scripts/check-upstream-first.mjs', () => {
       renamed: "import {Device} from '@luma.gl/core';\nexport {Device as AnalysisDevice};",
       typeOnly: "import type {Device} from '@luma.gl/core';\nexport type {Device};",
       defaultExport:
-        "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';\nexport default GPUCommandGraph;",
+        "import {GPUCommandGraph} from '@luma.gl/graph/api';\nexport default GPUCommandGraph;",
       localAlias:
         "import {Device} from '@luma.gl/core';\nconst LocalDevice = Device;\nexport {LocalDevice};",
       exportedAlias: "import {Device} from '@luma.gl/core';\nexport const LocalDevice = Device;",
@@ -466,7 +466,7 @@ describe('scripts/check-upstream-first.mjs', () => {
       typeAlias: "import type {Device} from '@luma.gl/core';\nexport type FixtureDevice = Device;",
       use: "import {Device} from '@luma.gl/core';\nexport function getDevice(device: Device) { return device; }",
       domainConstant:
-        "import {GPU_FFT2D_MAX_DIMENSION} from '@luma.gl/graph/gpu-core';\nexport const MAXIMUM_SPECTRAL_DIMENSION = GPU_FFT2D_MAX_DIMENSION;",
+        "import {GPU_FFT2D_MAX_DIMENSION} from '@luma.gl/graph/api';\nexport const MAXIMUM_SPECTRAL_DIMENSION = GPU_FFT2D_MAX_DIMENSION;",
       localExport: 'const value = 1;\nexport {value};\nexport default value;',
       otherPackage: "import {Table} from 'apache-arrow';\nexport {Table};"
     };
@@ -530,7 +530,7 @@ describe('scripts/check-upstream-first.mjs', () => {
       expect(lines).toContain(
         `${fixturePath}: non-public luma.gl import '${VIOLATING_SPECIFIERS.deepDistributionPath}'`
       );
-      expect(lines).toContain(`${fixturePath}: re-export from luma.gl '@luma.gl/graph/gpu-core'`);
+      expect(lines).toContain(`${fixturePath}: re-export from luma.gl '@luma.gl/graph/api'`);
       // Six imports and one re-export, and nothing from the repository tree itself.
       expect(lines.at(-1)).toBe('7 upstream-first violations');
       expect(lines).toHaveLength(8);

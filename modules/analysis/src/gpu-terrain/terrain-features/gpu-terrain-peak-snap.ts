@@ -2,20 +2,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   assertCompatibleGPUVerticalDatums,
   resolveGPUElevationVerticalDatum
 } from '../../analysis-core/contracts/vertical-datum';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getStorageBindingElementLimit,
   validateGraphViewsBelongToGraph,
@@ -30,6 +34,8 @@ import {
   writeRasterGridParameterValues
 } from '../../analysis-core/contracts/raster-grid';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
@@ -254,10 +260,29 @@ export class GPUTerrainPeakSnap implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUTerrainPeakSnapProps;
 
-  constructor(props: GPUTerrainPeakSnapProps) {
-    this.id = props.id ?? 'terrain-peak-snap';
+  constructor(inputProps: GPUTerrainPeakSnapProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-peak-snap', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      cellSizeMode: true,
+      maximumRadiusPixels: true,
+      candidates: true,
+      candidateHeights: true,
+      candidateVerticalDatum: true,
+      elevationVerticalDatum: true,
+      candidateRadii: true,
+      parameters: true,
+      output: {
+        positions: true,
+        heights: true,
+        snapStatus: true,
+        snapDistance: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['radiusClamped'])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     if (props.candidateVerticalDatum !== undefined && !props.candidateHeights) {
       throw new Error(`${id} candidateVerticalDatum needs candidateHeights`);
     }

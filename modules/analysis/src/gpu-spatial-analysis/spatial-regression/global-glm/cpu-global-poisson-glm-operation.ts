@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../../analysis-core/operations/contributor-output-declarations';
 import {
   validateRequirement,
   validateViewLength
@@ -315,7 +316,7 @@ export function computeGlobalPoissonGLMOnCPU(
 }
 
 /** Binary64 implementation of the same GPUGraph operation, with float32 graph vectors. */
-export class CPUGlobalPoissonGLMOperation extends GPUCPUOperation {
+export class CPUGlobalPoissonGLMOperation extends CPUAnalysisOperation {
   constructor(props: GlobalPoissonGLMOperationProps) {
     const {id, inputs, outputNames, outputs, rowCount, shape} = getGlobalPoissonGLMOperationPorts(
       props,
@@ -324,12 +325,7 @@ export class CPUGlobalPoissonGLMOperation extends GPUCPUOperation {
     super({
       id,
       inputs,
-      outputs: Object.fromEntries(
-        Object.values(outputs).map(({value, format, length}) => [
-          value,
-          gpuGraph.vector(format, {length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(outputs),
       execute({inputs: values}) {
         const response = getCPUOperationFloat32Rows(id, values, 'response');
         validateViewLength(id, 'response', response, rowCount);

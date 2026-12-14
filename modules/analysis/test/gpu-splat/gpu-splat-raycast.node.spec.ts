@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatRaycast,
   getGPUSplatRaycastParameterValues,
@@ -251,6 +252,58 @@ it('snapshots nested views and emits valid bounded ordered WGSL and exact estima
   );
   for (const {id, source, constants} of sources.configurations) {
     expect(auditWGSLModule(source, constants), id).toEqual([]);
+  }
+});
+
+it('writes a single scalar or vector destination directly in the walk, including padded views', () => {
+  for (const name of ['hitPositions', 'hitRows', 'transmittances'] as const) {
+    const {graph, props, view} = makeRaycast();
+    const backing = view('padded-result', 'uint32', 16);
+    const destination = graph.createDataView(backing.buffer, {
+      format: props.output[name].format,
+      length: 3,
+      byteOffset: 4
+    });
+    const contributor = new GPUSplatRaycast({...props, output: {[name]: destination}});
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes).toHaveLength(4);
+    expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
+    const walk = nodes.find(node => node.id.endsWith('-ray-walk'));
+    expect(
+      walk?.resources?.some(resource => 'buffer' in resource && resource.buffer === destination)
+    ).toBe(true);
+    const sources = getParsedKernelSources(nodes);
+    expect(sources.has('gpu-splat-raycast-publish-0')).toBe(false);
+    for (const {id, source, constants} of sources.configurations) {
+      expect(auditWGSLModule(source, constants), id).toEqual([]);
+    }
+  }
+});
+
+it('rejects output aliases imported through separate wrappers over one native handle', () => {
+  const {graph, props} = makeRaycast();
+  const descriptor = {byteLength: 12, usage: Buffer.STORAGE};
+  const first = graph.device.createBuffer(descriptor);
+  const second = graph.device.createBuffer(descriptor);
+  const handle = {};
+  try {
+    Object.defineProperty(first, 'handle', {value: handle});
+    Object.defineProperty(second, 'handle', {value: handle});
+    const output = (id: string, buffer: Buffer) =>
+      graph.createDataView(graph.importBuffer({id, ...descriptor}, buffer), {
+        format: 'uint32',
+        length: 3
+      });
+    expect(
+      () =>
+        new GPUSplatRaycast({
+          ...props,
+          output: {hitRows: output('first', first), rowStatus: output('second', second)}
+        })
+    ).toThrow(/must not share a buffer with output/);
+  } finally {
+    second.destroy();
+    first.destroy();
   }
 });
 

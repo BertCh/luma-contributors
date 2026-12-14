@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createGraphChunkGroupKernelNode} from '../../src/analysis-core/kernels/graph-chunk-groups';
 import {
@@ -17,12 +17,12 @@ const readWorkgroupCount = vi.fn();
 
 // The Node project shares its module cache across specs.
 vi.hoisted(() => vi.resetModules());
-vi.mock(import('@luma.gl/graph/gpu-core'), async importOriginal => {
+vi.mock(import('../../src/analysis-core/kernels/analysis-dispatch'), async importOriginal => {
   const graphCore = await importOriginal();
-  const planDispatch = graphCore.getBoundedDispatchLayout;
+  const planDispatch = graphCore.planAnalysisDispatch;
   return {
     ...graphCore,
-    getBoundedDispatchLayout: (...parameters: Parameters<typeof planDispatch>) => {
+    planAnalysisDispatch: (...parameters: Parameters<typeof planDispatch>) => {
       const layout = planDispatch(...parameters);
       if (parameters[0] !== 'RecordTest' && parameters[0] !== 'unrecorded-chunk-group')
         return layout;

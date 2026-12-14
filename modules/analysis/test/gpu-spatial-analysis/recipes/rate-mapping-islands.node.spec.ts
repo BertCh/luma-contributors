@@ -4,9 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {addSpatialRateRecipe} from '../../../src/gpu-spatial-analysis/recipes/rate-mapping-recipes';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

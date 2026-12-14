@@ -15,9 +15,9 @@ import {computeVectorStraightSkeletonOnCPU} from '../../../src/gpu-spatial-analy
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {GPUPolygonPrecisionReduction} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-precision-reduction';
 import {createTopologyOutput} from './topology-output';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

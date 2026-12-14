@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {GPU_IRREGULAR_TEMPORAL_AXIS, type GPUTemporalContext} from '../contracts/temporal-context';
 import {
   getTypedArrayName,
@@ -220,7 +220,7 @@ function uploadTimeChunk<Format extends TimeUploadFormat>(
       buffer,
       format,
       length: values.length / getTimeWordsPerRow(format),
-      ownsBuffer: true
+      bufferOwnership: 'adopt'
     });
   } catch (error) {
     buffer.destroy();

@@ -5,7 +5,11 @@
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPURasterRegionGraphOperation} from '../../../src/raster-analysis/remote-sensing/gpu-raster-region-graph-operation';
-import {GPUCommandGraph, GraphDataView, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraphDataView as GraphDataView,
+  createTransientView
+} from '@luma.gl/graph/api';
 import {
   GPURasterRegionGraph,
   getRasterRegionGraphExecutionPlan

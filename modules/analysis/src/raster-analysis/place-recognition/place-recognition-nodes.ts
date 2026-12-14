@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUMatMul} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUMatMul,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphBufferDescriptor,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferDescriptor,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUSimilaritySearch, type GraphEmbeddingMatrix} from '@luma.gl/graph/gpu-vector-search';
 import {
   createWGSLKernelNode,
@@ -348,7 +348,7 @@ function declarePlaceRecognitionSearch<Parameters>(
   Object.defineProperty(graph, 'createTransientBuffer', {
     configurable: true,
     writable: true,
-    value: (descriptor: GraphBufferDescriptor) =>
+    value: (descriptor: GPUGraphBufferDescriptor) =>
       allocateScratchResource(descriptor.id, id => createTransientBuffer({...descriptor, id}))
   });
   try {

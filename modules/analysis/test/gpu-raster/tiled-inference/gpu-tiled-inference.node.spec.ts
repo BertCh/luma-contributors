@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {createRequire} from 'node:module';
 import {Buffer} from '@luma.gl/core';
 import {
-  createGPUComputeCommandNode,
   createTransientView,
   GPUCommandGraph,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {ScalarData, WgslExec, WgslParser} from 'wgsl_reflect';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -274,11 +274,11 @@ it('partitions 16,641 radius-zero contributions to one pixel without splitting t
 
 it('accepts command resources whose graph view comes from the CommonJS entry point', () => {
   const require = createRequire(import.meta.url);
-  const commonJS: typeof import('@luma.gl/graph/gpu-core') = require('@luma.gl/graph/gpu-core');
+  const commonJS: typeof import('@luma.gl/graph/api') = require('@luma.gl/graph/api');
   const graph = new commonJS.GPUCommandGraph(createNullWebGPUDevice());
   const {props} = fixture(graph);
   const view = props.input[0].storage.values;
-  expect(view).toBeInstanceOf(commonJS.GraphDataView);
+  expect(view).toBeInstanceOf(commonJS.GPUGraphDataView);
   expect(view).not.toBeInstanceOf(GraphDataView);
   expect(() => graph.add(new GPUTiledInference(props))).not.toThrow();
 });
@@ -766,18 +766,17 @@ it('rejects implicit private indirect scratch and accepts indirect dispatch from
       scratchByteLengths: [12],
       addTileToGraph(tileGraph, tile) {
         // Only the condition references the buffer. luma.gl adds its resource when it adds the node.
-        tileGraph.add(
-          createGPUComputeCommandNode({
-            id: `${tile.id}-gate-fixture`,
-            condition: {
-              id: `${tile.id}-gate`,
-              source: 'gpu',
-              mode: 'indirect',
-              buffer: usePrivate ? privateBuffer : tile.scratch[0].buffer
-            },
-            compile: () => ({encode() {}})
-          })
-        );
+        tileGraph.add({
+          type: 'compute',
+          id: `${tile.id}-gate-fixture`,
+          condition: {
+            id: `${tile.id}-gate`,
+            source: 'gpu',
+            mode: 'indirect',
+            buffer: usePrivate ? privateBuffer : tile.scratch[0].buffer
+          },
+          compile: () => ({encode() {}})
+        } satisfies GPUCommandGraphComputeNode);
       }
     };
   }
@@ -804,13 +803,11 @@ it('preflights duplicate model and tiler node IDs before insertion and permits a
             if (rejection === 'empty') return;
             props.model.addTileToGraph(tileGraph, tile);
             if (tile.tile.index !== 0) return;
-            tileGraph.add(
-              createGPUComputeCommandNode({
-                id:
-                  rejection === 'model-duplicate' ? `${tile.id}-model` : 'tiled-inference-finalize',
-                compile: () => ({encode() {}})
-              })
-            );
+            tileGraph.add({
+              type: 'compute',
+              id: rejection === 'model-duplicate' ? `${tile.id}-model` : 'tiled-inference-finalize',
+              compile: () => ({encode() {}})
+            } satisfies GPUCommandGraphComputeNode);
           }
         }
       });

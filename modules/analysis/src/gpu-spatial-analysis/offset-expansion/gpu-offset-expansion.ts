@@ -3,11 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateSinglePackedView
@@ -90,10 +94,19 @@ export class GPUOffsetExpansion implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUOffsetExpansionProps;
 
-  constructor(props: GPUOffsetExpansionProps) {
-    this.id = props.id ?? 'offset-expansion';
+  constructor(inputProps: GPUOffsetExpansionProps) {
+    const {id, props} = captureContributorProps(inputProps, 'offset-expansion', {
+      offsets: true,
+      ownerMap: true,
+      output: {
+        owners: true,
+        localIndex: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['count', 'requiredCount', 'overflow'])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     validateSinglePackedView(props.offsets, ['uint32'], `${id} offsets`);
     if (props.offsets.length < 2) {

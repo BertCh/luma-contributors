@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GraphDataView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGraphDataView as GraphDataView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   validateCapacity,
@@ -12,6 +12,7 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBand,
@@ -38,6 +39,23 @@ export type RasterAlgebraInput = GraphDataView<'float32'> | GPURasterBand;
 /** Narrows a published raster band without inspecting any cell contents. @internal */
 export function isRasterAlgebraBand(input: RasterAlgebraInput): input is GPURasterBand {
   return 'storage' in input;
+}
+
+/* Stack order and calibration are construction-time, while each graph view stays live. */
+export function captureRasterAlgebraStack(
+  stack: GraphDataView<'float32'> | readonly GPURasterBand[]
+): GraphDataView<'float32'> | readonly GPURasterBand[] {
+  if (!Array.isArray(stack)) return stack;
+  // Leave invalid entries for the stack validator to report with their layer index.
+  return Object.freeze(
+    Array.from(stack, band =>
+      band && typeof band === 'object' && isRasterAlgebraBand(band) ? captureRasterBand(band) : band
+    )
+  );
+}
+
+export function captureRasterAlgebraInput(input: RasterAlgebraInput): RasterAlgebraInput {
+  return isRasterAlgebraBand(input) ? captureRasterBand(input) : input;
 }
 
 /** Returns the original input views for aliasing and graph-ownership checks. @internal */

@@ -10,7 +10,7 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {CPUBrownianBridgeUtilizationOperation} from '../../../src/gpu-spatial-analysis/trajectory-home-range/cpu-brownian-bridge-utilization-operation';
 import {GPUBrownianBridgeUtilizationOperation} from '../../../src/gpu-spatial-analysis/trajectory-home-range/gpu-brownian-bridge-utilization-operation';
-import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {getBrownianBridgeCellFixOffset} from '../../../src/gpu-spatial-analysis/trajectory-home-range/brownian-bridge-coordinates';
 

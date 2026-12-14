@@ -4,11 +4,11 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {
   resolveGPUSpatialContext,
   type GPUCompletenessStatusPort,
@@ -22,6 +22,7 @@ import {
 } from '../../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
@@ -31,6 +32,11 @@ import {
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {validateDisjointWritableViews} from '../../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRasterStorageBindings} from '../../raster-grid/raster-storage-preflight';
+import {
+  getOccupiedVolumeRegionNodes,
+  prepareOccupiedVolumeRegions,
+  type GPUOccupiedVolumeRegionsOutput
+} from '../occupied-volume-regions';
 import {
   GPU_VOLUME_VOXELIZATION_MAXIMUM_AXIS_CELLS,
   type GPUVolumeVoxelizationGrid
@@ -62,6 +68,8 @@ export type GPUVolumeOccupancyFusionOutput = {
   validity: GraphDataView<'uint32'>;
   /** One uint32 row per field. Rewritten on every submission. */
   status: GPUVolumeOccupancyFusionStatus;
+  /** Optional components of observed nonnegative log odds. Frame completeness remains separate. */
+  regions?: GPUOccupiedVolumeRegionsOutput;
 };
 
 export type GPUVolumeOccupancyFusionProps = {
@@ -110,6 +118,8 @@ export class GPUVolumeOccupancyFusion implements GPUCommandNodeProducer {
   readonly id: string;
   readonly spatialContext: GPUSpatialContext;
   readonly cellCount: number;
+  readonly estimatedCommandNodeCount: number;
+  private readonly regions: ReturnType<typeof prepareOccupiedVolumeRegions>;
   private readonly configuration: Readonly<GPUVolumeOccupancyFusionProps>;
   private readonly views: readonly (GraphDataView | undefined)[];
   private readonly maximumCellVisitsPerRay: number;
@@ -172,10 +182,11 @@ export class GPUVolumeOccupancyFusion implements GPUCommandNodeProducer {
     validateRequirement(id, typeof reset === 'boolean', 'reset must be a boolean');
 
     validateRequirement(id, captured.output != null, 'output must be given');
-    const {logOdds, validity, status} = captureConstructionFields(captured.output, [
+    const {logOdds, validity, status, regions} = captureConstructionFields(captured.output, [
       'logOdds',
       'validity',
-      'status'
+      'status',
+      'regions'
     ]);
     validateRequirement(id, status != null, 'output.status must be given');
     const outputStatus = captureWritableStatusFields(id, status, STATUS_FIELDS);
@@ -204,7 +215,18 @@ export class GPUVolumeOccupancyFusion implements GPUCommandNodeProducer {
     };
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs);
-    this.views = [...Object.values(inputs), ...Object.values(outputs)];
+    this.regions = prepareOccupiedVolumeRegions(id, this.cellCount, regions, {
+      ...inputs,
+      ...outputs
+    });
+    this.views = [
+      ...Object.values(inputs),
+      ...Object.values(outputs),
+      ...Object.values(this.regions?.views ?? {})
+    ];
+    // Prepare, clear, optional traversal, integration and status publication.
+    this.estimatedCommandNodeCount = 5 + (this.regions?.estimatedCommandNodeCount ?? 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.configuration = {
       origins,
       endpoints,
@@ -237,7 +259,16 @@ export class GPUVolumeOccupancyFusion implements GPUCommandNodeProducer {
       graph.device.limits.maxStorageBuffersPerShaderStage,
       'device maxStorageBuffersPerShaderStage'
     );
-    return createOccupancyFusionNodes(graph, id, configuration, cellCount, maximumCellVisitsPerRay);
+    return [
+      ...createOccupancyFusionNodes(graph, id, configuration, cellCount, maximumCellVisitsPerRay),
+      ...getOccupiedVolumeRegionNodes(
+        graph,
+        id,
+        configuration.grid.dimensions,
+        configuration.output,
+        this.regions
+      )
+    ];
   }
 }
 

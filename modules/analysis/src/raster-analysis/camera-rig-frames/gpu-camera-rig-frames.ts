@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, Texture, type Device} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer, Texture, type Device} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   GPUCommandGraph,
-  GraphExternalTextureHandle,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphExternalTextureHandle,
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPU_FRAME_STAMP_LAYOUT} from '../../analysis-core/contracts/camera-geometry';
 import {
   captureConstructionFields,
@@ -373,28 +373,27 @@ export class GPUCameraRigFrames
     const outputFrameStamps = output.frameStamps;
     if (frameStamps !== undefined && outputFrameStamps !== undefined) {
       const size = frameStamps.length * WORD_BYTE_LENGTH;
-      nodes.push(
-        createGPUCopyCommandNode<Parameters>({
-          id: `${id}-publish-stamps`,
-          dependsOn: [`${id}-publish`],
-          resources: [
-            {buffer: frameStamps, usage: 'copy-source'},
-            {buffer: outputFrameStamps, usage: 'copy-destination'}
-          ],
-          workload: {operation: id, commandCount: 1, readByteLength: size, writeByteLength: size},
-          compile: () => ({
-            encode: ({commandEncoder, getBuffer}) => {
-              commandEncoder.copyBufferToBuffer({
-                sourceBuffer: getBuffer(frameStamps),
-                sourceOffset: frameStamps.byteOffset,
-                destinationBuffer: getBuffer(outputFrameStamps),
-                destinationOffset: outputFrameStamps.byteOffset,
-                size
-              });
-            }
-          })
+      nodes.push({
+        type: 'copy',
+        id: `${id}-publish-stamps`,
+        dependsOn: [`${id}-publish`],
+        resources: [
+          {buffer: frameStamps, usage: 'copy-source'},
+          {buffer: outputFrameStamps, usage: 'copy-destination'}
+        ],
+        workload: {operation: id, commandCount: 1, readByteLength: size, writeByteLength: size},
+        compile: () => ({
+          encode: ({commandEncoder, getBuffer}) => {
+            commandEncoder.copyBufferToBuffer({
+              sourceBuffer: getBuffer(frameStamps),
+              sourceOffset: frameStamps.byteOffset,
+              destinationBuffer: getBuffer(outputFrameStamps),
+              destinationOffset: outputFrameStamps.byteOffset,
+              size
+            });
+          }
         })
-      );
+      } satisfies GPUCommandGraphCopyNode<Parameters>);
     }
     return nodes;
   }
@@ -539,7 +538,7 @@ function captureTextureSource(
     const {texture} = input;
     validateRequirement(
       id,
-      texture instanceof GraphExternalTextureHandle && texture.graph === graph,
+      texture instanceof GPUGraphExternalTextureHandle && texture.graph === graph,
       `${path}.texture must be an external texture in the caller graph`
     );
     return captureVideoFrameTextureSource(

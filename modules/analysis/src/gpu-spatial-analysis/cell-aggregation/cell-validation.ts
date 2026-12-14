@@ -10,8 +10,12 @@ import {
   CELL_LEVEL_PARAMETER_WORD_COUNT,
   CELL_LEVEL_MAXIMUM_BINDING_COUNT
 } from './cell-level-kernel';
-import type {Device} from '@luma.gl/core';
-import {type GPUCommandGraph, type GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {
+  type GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   validateGPUStorageBindingByteLength,

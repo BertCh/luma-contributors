@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {GPUGraph, gpuGraph, type GPUGraphOperation} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph, type GPUGraphStep as GPUGraphOperation} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {
   makeCPUVector,
   getCPUVectorRows,

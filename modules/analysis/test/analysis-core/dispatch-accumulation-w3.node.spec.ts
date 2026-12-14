@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -124,7 +124,7 @@ it('ENT-03 shares opt-in records between independently loaded modules in both di
 });
 
 it('COMMON-W3 preserves foreign single-chunk and empty scratch vector identities', async () => {
-  const {GraphVectorView} = await import('@luma.gl/graph/gpu-core');
+  const {GPUGraphVectorView: GraphVectorView} = await import('@luma.gl/graph/api');
   const device = createNullWebGPUDevice();
   try {
     for (const lengths of [[], [0], [1], [0, 1, 0]]) {

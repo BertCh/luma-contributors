@@ -10,7 +10,7 @@ import {
   snapshotWeightsPort
 } from '../spatial-weights/weights-construction-snapshot';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUMultipleTestingMethod} from '../../analysis-core/contracts/index';
 import {getRecipeView as getOrCreateView, validateRecipeBoundary} from './recipe-utils';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';

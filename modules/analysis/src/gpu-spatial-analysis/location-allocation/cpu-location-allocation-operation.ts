@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {snapshotLocationAllocationOperationProps} from './location-allocation-construction';
 import {
   validateCapacity,
@@ -342,7 +343,7 @@ export function computeLocationAllocationOnCPU(
 }
 
 /** CPU twin with budgeted, zero-tolerance best-swap improvement when the phase is enabled. */
-export class CPULocationAllocationOperation extends GPUCPUOperation {
+export class CPULocationAllocationOperation extends CPUAnalysisOperation {
   constructor(props: LocationAllocationOperationProps) {
     props = snapshotLocationAllocationOperationProps(props);
     const id = props.id ?? 'location-allocation';
@@ -361,12 +362,7 @@ export class CPULocationAllocationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const result = computeLocationAllocationOnCPU(
           {

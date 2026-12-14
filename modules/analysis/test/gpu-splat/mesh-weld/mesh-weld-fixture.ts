@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUIndexedMeshStatus} from '../../../src/analysis-core/representation-contract/gpu-indexed-mesh';
 import type {GPURepresentationFrame} from '../../../src/analysis-core/representation-contract/representation-descriptor';
 import type {

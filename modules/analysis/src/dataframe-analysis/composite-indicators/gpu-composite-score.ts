@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -185,10 +186,24 @@ export class GPUCompositeScore implements GPUCommandNodeProducer {
   /** Row count, `indicators.length / indicatorCount`. */
   readonly rowCount: number;
 
-  constructor(props: GPUCompositeScoreProps) {
-    this.id = props.id ?? 'composite-score';
+  constructor(inputProps: GPUCompositeScoreProps) {
+    const {id, props} = captureContributorProps(inputProps, 'composite-score', {
+      indicators: true,
+      indicatorCount: true,
+      mask: true,
+      parameters: true,
+      enableRank: true,
+      enablePrincipalComponent: true,
+      output: {
+        score: true,
+        scaled: true,
+        columnStatistics: true,
+        loadings: true,
+        principalComponentSummary: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     const {indicatorCount, output} = props;
     validateCapacity(
       id,

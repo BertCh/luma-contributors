@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   type GraphChunkDispatchPlan
@@ -35,6 +35,7 @@ export function createAffineChunkNodes<Parameters>(
     parameters?: GraphDataView<'float32'>;
     featureTransforms?: GraphDataView<'float32'>;
     featureCount: number;
+    usesPointCenter: boolean;
   }
 ): readonly GPUCommandNode<Parameters>[] {
   const sideBindings = Object.entries({
@@ -46,13 +47,20 @@ export function createAffineChunkNodes<Parameters>(
   }).flatMap(([name, view]) => (view ? [{name, view}] : []));
   // Resolve dispatch bounds before declaring the parameter allocation.
   const layouts = props.plan.chunks.map(chunk =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       props.id,
       chunk.length,
       AFFINE_CHUNK_WORKGROUP_SIZE,
       graph.device.limits.maxComputeWorkgroupsPerDimension
     )
   );
+  const featureLookup = props.ringOffsets
+    ? `
+  let ring = max(upperBoundRingOffsets(0u, ${props.ringOffsets.length - 1}u, globalIndex), 1u) - 1u;
+  ${props.polygonOffsets ? `let polygon = max(upperBoundPolygonOffsets(0u, ${props.polygonOffsets.length - 1}u, ring), 1u) - 1u;` : ''}
+  let featureIndex = min(${props.featureOffsets ? `max(upperBoundFeatureOffsets(0u, ${props.featureOffsets.length - 1}u, ${props.polygonOffsets ? 'polygon' : 'ring'}), 1u) - 1u` : 'ring'}, ${props.featureCount - 1}u);
+`
+    : 'let featureIndex = globalIndex;';
   const source = `
 @group(0) @binding(0) var<storage, read> chunkParameters: array<u32>;
 @group(0) @binding(1) var<storage, read> positions: array<f32>;
@@ -83,9 +91,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     props.featureTransforms
       ? `
   let globalIndex = chunkParameters[0] + index;
-  let ring = max(upperBoundRingOffsets(0u, ${props.ringOffsets!.length - 1}u, globalIndex), 1u) - 1u;
-  ${props.polygonOffsets ? `let polygon = max(upperBoundPolygonOffsets(0u, ${props.polygonOffsets.length - 1}u, ring), 1u) - 1u;` : ''}
-  let featureIndex = min(${props.featureOffsets ? `max(upperBoundFeatureOffsets(0u, ${props.featureOffsets.length - 1}u, ${props.polygonOffsets ? 'polygon' : 'ring'}), 1u) - 1u` : 'ring'}, ${props.featureCount - 1}u);
+  ${featureLookup}
   let base = 6u * featureIndex + featureTransformsOffset;
   let result = vec2f(
     featureTransforms[base] * point.x + featureTransforms[base + 1u] * point.y + featureTransforms[base + 4u],
@@ -96,7 +102,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   let d = parameters[parametersOffset + 2u];
   let e = parameters[parametersOffset + 3u];
   let translation = vec2f(parameters[parametersOffset + 4u], parameters[parametersOffset + 5u]);
-  let origin = vec2f(parameters[parametersOffset + 6u], parameters[parametersOffset + 7u]);
+  var origin = vec2f(parameters[parametersOffset + 6u], parameters[parametersOffset + 7u]);
+  ${props.usesPointCenter ? 'if (u32(parameters[parametersOffset + 8u] + 0.5) == 1u) { origin = point; }' : ''}
   let relative = point - origin;
   let result = vec2f(a * relative.x + b * relative.y, d * relative.x + e * relative.y) + origin + translation;`
   }
@@ -115,7 +122,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         const parameters = slots[chunk.chunkIndex];
         const positions = chunk.views['positions'];
         const outputPositions = chunk.views['output.positions'];
-        return createGPUComputeCommandNode<Parameters>({
+        return {
+          type: 'compute',
           id: `${props.id}-transform-${chunk.chunkIndex}`,
           workload: {
             operation: 'GPUAffineTransform',
@@ -167,7 +175,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<Parameters>;
       })
   ];
 }

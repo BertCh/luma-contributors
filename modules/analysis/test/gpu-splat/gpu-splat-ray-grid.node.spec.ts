@@ -11,7 +11,7 @@ import {
   type GPUSplatRayGridProps
 } from '@luma-contributors/analysis/splat-analysis';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {snapshotSplatRayGridStatus} from '../../src/splat-analysis/operations/splat-ray-grid-nodes';
 import {validateSplatRayGridPort} from '../../src/splat-analysis/operations/splat-ray-grid-port';

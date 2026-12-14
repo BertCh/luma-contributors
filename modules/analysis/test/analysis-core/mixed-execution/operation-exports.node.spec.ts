@@ -5,7 +5,8 @@
 // dev-docs/contributor-contract.md section 14: a CPU twin is exported from its family entry point
 // together with the operation form of its contributor and the function that does the computation.
 
-import {GPUCommandOperation, GPUCPUOperation} from '@luma.gl/graph/gpu-core';
+import {AnalysisCommandOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
+import {CPUAnalysisOperation} from '@luma-contributors/analysis/analysis-core';
 import {expect, it} from 'vitest';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
@@ -303,10 +304,14 @@ function assertOperationForms(families = FAMILIES): void {
   for (const [family, exports] of Object.entries(families)) {
     for (const [name, value] of Object.entries(exports)) {
       const qualified = qualifyForm(family, name);
+      if (qualified === qualifyForm('analysis-core', 'CPUAnalysisOperation')) {
+        expect(value).toBe(CPUAnalysisOperation);
+        continue;
+      }
       const isGPUOperation =
         typeof value === 'function' &&
         name !== 'GPUContributorOperation' &&
-        value.prototype instanceof GPUCommandOperation;
+        value.prototype instanceof AnalysisCommandOperation;
       if (
         expected.has(qualified) ||
         /^CPU\w+Operation$/.test(name) ||
@@ -318,7 +323,7 @@ function assertOperationForms(families = FAMILIES): void {
         expect(typeof value, qualified).toBe('function');
         if (/^CPU\w+Operation$/.test(name)) {
           expect(
-            (value as {prototype: unknown}).prototype instanceof GPUCPUOperation,
+            (value as {prototype: unknown}).prototype instanceof CPUAnalysisOperation,
             qualified
           ).toBe(true);
         } else if (/^GPU\w+(?:Graph)?Operation$/.test(name)) {

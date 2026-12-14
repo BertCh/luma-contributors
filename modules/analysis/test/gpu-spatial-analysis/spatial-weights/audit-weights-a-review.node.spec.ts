@@ -19,7 +19,7 @@ import {CPUSpatialWeightsValidationOperation} from '../../../src/gpu-spatial-ana
 import {GPUSpatialWeightsValidationOperation} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-spatial-weights-validation-operation';
 import {addContiguityOrderCorrelogramRecipe} from '../../../src/gpu-spatial-analysis/recipes/contiguity-order-correlogram-recipe';
 import {GPUSpatialWeightsTranspose} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-spatial-weights-transpose';
-import {GPUReduction} from '@luma.gl/graph/gpu-core';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 
 useCPUExecutorTestHooks();
@@ -69,7 +69,7 @@ it.each([
   const reduction = vi
     .spyOn(GPUReduction.prototype, 'getCommandNodes')
     .mockImplementation(function (this: GPUReduction, graph) {
-      const source = this.input as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
+      const source = this.input as import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
       const {output, id} = this;
       return [
         createWGSLKernelNode(graph, {
@@ -539,7 +539,7 @@ it('review 2 R3: recipe publishes described higher-order weights and retains raw
       values: setup.input(Float32Array.of(1, 2, 4), 'float32')
     });
     const nodes = (
-      setup.graph as unknown as {nodes: import('@luma.gl/graph/gpu-core').GPUCommandNode[]}
+      setup.graph as unknown as {nodes: import('@luma.gl/graph/api').GPUCommandGraphNode[]}
     ).nodes;
     executeCommandNodesOnCPU(
       nodes.filter(
@@ -615,7 +615,7 @@ it('review 2 R1: transpose revalidates required distances and corrected status a
           neighbors: setup.input(Uint32Array.of(1 - rowStart), 'uint32'),
           weights: setup.input(Float32Array.of(rowStart ? 4 : 2), 'float32'),
           distances: setup.input(Float32Array.of(rowStart ? 11 : 7), 'float32') as
-            | import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
+            | import('@luma.gl/graph/api').GPUGraphDataView<'float32'>
             | undefined
         }
       }));

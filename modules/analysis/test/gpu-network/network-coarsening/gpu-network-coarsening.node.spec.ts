@@ -8,9 +8,13 @@ import {
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createHash} from 'node:crypto';
 import {Buffer, type Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getResourceBuffer} from '../network-resource-buffers';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {getForbiddenFlowWGSLIdentifiers} from '../flow-aggregation/flow-wgsl-review';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

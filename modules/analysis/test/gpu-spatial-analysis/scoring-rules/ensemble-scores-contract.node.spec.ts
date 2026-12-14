@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {GPUEnsembleScores} from '../../../src/gpu-spatial-analysis/scoring-rules/gpu-ensemble-scores';
 import {
   auditWGSLModule,

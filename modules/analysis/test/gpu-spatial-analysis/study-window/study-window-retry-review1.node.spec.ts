@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
-import {GPUData} from '@luma.gl/graph/gpu-data';
-import {
-  createGPUCopyCommandNode,
-  GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import {DynamicBuffer} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -33,8 +30,9 @@ for (const dynamic of [false, true])
         byteLength: 512,
         usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
       });
+      buffer.transferOwnershipTo(null);
       buffers.push(buffer);
-      const wrapper = new DynamicBuffer(device, {buffer, ownsBuffer: false});
+      const wrapper = new DynamicBuffer(device, {buffer});
       wrappers.push(wrapper);
       return original.importGPUData(
         name,
@@ -43,7 +41,7 @@ for (const dynamic of [false, true])
           format,
           length,
           byteOffset: 256,
-          ownsBuffer: false
+          bufferOwnership: 'borrow'
         })
       );
     };
@@ -131,13 +129,12 @@ for (const dynamic of [false, true])
       // Preserve actual graph resources/hazards in host encoding shells: NullDevice has no compute
       // pipelines. The real emitted producer and snapshot copy are executed below in the interpreter.
       for (const node of [writer, copy])
-        fresh.add(
-          createGPUCopyCommandNode({
-            id: node.id,
-            resources: node.resources,
-            compile: () => ({encode: () => {}})
-          })
-        );
+        fresh.add({
+          type: 'copy',
+          id: node.id,
+          resources: node.resources,
+          compile: () => ({encode: () => {}})
+        } satisfies GPUCommandGraphCopyNode);
       const compiled = fresh.compile();
       const encoder = device.createCommandEncoder();
       try {

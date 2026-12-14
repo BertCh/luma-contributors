@@ -4,9 +4,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {Buffer, type CommandEncoder} from '@luma.gl/core';
 import {getCoreDefaultBuffer} from '../../src/analysis-core/contracts/network-topology';

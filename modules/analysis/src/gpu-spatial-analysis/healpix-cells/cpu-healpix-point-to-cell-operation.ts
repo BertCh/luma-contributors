@@ -4,7 +4,8 @@
 
 import {resolveHealpixIndexScheme} from './healpix-scheme';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -107,7 +108,7 @@ export function computeHealpixPointToCellOnCPU(
 }
 
 /** CPU twin of the HEALPix graph operation. Every property is compile-time except input contents. */
-export class CPUHealpixPointToCellOperation extends GPUCPUOperation {
+export class CPUHealpixPointToCellOperation extends CPUAnalysisOperation {
   constructor(props: HealpixPointToCellOperationProps) {
     props = snapshotCellConstruction(props, [
       'id',
@@ -131,12 +132,7 @@ export class CPUHealpixPointToCellOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

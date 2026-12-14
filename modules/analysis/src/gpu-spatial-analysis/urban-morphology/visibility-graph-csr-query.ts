@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getUrbanPointGridRadiusWalk, type UrbanPointGrid} from './visibility-graph-point-grid';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
@@ -49,7 +49,8 @@ fn main(@builtin(global_invocation_id) invocation:vec3<u32>){
  let index=queryState[queryStateOffset+2u]+localIndex;
  ${props.body}
 }`;
-    return createGPUComputeCommandNode<Parameters>({
+    return {
+      type: 'compute',
       id: `${props.id}-chunk-${chunk}`,
       resources: bindings.map(binding => ({
         buffer: binding.view,
@@ -91,7 +92,7 @@ fn main(@builtin(global_invocation_id) invocation:vec3<u32>){
           destroy: () => kernel.destroy()
         };
       }
-    });
+    } satisfies GPUCommandGraphComputeNode<Parameters>;
   });
 }
 

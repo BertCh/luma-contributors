@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  GPUUint32Gather,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding

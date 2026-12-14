@@ -3,11 +3,11 @@
 
 import {
   createTransientView,
-  GPUBVH,
   GPUCommandGraph,
-  GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
 import {expect, it} from 'vitest';
 import {GPUSpatialJoinCandidates} from '../../src/gpu-spatial-analysis/spatial-join/gpu-spatial-join-candidates';
 import {GPUSegmentIntersection} from '../../src/gpu-spatial-analysis/segment-intersection/gpu-segment-intersection';

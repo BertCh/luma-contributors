@@ -12,12 +12,12 @@ import {
 import {PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import {
   createTransientView,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUSort} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/index';
 import type {GPUSpaceTimeInferenceMetadata} from './space-time-parameters';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';

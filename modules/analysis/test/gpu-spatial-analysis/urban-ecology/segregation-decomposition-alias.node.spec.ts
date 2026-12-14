@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {addSegregationDecompositionRecipe} from '../../../src/gpu-spatial-analysis/landscape-ecology/segregation-decomposition';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

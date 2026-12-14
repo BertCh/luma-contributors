@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it, vi} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUPointCloudVoxelDownsample} from '@luma.gl/graph/gpu-pointcloud';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {computePointCloudVoxelMeans} from '../../../../website/src/gpu/runs/entries/dataframe-pointcloud-records/_lib/pointcloud-voxel-means';
@@ -21,6 +21,43 @@ it('prepares arithmetic voxel means rather than selected point positions', () =>
   );
   expect(means[0]).toBe(0.09375);
   expect([...computePointCloudVoxelMeans(new Float32Array(), 0.2, [1, 1, 1])]).toEqual([0, 0, 0]);
+});
+
+it('bins in float32 across all three axes and skips nonfinite and out-of-grid points', () => {
+  const positions = new Float32Array([
+    1,
+    2,
+    3,
+    1.25,
+    2.25,
+    3.25,
+    1.5,
+    2.5,
+    3.5,
+    2,
+    2,
+    3,
+    1,
+    3,
+    3,
+    1,
+    2,
+    4,
+    NaN,
+    2,
+    3,
+    1,
+    -Infinity,
+    3,
+    1,
+    2,
+    Infinity
+  ]);
+  const means = computePointCloudVoxelMeans(positions, 0.5 + 1e-10, [2, 2, 2], [1 + 1e-10, 2, 3]);
+  const expected = new Float32Array(24);
+  expected.set([1.125, 2.125, 3.125]);
+  expected.set([1.5, 2.5, 3.5], 21);
+  expect(means).toEqual(expected);
 });
 
 it('G6 rejects partial XYZ rows before voxel accumulation', () => {

@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  type GraphVectorView,
-  validatePackedView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+export {rasterBinding as rasterTimeSeriesBinding} from '../raster-grid/raster-binding';
 import {
+  validateSinglePackedView,
   isGraphVectorView,
   getGraphViewChunks,
   type GPUGraphPortDescriptor,
@@ -118,7 +119,7 @@ export function validateRasterTimeSeriesViews(
       validateRequirement(id, !isGraphVectorView(view), 'shared tables must be one packed view');
     }
     for (const chunk of getGraphViewChunks(view))
-      validatePackedView(chunk, ['float32', 'uint32', 'sint32', 'uint32x2'], id);
+      validateSinglePackedView(chunk, ['float32', 'uint32', 'sint32', 'uint32x2'], id);
   }
   // This lowering binds all listed fields in one statistic's dispatch per cell chunk.
   // Multi-statistic routes supply their narrower binding lists explicitly.
@@ -161,24 +162,6 @@ export function validateRasterTimeSeriesGraph<Parameters>(
       graph.device.limits.maxBufferSize
     );
   }
-}
-
-/** Builds a scalar storage binding; cell-record fields are resolved by the dispatch plan. */
-export function rasterTimeSeriesBinding(
-  name: string,
-  view: RasterTimeSeriesScalarView,
-  write = false
-): RasterTimeSeriesBinding {
-  return {
-    name,
-    view,
-    type: view.format.startsWith('uint32')
-      ? 'u32'
-      : view.format.startsWith('sint32')
-        ? 'i32'
-        : 'f32',
-    access: write ? 'read_write' : 'read'
-  };
 }
 
 /** Uses the shared cell kernel for chunked calls and preserves the packed contributor route. */

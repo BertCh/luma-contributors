@@ -5,7 +5,7 @@ import {expect, it} from 'vitest';
 import {computeOrdinaryLeastSquaresOnCPU} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-ordinary-least-squares-operation';
 import {getGPUOrdinaryLeastSquaresModelResult} from '../../../src/gpu-spatial-analysis/spatial-regression/ordinary-least-squares-statistics';
 import {createGPURegressionModelResult} from '../../../src/analysis-core/contracts/model-result';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUOrdinaryLeastSquares} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-ordinary-least-squares';
 import {GPUSpatialRegimeRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-regime-regression';
 import {

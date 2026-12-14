@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateRequirement
@@ -237,7 +238,7 @@ export function computeNetworkStructureOnCPU(
  * selecting the large-graph route, uses the phase budget and invalidates labels on exhaustion. Step counts may differ
  * with GPU vertex scheduling, but the explicit maximum always binds both forms.
  */
-export class CPUNetworkStructureOperation extends GPUCPUOperation {
+export class CPUNetworkStructureOperation extends CPUAnalysisOperation {
   constructor(props: NetworkStructureOperationProps) {
     const id = props.id ?? 'network-structure';
     validateCapacity(id, 'nodeCount', props.nodeCount);
@@ -279,12 +280,7 @@ export class CPUNetworkStructureOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');
         const neighbors = getCPUOperationUint32Rows(id, inputs, 'neighbors');

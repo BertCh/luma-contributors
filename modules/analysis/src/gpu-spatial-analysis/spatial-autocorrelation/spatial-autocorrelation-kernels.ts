@@ -5,11 +5,11 @@ import {getConditionalPopulationConstantNodes} from './conditional-population-co
 
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createStatisticsKernelNode as createWGSLKernelNode} from '../spatial-weights/statistics-kernel-node';
 import {SPATIAL_STATISTICS_COUNTS_WGSL} from '../spatial-weights/spatial-statistics-counts-wgsl';
@@ -159,7 +159,7 @@ export function validateSpatialAutocorrelationInputs(
     resolveGPUIslandPolicy(id, props.islands);
   }
   if (props.weights.status?.overflow) {
-    validatePackedUint32View(props.weights.status.overflow, `${id} weights.status.overflow`);
+    validateAnalysisIndexView(props.weights.status.overflow, `${id} weights.status.overflow`);
   }
   if (props.weights.status?.candidateOverflow) {
     validateSinglePackedView(
@@ -187,7 +187,7 @@ export function validateSpatialAutocorrelationInputs(
     GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
   );
   if (props.mask) {
-    validatePackedUint32View(props.mask, `${id} mask`);
+    validateAnalysisIndexView(props.mask, `${id} mask`);
     if (props.mask.length !== rows) {
       throw new Error(`${id} mask length must equal the weights row count`);
     }

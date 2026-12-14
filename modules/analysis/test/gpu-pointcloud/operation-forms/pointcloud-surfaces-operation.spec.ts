@@ -4,8 +4,9 @@
 
 import {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCPUOperation, GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {GPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getCPUOperationFloat32Rows,
@@ -72,7 +73,7 @@ it.each([
     parameters: runtimeClass ? 'class-setting' : undefined,
     output: {...OUTPUT, validity: VALIDITY}
   });
-  const consumer = new GPUCPUOperation({
+  const consumer = new CPUAnalysisOperation({
     id: 'recover-covered-elevation',
     inputs: {terrain: OUTPUT.terrain, canopy: OUTPUT.canopy, validity: VALIDITY.canopy},
     outputs: {coveredElevation: gpuGraph.vector('float32', {length: CELL_COUNT})},

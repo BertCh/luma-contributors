@@ -18,7 +18,7 @@ import {
   type GPUSplatScene,
   type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';

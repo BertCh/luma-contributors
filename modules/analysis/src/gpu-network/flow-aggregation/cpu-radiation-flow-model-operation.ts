@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -150,7 +150,7 @@ export function computeRadiationFlowModelOnCPU(
 }
 
 /** CPU twin, preferred for the serial reference model. The GPU zone cap is not retained. */
-export class CPURadiationFlowModelOperation extends GPUCPUOperation {
+export class CPURadiationFlowModelOperation extends CPUAnalysisOperation {
   constructor(originalProps: RadiationFlowModelOperationProps) {
     const props = snapshotRadiationFlowModelOperationProps(originalProps);
     const id = props.id ?? 'radiation-flow-model';
@@ -165,10 +165,14 @@ export class CPURadiationFlowModelOperation extends GPUCPUOperation {
       id,
       inputs: operation.inputs,
       outputs: {
-        [props.output.flows]: gpuGraph.vector('float32', {length: props.zoneCount ** 2}),
+        [props.output.flows]: {type: 'vector', format: 'float32', length: props.zoneCount ** 2},
         ...(props.output.invalidInput !== undefined
           ? {
-              [props.output.invalidInput]: gpuGraph.vector('uint32', {length: props.zoneCount})
+              [props.output.invalidInput]: {
+                type: 'vector',
+                format: 'uint32',
+                length: props.zoneCount
+              }
             }
           : {})
       },

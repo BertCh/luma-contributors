@@ -21,9 +21,9 @@ import {createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createWGSLActiveCountDispatch,
   createWGSLKernelNode,
@@ -33,8 +33,8 @@ import type {
   GPUCompactOutput,
   GPUUint32Rows
 } from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUScalarRows} from '@luma.gl/graph/geospatial';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUScalarRows} from '@luma.gl/graph/gpu-geospatial';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getGraphViewChunks,
   getStorageBindingElementLimit,
@@ -98,7 +98,7 @@ import {
   resolveGPUSecondarySpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   captureConstructionFields,
   snapshotConstructionSpatialContext

@@ -5,9 +5,9 @@
 import {
   GPUCommandGraph,
   createTransientView,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/temporal-context';
 import {GPULocalKriging} from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging';

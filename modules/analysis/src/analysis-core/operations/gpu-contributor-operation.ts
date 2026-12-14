@@ -2,31 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getContributorOutputDeclarations} from './contributor-output-declarations';
 import type {
-  GPUGraphPrimitive,
+  GPUGraphCommandProducer as GPUGraphPrimitive,
   GPUGraphVectorFormat,
-  GPUOperationContract,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {GPUCommandOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+  GPUGraphOperationContract as GPUOperationContract,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {AnalysisCommandOperation} from './cpu-analysis-operation';
 import {validateCapacity, validateRequirement} from '../kernels/gpu-contributor-utils';
-
-// The mixed executor accepts only portable 32-bit vectors, not every GPUVector memory format.
-const CONTRIBUTOR_OPERATION_FORMATS = new Set<GPUGraphVectorFormat>([
-  'float32',
-  'float32x2',
-  'float32x3',
-  'float32x4',
-  'sint32',
-  'sint32x2',
-  'sint32x3',
-  'sint32x4',
-  'uint32',
-  'uint32x2',
-  'uint32x3',
-  'uint32x4'
-]);
+import {captureConstructionFields} from '../kernels/construction-snapshot';
+import {getAnalysisWordLayout} from '../kernels/analysis-word-layout';
 
 /** One logical graph value a contributor operation writes. Contributor outputs are caller-sized. */
 export type GPUContributorOperationOutput = {
@@ -191,7 +178,7 @@ export class GPUContributorOperation<
   Outputs extends Readonly<Record<string, GPUContributorOperationOutput>> = Readonly<
     Record<string, GPUContributorOperationOutput>
   >
-> extends GPUCommandOperation {
+> extends AnalysisCommandOperation {
   readonly inputs: Readonly<Record<string, string>>;
   readonly outputs: Readonly<Record<string, Readonly<GPUContributorOperationOutput>>>;
   private readonly contributorFactory: GPUContributorOperationProps['createContributor'];
@@ -202,7 +189,10 @@ export class GPUContributorOperation<
     const inputs = Object.freeze({...props.inputs});
     const outputs = Object.freeze(
       Object.fromEntries(
-        Object.entries(props.outputs).map(([port, output]) => [port, Object.freeze({...output})])
+        Object.entries(props.outputs).map(([port, output]) => [
+          port,
+          captureConstructionFields(output, ['value', 'format', 'length'])
+        ])
       )
     );
     const contributorFactory = props.createContributor;
@@ -214,7 +204,7 @@ export class GPUContributorOperation<
     for (const [port, output] of Object.entries(outputs)) {
       validateRequirement(
         id,
-        CONTRIBUTOR_OPERATION_FORMATS.has(output.format),
+        getAnalysisWordLayout(output.format) !== undefined,
         `outputs.${port}.format must be float32, sint32 or uint32 with one to four components`
       );
       // An output is at least one row unless the operation names it as one that may be empty.
@@ -283,12 +273,7 @@ function createContributorContract(
   outputs: GPUContributorOperation['outputs']
 ): GPUOperationContract {
   return {
-    outputs: Object.fromEntries(
-      Object.values(outputs).map(output => [
-        output.value,
-        gpuGraph.vector(output.format, {length: output.length})
-      ])
-    ),
+    outputs: getContributorOutputDeclarations(outputs),
     values: [
       ...[...new Set(Object.values(inputs))].map(value => ({
         value,

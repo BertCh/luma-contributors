@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {expect, it, vi} from 'vitest';
 import {
   GPUGlobalPermutationTest,
   GPU_GLOBAL_PERMUTATION_SUMMARY,
   GPU_PERMUTATION_PARAMETER_LENGTH
 } from '../../../src/gpu-spatial-analysis/permutation-inference/index';
+import * as collective from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-statistics-collective-node';
 import {getGPUGlobalPermutationBatchSize} from '../../../src/gpu-spatial-analysis/permutation-inference/gpu-global-permutation-test';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
@@ -65,5 +66,32 @@ it('stopAfterExceedances accepts chunked weights with one gated pair dispatch pe
     // Scan, sums and finalize stay one kernel per batch: dispatch count is linear in chunks.
     expect(nodes.filter(node => /-batch-\d+-scan$/.test(node.id))).toHaveLength(batches);
     expect(nodes.filter(node => /-pairs-observed/.test(node.id))).toHaveLength(chunkCount);
+  }
+});
+
+it('uses the same disjoint partial blocks for uneven chunks in every permutation batch', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const createNode = vi.spyOn(collective, 'createSpatialStatisticsCollectiveNode');
+  try {
+    createChunkedTest(graph, [2049, 1, 4096, 5], 10).getCommandNodes(graph);
+    // Each chunk starts a fresh 2048-row block, including the one-row interior chunk.
+    const expected = [
+      [0, 2049, 2, 0],
+      [2049, 1, 1, 2],
+      [2050, 4096, 2, 3],
+      [6146, 5, 1, 5]
+    ];
+    const pairs = createNode.mock.calls
+      .map(([, props]) => props)
+      .filter(props => /-pairs(-observed)?-chunk\d+$/.test(props.id));
+    const batches = Math.ceil(999 / getGPUGlobalPermutationBatchSize(6151, 999));
+    expect(pairs).toHaveLength((batches + 1) * expected.length);
+    for (const [index, props] of pairs.entries()) {
+      expect(props.parameterValues, props.id).toEqual(expected[index % expected.length]);
+    }
+  } finally {
+    createNode.mockRestore();
+    device.destroy();
   }
 });

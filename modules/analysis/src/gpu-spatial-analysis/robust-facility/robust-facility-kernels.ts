@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUSegmentedReduction, GPUSegmentedSort} from '@luma.gl/graph/gpu-primitives';
 import {
-  GPUSegmentedReduction,
-  GPUSegmentedSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUSegmentedReductionOperation,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {type AnalysisSegmentedReductionOperation} from '../../analysis-core/kernels/analysis-port-types';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {GET_NAN_WGSL, GET_ORDERED_KEY_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
@@ -68,7 +67,7 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   ) => createContributorTransientView(graph, `${id}-internal-${name}`, format, length);
   const reduce = <Format extends 'float32' | 'uint32'>(
     name: string,
-    reduction: GPUSegmentedReductionOperation,
+    reduction: AnalysisSegmentedReductionOperation,
     input: GraphDataView<Format>,
     segmentOffsets: GraphDataView<'uint32'>,
     destination: GraphDataView<Format>

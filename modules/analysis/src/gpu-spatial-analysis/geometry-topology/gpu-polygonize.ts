@@ -12,12 +12,12 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 
 import {
   createTransientView,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -217,7 +217,7 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
       validatePowerOfTwo(id, 'leafCapacity', props.leafCapacity);
     }
     if (props.groupIds) {
-      validatePackedUint32View(props.groupIds, `${id} groupIds`);
+      validateAnalysisIndexView(props.groupIds, `${id} groupIds`);
       if (
         props.groupIds.length !==
         (props.lines.featureOffsets ?? props.lines.lineOffsets).length - 1
@@ -239,7 +239,7 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
       ['ringIds', output.directedEdges.ringIds],
       ['flags', output.directedEdges.flags]
     ] as const) {
-      validatePackedUint32View(view, `${id} output.directedEdges.${name}`);
+      validateAnalysisIndexView(view, `${id} output.directedEdges.${name}`);
       if (view.length !== directedCapacity) {
         throw new Error(`${id} directedEdges.${name} length must equal endpoints length`);
       }
@@ -249,13 +249,13 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
       ['float32x4'],
       `${id} output.directedEdges.endpoints`
     );
-    validatePackedUint32View(output.diagnostics.edgeClasses, `${id} diagnostics.edgeClasses`);
+    validateAnalysisIndexView(output.diagnostics.edgeClasses, `${id} diagnostics.edgeClasses`);
     if (output.diagnostics.edgeClasses.length !== segmentCapacity) {
       throw new Error(`${id} diagnostics.edgeClasses length must equal noded segment capacity`);
     }
     for (const [name, view] of Object.entries(output.diagnostics)) {
       if (name !== 'edgeClasses') {
-        validatePackedUint32View(view, `${id} diagnostics.${name}`);
+        validateAnalysisIndexView(view, `${id} diagnostics.${name}`);
         if (view.length < 1) {
           throw new Error(`${id} diagnostics.${name} must contain one row`);
         }

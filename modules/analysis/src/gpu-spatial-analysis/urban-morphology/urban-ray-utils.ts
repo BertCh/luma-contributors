@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUBVH, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
+import {type GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral

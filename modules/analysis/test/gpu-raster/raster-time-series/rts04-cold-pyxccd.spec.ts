@@ -9,7 +9,7 @@
 
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterCOLDMonitor,
   GPU_RASTER_COLD_MONITOR_NO_BREAK,

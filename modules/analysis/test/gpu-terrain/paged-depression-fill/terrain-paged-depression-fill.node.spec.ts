@@ -4,11 +4,7 @@
 
 import {runInNewContext} from 'node:vm';
 import type {ComputePipeline, Device} from '@luma.gl/core';
-import {
-  CompiledGPUCommandGraph,
-  GPUCommandGraph,
-  createTransientView
-} from '@luma.gl/graph/gpu-core';
+import {CompiledGPUCommandGraph, GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUTerrainDepressionFillPage} from '../../../src/gpu-terrain/paged-depression-fill/gpu-terrain-depression-fill-page';
 import {createDepressionPageGPU} from '../../../src/gpu-terrain/paged-depression-fill/terrain-depression-page-gpu';

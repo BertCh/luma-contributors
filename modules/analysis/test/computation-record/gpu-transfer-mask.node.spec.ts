@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView, addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, addGPUCommandNodes} from '@luma.gl/graph/api';
 import {GPUComputationRecorder} from '../../src/computation-record/computation-recorder';
 import {NullDevice} from '@luma.gl/core/test-utils';
 import {describe, expect, test} from 'vitest';

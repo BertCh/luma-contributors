@@ -6,7 +6,7 @@
 // (`gpu-edge-bundling-bench.spec.ts`).
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUParameterBuffer,
   importGraphBuffer

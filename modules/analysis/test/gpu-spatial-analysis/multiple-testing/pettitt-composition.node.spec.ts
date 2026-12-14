@@ -4,7 +4,7 @@
 import {expect, it} from 'vitest';
 import {computePettittTestOnCPU} from '../../../src/gpu-spatial-analysis/change-points/cpu-pettitt-test-operation';
 import {computeMultipleTestingAdjustmentOnCPU} from '../../../src/gpu-spatial-analysis/multiple-testing/cpu-multiple-testing-adjustment-operation';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURasterFalseDiscoveryRateMask} from '../../../src/gpu-spatial-analysis/multiple-testing/gpu-raster-false-discovery-rate-mask';
 import {createPettittCompositionCountOutputs} from './pettitt-composition-fixture';

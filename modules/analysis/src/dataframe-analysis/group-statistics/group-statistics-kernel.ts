@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, type Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {validateMaximumCount} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
@@ -54,7 +54,7 @@ export function createGroupStatisticsKernelNode<Parameters>(
     props.bindings.length,
     MAXIMUM_GROUP_STORAGE_BINDINGS
   );
-  const dispatch = getBoundedDispatchLayout(
+  const dispatch = planAnalysisDispatch(
     props.operation,
     Math.max(props.invocationCount, 1),
     GROUP_WORKGROUP_SIZE,
@@ -93,7 +93,8 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   ${props.guardIndex === false ? '' : 'if (index >= groupParameters[0].x) { return; }'}
   ${replaceParameters(props.body)}
 }`;
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources: props.bindings.map(binding => ({
       buffer: binding.view,
@@ -152,5 +153,5 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

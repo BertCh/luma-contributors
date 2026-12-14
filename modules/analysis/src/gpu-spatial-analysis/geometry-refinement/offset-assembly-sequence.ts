@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode, GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  createGPUCopyCommandNode,
-  type GPUCommandNode,
-  type GPUCommandGraph,
-  type GPUComputeCommandNode,
-  type GraphDataView,
-  type GraphBufferUse
-} from '@luma.gl/graph/gpu-core';
-import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphComputeNode as GPUComputeCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Maximum declared invocation budget per composite assembly command (uint32). @internal */
 export const MAXIMUM_OFFSET_ASSEMBLY_SEQUENCE_INVOCATION_COUNT = 0xffffffff;
@@ -85,15 +86,14 @@ export function boundOffsetAssemblyPasses<Parameters>(
   const ordering: GraphBufferUse = {buffer: metadata, usage: 'storage-read-write'};
   const commands: GPUCommandNode<Parameters>[] = [];
   const addBoundary = () => {
-    commands.push(
-      createGPUCopyCommandNode<Parameters>({
-        id: `${id}-pass-boundary-${commands.length}`,
-        resources: [ordering],
-        workload: {operation: 'GPUOffsetCurveComponents', commandCount: 0},
-        // Pass-independent graph nodes end the coalesced compute pass before encoding.
-        compile: () => ({encode: () => {}})
-      })
-    );
+    commands.push({
+      type: 'copy',
+      id: `${id}-pass-boundary-${commands.length}`,
+      resources: [ordering],
+      workload: {operation: 'GPUOffsetCurveComponents', commandCount: 0},
+      // Pass-independent graph nodes end the coalesced compute pass before encoding.
+      compile: () => ({encode: () => {}})
+    } satisfies GPUCommandGraphCopyNode<Parameters>);
   };
   addBoundary();
   let dispatchesInPass = 0;
@@ -134,13 +134,13 @@ export function createOffsetAssemblySequence<Parameters>(
   id: string,
   schedule: readonly {nodes: readonly GPUCommandNode<Parameters>[]; repetitions: number}[]
 ): GPUCommandNode<Parameters> {
-  const conditions = new Map<GPUCommandNode<Parameters>, GraphDataView>();
   const resources = new Map<GraphDataView, GraphBufferUse>();
   let commandCount = 0;
   let invocationCount = 0;
   let workgroupCount = 0;
   for (const stage of schedule)
     for (const node of stage.nodes) {
+      validateRequirement(id, !node.condition, 'assembly kernels must encode their own gates');
       commandCount += (node.workload?.commandCount ?? 1) * stage.repetitions;
       invocationCount += (node.workload?.maximumInvocationCount ?? 0) * stage.repetitions;
       workgroupCount += (node.workload?.maximumWorkgroupCount ?? 0) * stage.repetitions;
@@ -148,6 +148,10 @@ export function createOffsetAssemblySequence<Parameters>(
         if (!('buffer' in resource) || !('format' in resource.buffer))
           throw new Error(`${id} offset assembly requires buffer views`);
         const view = resource.buffer;
+        if (resource.usage === 'indirect') {
+          resources.set(view, resource);
+          continue;
+        }
         const previous = resources.get(view);
         resources.set(view, {
           buffer: view,
@@ -157,17 +161,9 @@ export function createOffsetAssemblySequence<Parameters>(
               : 'storage-read'
         });
       }
-      if (node.condition?.source === 'gpu') {
-        const condition = node.condition;
-        const view = (condition.buffer.graph as GPUCommandGraph<Parameters>).createDataView(
-          condition.buffer,
-          {format: 'uint32', length: 3, byteOffset: condition.byteOffset ?? 0}
-        );
-        conditions.set(node, view);
-        resources.set(view, {buffer: view, usage: 'indirect'});
-      }
     }
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id,
     resources: [...resources.values()],
     workload: {
@@ -193,35 +189,20 @@ export function createOffsetAssemblySequence<Parameters>(
         for (const executable of compiled.values()) executable.destroy?.();
         throw error;
       }
+      const stages = schedule.map(stage => ({
+        repetitions: stage.repetitions,
+        executables: stage.nodes.map(node => compiled.get(node)!)
+      }));
       return {
         encode: encoding => {
-          const encodings = new Map<GPUCommandNode<Parameters>, typeof encoding>();
-          for (const node of compiled.keys()) {
-            const condition = node.condition;
-            if (condition?.source === 'gpu') {
-              // Preserve the public indirect condition when composing command encoders. The
-              // adapter is captured once per encode, rather than allocated in each repetition.
-              const pass = encoding.computePass;
-              const indirect = encoding.getBuffer(conditions.get(node)!);
-              const adapter = new Proxy(pass, {
-                get(target, property) {
-                  if (property === 'dispatch')
-                    return () => target.dispatchIndirect(indirect, condition.byteOffset ?? 0);
-                  const value = Reflect.get(target, property, target);
-                  return typeof value === 'function' ? value.bind(target) : value;
-                }
-              });
-              encodings.set(node, {...encoding, computePass: adapter});
-            } else encodings.set(node, encoding);
-          }
-          for (const stage of schedule)
+          for (const stage of stages)
             for (let repetition = 0; repetition < stage.repetitions; repetition++)
-              for (const node of stage.nodes) compiled.get(node)!.encode(encodings.get(node)!);
+              for (const executable of stage.executables) executable.encode(encoding);
         },
         destroy: () => {
           for (const executable of compiled.values()) executable.destroy?.();
         }
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }

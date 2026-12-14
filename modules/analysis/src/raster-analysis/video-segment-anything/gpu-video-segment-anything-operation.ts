@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
+import {AnalysisCommandOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
-  GPUCommandOperation,
-  gpuGraph,
   type GPUCommandGraph,
-  type GPUCommandOperationContext,
-  type GPUCommandOperationProps,
-  type GPUOperationValueUse
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandContext as GPUCommandOperationContext,
+  type GPUCommandProps as GPUCommandOperationProps,
+  type GPUGraphOperationValueUse
+} from '@luma.gl/graph/api';
 import {
   createFillNode,
   resolveGPUSpatialContext,
@@ -92,7 +91,7 @@ export type GPUVideoSegmentAnythingOperationProps =
  * buffer, disjoint from all other named bindings. Bind state by name when sharing vectors across
  * separately compiled stages.
  */
-export class GPUVideoSegmentAnythingOperation extends GPUCommandOperation {
+export class GPUVideoSegmentAnythingOperation extends AnalysisCommandOperation {
   constructor(props: GPUVideoSegmentAnythingOperationProps) {
     super(resolveEfficientTAMOperation(props));
   }
@@ -304,7 +303,7 @@ function resolveEfficientTAMOperation(
   validateOperationGraphNames(id, inputs, {memory, memoryState, ...outputNames});
 
   const sizes = getEfficientTAMOutputSizesForModel(grid, model, reverse);
-  const values: GPUOperationValueUse[] = [
+  const values: GPUGraphOperationValueUse[] = [
     ...Array.from(new Set(Object.values(inputs)), value =>
       Object.freeze({value, access: 'read' as const})
     ),
@@ -316,7 +315,14 @@ function resolveEfficientTAMOperation(
       const length = sizes[port as keyof typeof outputNames];
       const shape = Object.freeze({length});
       values.push(Object.freeze({value, access: 'write' as const, shape}));
-      return [value, gpuGraph.vector(port === 'complete' ? 'uint32' : 'float32', shape)] as const;
+      return [
+        value,
+        Object.freeze({
+          type: 'vector',
+          format: port === 'complete' ? 'uint32' : 'float32',
+          ...shape
+        } as const)
+      ] as const;
     })
   );
   const ports = {...inputs, memory, memoryState, ...outputNames};
@@ -383,7 +389,7 @@ function lowerEfficientTAMFrame(
   return new GPUVideoSegmentAnything({...props, id: scope}).getCommandNodes(graph);
 }
 
-function getStateUse(value: string, length: number): GPUOperationValueUse {
+function getStateUse(value: string, length: number): GPUGraphOperationValueUse {
   // Initialization and rejection can leave parts of the bound state intact. It must exist even
   // when this submission will write it, and must never be allocated as an ordinary graph result.
   return Object.freeze({value, access: 'read-write' as const, shape: Object.freeze({length})});

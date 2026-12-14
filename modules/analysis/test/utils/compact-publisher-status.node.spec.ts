@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, test} from 'vitest';
 import {createPublishNode} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUPairGather} from '../../src/gpu-spatial-analysis/pair-gather/index';

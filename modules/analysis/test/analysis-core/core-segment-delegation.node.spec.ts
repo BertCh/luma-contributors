@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type ComputePass, type ComputePipeline} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, GPUSegmentedReduction} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {expect, it, vi} from 'vitest';
 import {
   createSegmentSumNode,
@@ -151,7 +152,11 @@ it.each([
   }
 });
 
-it('LUMA-115 delegates active packed prefixes and the ordinary route after gather', () => {
+it.each([
+  'sum',
+  'min',
+  'max'
+] as const)('LUMA-115 delegates packed %s prefixes and sums after gather', reduction => {
   const device = createNullWebGPUDevice();
   const delegated = vi.spyOn(GPUSegmentedReduction.prototype, 'getCommandNodes');
   const localDescriptor = vi.spyOn(kernels, 'createPreflightedWGSLKernelNode');
@@ -178,6 +183,7 @@ it('LUMA-115 delegates active packed prefixes and the ordinary route after gathe
     });
     const node = createSegmentSumNode(graph, {
       id: 'prefix',
+      reduction,
       operation: 'AnalysisSum',
       segmentCount: 2,
       input,
@@ -188,6 +194,7 @@ it('LUMA-115 delegates active packed prefixes and the ordinary route after gathe
     expect(localDescriptor).not.toHaveBeenCalled();
     expect(localFactory).not.toHaveBeenCalled();
     const reducer = delegated.mock.contexts[0] as GPUSegmentedReduction<'float32'>;
+    expect(reducer.operation).toBe(reduction);
     expect(reducer.input).toBe(input);
     expect(reducer.segmentOffsets.length).toBe(3);
     expect(reducer.output.length).toBe(2);
@@ -211,7 +218,7 @@ it('LUMA-115 delegates active packed prefixes and the ordinary route after gathe
   }
 });
 
-it('LUMA-115 retains zero-segment, gated, extra-resource, alias and min routes', () => {
+it('LUMA-115 retains zero-segment, gated, extra-resource and alias routes', () => {
   const device = createNullWebGPUDevice();
   const delegated = vi.spyOn(GPUSegmentedReduction.prototype, 'getCommandNodes');
   try {
@@ -254,7 +261,7 @@ it('LUMA-115 retains zero-segment, gated, extra-resource, alias and min routes',
       {condition: {id: 'gate', source: 'cpu' as const, evaluate: () => true}},
       {extraResources: []},
       {output: input},
-      {reduction: 'min' as const}
+      {reduction: 'min' as const, extraResources: []}
     ]) {
       expect(createSegmentSumNode(graph, {...props, ...options}).id).toBe('local');
     }

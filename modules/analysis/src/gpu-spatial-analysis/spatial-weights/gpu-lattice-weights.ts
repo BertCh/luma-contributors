@@ -9,10 +9,10 @@ import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-to
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import type {GPUContributorCapacityPlan} from '../../analysis-core/contracts/capacity-planning';
 import {
   createWGSLKernelNode,

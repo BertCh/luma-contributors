@@ -4,12 +4,12 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUCapacityPlan} from '../../analysis-core/contracts/capacity-planning';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -417,9 +417,7 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     const outputBuffers = new Map<unknown, string>();
     for (const [name, view] of Object.entries(outputs)) {
       if (!view) continue;
-      const buffer = view.buffer.defaultBuffer
-        ? getCoreDefaultBuffer(view.buffer.defaultBuffer)
-        : view.buffer;
+      const buffer = getGraphViewPhysicalBufferIdentity(view);
       const previous = outputBuffers.get(buffer);
       validateRequirement(
         id,

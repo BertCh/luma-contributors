@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUPolygonOverlayProps, GPUPolygonOverlayOutput} from './gpu-polygon-overlay';
-import {validatePackedUint32View} from '@luma.gl/graph/gpu-core';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateSinglePackedView,
   validateRequirement
@@ -20,13 +20,13 @@ export function validatePolygons(id: string, name: string, polygons: PackedPolyg
     ['polygonOffsets', polygons.polygonOffsets],
     ['ringOffsets', polygons.ringOffsets]
   ] as const) {
-    validatePackedUint32View(view, `${id} ${name}.${field}`);
+    validateAnalysisIndexView(view, `${id} ${name}.${field}`);
     if (view.length < 2) {
       throw new Error(`${id} ${name}.${field} must contain at least two entries`);
     }
   }
   if (polygons.sourceIds) {
-    validatePackedUint32View(polygons.sourceIds, `${id} ${name}.sourceIds`);
+    validateAnalysisIndexView(polygons.sourceIds, `${id} ${name}.sourceIds`);
     validateRequirement(
       id,
       polygons.sourceIds.length >= polygons.featureOffsets.length - 1,
@@ -45,7 +45,7 @@ export function validateStatus(
 ): void {
   for (const [field, view] of Object.entries(status)) {
     if (view) {
-      validatePackedUint32View(view, `${id} ${name}.${field}`);
+      validateAnalysisIndexView(view, `${id} ${name}.${field}`);
       if (view.length < 1) {
         throw new Error(`${id} ${name}.${field} must contain one row`);
       }

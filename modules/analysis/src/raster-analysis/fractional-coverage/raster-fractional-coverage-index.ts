@@ -5,10 +5,10 @@
 import {
   createTransientView,
   getViewBindingRange,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import {getGraphOutputViews} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUPolygonTriangulation,

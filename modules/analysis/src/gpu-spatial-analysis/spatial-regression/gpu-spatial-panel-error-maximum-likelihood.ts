@@ -11,10 +11,10 @@ import {withPanelErrorContext} from './panel-error-spectrum-context';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE} from './spatial-maximum-likelihood-parameters';
 import {getRegressionTileLayout} from './regression-row-tiles';
 import {getPanelDiagnosticNodes} from './panel-diagnostics';

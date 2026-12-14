@@ -21,7 +21,7 @@ it.each(NEAREST_RANK_BOUNDARY_CASES)('CPU nearest $name', fixture => {
   expectNearestDistance(result.neighborDistances);
 });
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,

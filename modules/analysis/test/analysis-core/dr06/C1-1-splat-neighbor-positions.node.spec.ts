@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {afterAll, expect, it} from 'vitest';
 import {snapshotSplatNeighborsPort} from '../../../src/splat-analysis/operations/splat-overlap-neighbor-snapshot';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

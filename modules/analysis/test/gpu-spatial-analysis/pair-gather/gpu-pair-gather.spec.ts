@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphEntry} from '@luma.gl/graph/api';
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   GPU_PAIR_GATHER_NO_ROW,
@@ -155,7 +156,7 @@ for (const kind of ['gather', 'predicate', 'prepared'] as const) {
       let prefixWriters = 0;
       // Interpose only the fixture data writer, immediately before the example's actual
       // membership kernel. Keep its shader, bindings and GPUHistogram untouched.
-      fixture.graph.add = node => {
+      (fixture.graph as {add(entry: GPUCommandGraphEntry): void}).add = node => {
         if ('id' in node && typeof node.id === 'string' && node.id.endsWith('active-pairs')) {
           prefixWriters++;
           add(
@@ -725,4 +726,69 @@ it('GPUPairGather ORs many overflow sources within the core binding limit', asyn
     NEAREST.left as ExpectedRow[]
   );
   fixture.destroy();
+});
+
+it('gathers float bits through offset views and fills invalid and unused rows with quiet NaN', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const buffers: Buffer[] = [];
+  const input = (name: string, values: number[]) => {
+    const buffer = createInputBuffer(device, new Uint32Array(values));
+    buffers.push(buffer);
+    return importGraphBuffer(graph, name, buffer, 'uint32', values.length);
+  };
+  const output = (name: string, length: number) => {
+    const buffer = createOutputBuffer(device, length);
+    buffers.push(buffer);
+    return importGraphBuffer(graph, name, buffer, 'uint32', length);
+  };
+  try {
+    const source = input('payloads', [99, 0x7fc01234, 0x80000000, 88]);
+    const attributes = createOutputBuffer(device, 70);
+    buffers.push(attributes);
+    const destination = importGraphBuffer(graph, 'received', attributes, 'uint32', 70);
+    graph.add(
+      new GPUPairGather({
+        pairs: {
+          leftRows: input('left', [0, 1, 2, 3]),
+          rightRows: input('right', [1, 0, 2, 0]),
+          status: {count: input('count', [3]), overflow: input('overflow', [0])}
+        },
+        rightColumns: [
+          {
+            source: graph.createDataView(source.buffer, {
+              format: 'float32',
+              length: 2,
+              byteOffset: 4
+            }),
+            output: graph.createDataView(destination.buffer, {
+              format: 'float32',
+              length: 4,
+              byteOffset: 260
+            })
+          }
+        ],
+        output: {
+          leftRows: output('left-output', 4),
+          rightRows: output('right-output', 4),
+          status: {count: output('live', 1), overflow: output('loss', 1)}
+        }
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      expect(compiled.preflight.nodes.some(node => node.operation === 'GPUUint32Gather')).toBe(
+        true
+      );
+      submitGraph(device, compiled, undefined);
+      expect(Array.from((await readUint32(attributes)).slice(64))).toEqual([
+        0, 0x80000000, 0x7fc01234, 0x7fc00000, 0x7fc00000, 0
+      ]);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    for (const buffer of buffers) buffer.destroy();
+  }
 });

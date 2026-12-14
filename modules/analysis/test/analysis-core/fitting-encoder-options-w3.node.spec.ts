@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {expect, it} from 'vitest';
-import {createTransientView, type GraphVectorView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUGraphVectorView as GraphVectorView,
+  GPUCommandGraph
+} from '@luma.gl/graph/api';
 import {
   GPUFittingCoordinateEncoder,
   type GPUFittingCoordinateEncoderProps

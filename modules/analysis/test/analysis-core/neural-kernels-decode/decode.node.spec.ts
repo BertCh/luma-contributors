@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createGPUComputeCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {ScalarData, WgslExec, WgslParser} from 'wgsl_reflect';
 import {
@@ -96,10 +97,11 @@ it('shares exact dispatch triples across leaves and keeps different axes with th
 it('declares a geometry copy and no prepare work on a delegated leaf executable', () => {
   const {device, graph} = makeContext();
   try {
-    const leaf = createGPUComputeCommandNode({
+    const leaf = {
+      type: 'compute',
       id: 'geometry-leaf',
       compile: () => ({encode: ({computePass}) => computePass.dispatch(1)})
-    });
+    } satisfies GPUCommandGraphComputeNode;
     const gate = createSamplerPrimitiveGate(graph, 'sampler-dispatch', [], [leaf]);
     const gated = gate.gatePrimitive(leaf);
     const executable = gated.compile({device});

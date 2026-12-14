@@ -4,7 +4,8 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {createTransientView, GPUCommandGraph, GPUFlagOffsets} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUFlagOffsets} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getSortedSegmentSumNodes} from '../../../src/analysis-core/kernels/sorted-segment-sums';

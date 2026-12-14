@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   type RegionalizationWeightsStatus,
   validateRegionalizationWeightsStatus
@@ -265,7 +265,7 @@ export function computeWardRegionsOnCPU(
 }
 
 /** CPU twin; honors the chosen schedule and round budget without the GPU column limit. */
-export class CPUWardRegionsOperation extends GPUCPUOperation {
+export class CPUWardRegionsOperation extends CPUAnalysisOperation {
   constructor(props: WardRegionsOperationProps) {
     props = snapshotWardOperationProps(props);
     const id = props.id ?? 'ward-regions';
@@ -297,11 +297,13 @@ export class CPUWardRegionsOperation extends GPUCPUOperation {
       id,
       inputs: operation.inputs,
       outputs: {
-        [props.output.labels]: gpuGraph.vector('uint32', {length: props.rowCount}),
-        [props.output.objective]: gpuGraph.vector('float32', {length: 1}),
-        [props.output.status]: gpuGraph.vector('uint32', {
+        [props.output.labels]: {type: 'vector', format: 'uint32', length: props.rowCount},
+        [props.output.objective]: {type: 'vector', format: 'float32', length: 1},
+        [props.output.status]: {
+          type: 'vector',
+          format: 'uint32',
           length: props.statusLength ?? GPU_WARD_STATUS_LAYOUT.length
-        })
+        }
       },
       execute({inputs}) {
         const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');

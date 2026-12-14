@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {WRAPPED_CELL_KEYS} from './cell-wrap-fixtures';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {WgslReflect} from 'wgsl_reflect';
 import {expect, it} from 'vitest';
 import {

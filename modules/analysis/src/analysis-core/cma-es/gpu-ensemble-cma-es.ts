@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
-import {GPUData} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {GPUData} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../kernels/construction-snapshot';
 import {
   validateCommandNodeBudget,
@@ -192,7 +192,7 @@ export class GPUEnsembleCMAES implements GPUCommandNodeProducer {
         buffer: this.batch.parameters,
         format: 'float32',
         length: populationSize * parameterCount,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
     );
     const seed = graph.importGPUData(
@@ -201,7 +201,7 @@ export class GPUEnsembleCMAES implements GPUCommandNodeProducer {
         buffer: this.batch.seed,
         format: 'uint32',
         length: 1,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
     );
     const scores = graph.importGPUData(
@@ -210,7 +210,7 @@ export class GPUEnsembleCMAES implements GPUCommandNodeProducer {
         buffer: this.batch.scores,
         format: 'float32',
         length: populationSize,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
     );
     const batch = new GPUEnsembleCMAESBatch({
@@ -256,7 +256,7 @@ export class GPUEnsembleCMAES implements GPUCommandNodeProducer {
           buffer: generationToken,
           format: 'uint32',
           length: 1,
-          ownsBuffer: false
+          bufferOwnership: 'borrow'
         })
       );
       const readbackView = graph.importGPUData(
@@ -265,7 +265,7 @@ export class GPUEnsembleCMAES implements GPUCommandNodeProducer {
           buffer: readback,
           format: 'uint32',
           length: readbackLength,
-          ownsBuffer: false
+          bufferOwnership: 'borrow'
         })
       );
       const scoreWords = graph.createDataView(scores.buffer, {

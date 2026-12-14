@@ -74,6 +74,29 @@ export type {KernelAuditRejection} from './kernel-audit-rejection-type';
  */
 const rejectionTables: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPURasterMapDisagreement',
+    name: 'radius above the maximum',
+    kind: 'dispatch',
+    limit: 8,
+    rejects: /^Error: raster-map-disagreement radius must be an integer in \[1, 8\]$/
+  },
+  {
+    exportName: 'GPURasterMapDisagreement',
+    name: 'one cell above the storage binding limit',
+    kind: 'binding',
+    limit: 134_217_728,
+    rejects:
+      /^Error: raster-map-disagreement grid cell plane needs 134217732 bytes in one binding \(limit 134217728\); tile the input grid$/
+  },
+  {
+    exportName: 'GPURasterPenmanMonteith',
+    name: 'one cell above the storage binding limit',
+    kind: 'binding',
+    limit: 134_217_728,
+    rejects:
+      /^Error: raster-penman-monteith grid cell plane needs 134217732 bytes in one binding \(limit 134217728\); tile the input grid$/
+  },
+  {
     exportName: 'GPUCertifiedDecision',
     name: 'threshold rows above the maximum',
     kind: 'binding',

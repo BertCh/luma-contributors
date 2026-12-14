@@ -5,10 +5,10 @@
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
 import {
   createTransientView,
-  GPUReduction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {createRecipeKernelNode, getRecipeView} from '../recipes/expansion-recipe-utils';
 import {
   validateCapacity,

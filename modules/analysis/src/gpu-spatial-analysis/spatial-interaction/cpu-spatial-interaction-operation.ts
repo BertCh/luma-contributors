@@ -5,7 +5,8 @@
 import {SpatialInteractionCycleDetector} from './spatial-interaction-cycle-detector';
 import {isSpatialInteractionCovariateAbsorbed} from './spatial-interaction-identification-exact';
 import {SPATIAL_INTERACTION_PROFILE_RELATIVE_TOLERANCE} from './spatial-interaction-identification';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -433,7 +434,7 @@ export function computeSpatialInteractionOnCPU(
 }
 
 /** CPU gravity operation; GPU size caps are dropped and explicit iteration budgets are honored. */
-export class CPUSpatialInteractionOperation extends GPUCPUOperation {
+export class CPUSpatialInteractionOperation extends CPUAnalysisOperation {
   constructor(props: SpatialInteractionOperationProps) {
     props = {...props, coefficients: [...props.coefficients], output: {...props.output}};
     const id = props.id ?? 'spatial-interaction';
@@ -448,12 +449,7 @@ export class CPUSpatialInteractionOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const flows = getCPUOperationFloat32Rows(id, inputs, 'flows');
         if (flows.length !== props.pairCount)

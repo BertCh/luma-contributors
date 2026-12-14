@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateRequirement
@@ -152,7 +152,7 @@ function evaluateSpatialLagImpactsOnCPU(
 }
 
 /** CPU twin; the shader power cap is dropped, with the same graph layouts and truncation. */
-export class CPUSpatialLagImpactsOperation extends GPUCPUOperation {
+export class CPUSpatialLagImpactsOperation extends CPUAnalysisOperation {
   constructor(props: SpatialLagImpactsOperationProps) {
     props = snapshotSpatialLagImpactsProps(props);
     const id = props.id ?? 'spatial-lag-impacts';
@@ -168,7 +168,11 @@ export class CPUSpatialLagImpactsOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [props.output.impacts]: gpuGraph.vector('float32', {length: props.predictorCount * 3})
+        [props.output.impacts]: {
+          type: 'vector',
+          format: 'float32',
+          length: props.predictorCount * 3
+        }
       },
       execute({inputs}) {
         const result = evaluateSpatialLagImpactsOnCPU(

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../operations/contributor-output-declarations';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../contracts/spatial-context';
 import {validateCPUHostOffsets, type CPUHostRowsOptions} from '../operations/compact-host-offsets';
 import {
@@ -866,7 +867,7 @@ export type CPUPolygonTriangulationOperationProps = PolygonTriangulationOperatio
   Pick<CPUPolygonTriangulationOptions, 'storage'>;
 
 /** CPU twin with budgeted un-hashed Earcut, monotone rescue and the same polygon slices. */
-export class CPUPolygonTriangulationOperation extends GPUCPUOperation {
+export class CPUPolygonTriangulationOperation extends CPUAnalysisOperation {
   constructor(props: CPUPolygonTriangulationOperationProps) {
     const storage = props.storage;
     props = Object.freeze({...snapshotPolygonTriangulationOperationProps(props), storage});
@@ -884,12 +885,7 @@ export class CPUPolygonTriangulationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const polygonOffsets = getCPUOperationUint32Rows(id, inputs, 'polygonOffsets');
         if (polygonOffsets.length !== props.polygonCount + 1) {

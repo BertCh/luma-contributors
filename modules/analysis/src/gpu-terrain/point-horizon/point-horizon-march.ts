@@ -4,11 +4,11 @@
 
 import {
   createTransientView,
-  validatePackedView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -517,7 +517,7 @@ export function validatePointHorizonRows(
   view: GraphDataView,
   format: 'float32' | 'float32x2' | 'float32x4'
 ): void {
-  validatePackedView(view, [format], `${id} ${name}`);
+  validateSinglePackedView(view, [format], `${id} ${name}`);
 }
 
 const lit = getWGSLFloatLiteral;

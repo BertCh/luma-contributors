@@ -15,6 +15,7 @@ export {
 } from './multiview-depth-parameters';
 export type {MultiviewDepthWeightLayout} from './multiview-depth-parameters';
 export {packMultiviewDepthCameraPoses} from './multiview-depth-camera-conditioning';
+export {prepareMultiviewDepthCameras} from './sparse-reconstruction-cameras';
 export type {MultiviewDepthCameraConditioning} from './multiview-depth-camera-conditioning';
 export {GPUImageMultiviewDepthOperation} from './gpu-image-multiview-depth-operation';
 export type {ImageMultiviewDepthOperationProps} from './gpu-image-multiview-depth-operation';

@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GWR_GRID_EXTENT_COMPONENT_COUNT} from './gwr-grid-layout';
-import {Buffer, type Device} from '@luma.gl/core';
-import {getViewBindingRange, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {getViewBindingRange, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   validateFiniteNumber,
   validateGPUStorageBindingByteLength,

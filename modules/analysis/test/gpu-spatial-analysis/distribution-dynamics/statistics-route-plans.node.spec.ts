@@ -14,9 +14,9 @@ import {
 import {
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, expectTypeOf, it} from 'vitest';
 import {
   createNullWebGPUDevice,

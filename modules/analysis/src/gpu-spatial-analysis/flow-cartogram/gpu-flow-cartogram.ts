@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getAnalysisTransformSupport} from '../../analysis-core/kernels/analysis-spectral-limits';
+import {makeGPUFFT2DStats} from '@luma.gl/graph/gpu-primitives';
 import {
-  getGPUFFT2DSupport,
-  makeGPUFFT2DStats,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
@@ -485,7 +485,10 @@ export class GPUFlowCartogram implements GPUCommandNodeProducer {
     const views = {...getInputViews(props), ...getOutputViews(props.output)};
     validateGraphViewsBelongToGraph(id, graph, Object.values(views));
     validateGraphChunkBindingRanges(graph, id, views);
-    const support = getGPUFFT2DSupport(graph.device, {width: width * 2, height: height * 2});
+    const support = getAnalysisTransformSupport(graph.device, {
+      width: width * 2,
+      height: height * 2
+    });
     validateRequirement(
       id,
       support.supported,

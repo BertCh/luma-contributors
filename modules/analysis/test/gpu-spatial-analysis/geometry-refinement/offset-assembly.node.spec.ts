@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
-import {
-  createTransientView,
-  createGPUComputeCommandNode,
-  GPUCommandGraph,
-  GPUGraph,
-  gpuGraph
-} from '@luma.gl/graph/gpu-core';
+import {GPUVector} from '@luma.gl/graph/api';
+import {createTransientView, GPUCommandGraph, GPUGraph, gpuGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
+import {
+  createEmbeddedWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUOffsetCurveComponentsOperation} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-offset-curve-components-operation';
 import {GPUOffsetCurveComponents} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-offset-curve-components';
 import {createOffsetComponentAssemblyNodes} from '../../../src/gpu-spatial-analysis/geometry-refinement/offset-component-assembly';
@@ -90,7 +90,7 @@ it.each([
   try {
     const prepared = compiled.prepare({inputs});
     prepared.destroy();
-    for (const output of Object.values(prepared.outputs)) output.destroy();
+    for (const output of Object.values(prepared.outputs)) if ('destroy' in output) output.destroy();
   } finally {
     compiled.destroy();
     operation.destroy();
@@ -144,6 +144,36 @@ it.each([
     } finally {
       compiled.destroy();
     }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('checks embedded assembly gates before compiling the outer command', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const gate = (usage: number, byteOffset: number) =>
+      createEmbeddedWGSLKernelNode(graph, {
+        id: 'assembly-gate',
+        operation: 'GPUOffsetCurveComponents',
+        invocationCount: 1,
+        bindings: [],
+        body: '',
+        condition: {
+          id: 'gate',
+          source: 'gpu',
+          mode: 'indirect',
+          buffer: createTransientView(graph, `gate-${usage}`, 'uint32', 4, usage).buffer,
+          byteOffset
+        }
+      });
+    expect(() => gate(Buffer.STORAGE | Buffer.INDIRECT, 2)).toThrow(
+      /assembly-gate condition.byteOffset must be a multiple of 4/
+    );
+    expect(() => gate(Buffer.STORAGE, 0)).toThrow(
+      /assembly-gate condition.buffer must include Buffer.INDIRECT/
+    );
   } finally {
     device.destroy();
   }
@@ -225,7 +255,8 @@ it('forward F9 bounds each offset assembly command without truncating its schedu
 });
 
 it('large continuation estimates do not impose an accidental safe-integer input limit', () => {
-  const command = createGPUComputeCommandNode({
+  const command = {
+    type: 'compute',
     id: 'estimate',
     resources: [],
     workload: {
@@ -235,7 +266,7 @@ it('large continuation estimates do not impose an accidental safe-integer input 
       maximumWorkgroupCount: 1000000000
     },
     compile: () => ({encode: () => {}})
-  });
+  } satisfies GPUCommandGraphComputeNode;
   const sequence = createOffsetAssemblySequence('large-estimate', [
     {nodes: [command], repetitions: 1000000000}
   ]);
@@ -271,7 +302,7 @@ it('incoming census includes a predecessor beyond its first 256-row dispatch', (
     sourceEdges: createTransientView(graph, 'sources', 'uint32', capacity + 1),
     status: createTransientView(graph, 'status', 'uint32x4', 2)
   };
-  const views: import('@luma.gl/graph/gpu-core').GraphDataView[] = [];
+  const views: import('@luma.gl/graph/api').GPUGraphDataView[] = [];
   const create = graph.createDataView.bind(graph);
   const observe = vi.spyOn(graph, 'createDataView').mockImplementation((...args) => {
     const result = create(...args);
@@ -335,6 +366,7 @@ it('large fragment tables do not use the serial component kernel', () => {
 it.each(OFFSET_ASSEMBLY_SCENES)('parallel assembly preserves $name', fixture => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
+  recordWGSLKernelNodes(graph);
   const memory = createCPUGraphMemory();
   const packed = packOffsetAssemblyFixture(fixture);
   const capacity = packed.capacity;
@@ -358,6 +390,17 @@ it.each(OFFSET_ASSEMBLY_SCENES)('parallel assembly preserves $name', fixture => 
   });
   try {
     expect(getGPUCommandNodeKernelSources(nodes).length).toBeGreaterThan(0);
+    // The traversal writes two argument records. Its commit uses the first and its
+    // parallel search and incoming-edge removal share the second.
+    const traversal = nodes.find(node => node.id === 'assembly-traversal');
+    const indirectOffsets = traversal?.resources?.flatMap(resource =>
+      resource.usage === 'indirect' && 'buffer' in resource && 'format' in resource.buffer
+        ? [resource.buffer.byteOffset]
+        : []
+    );
+    expect(new Set(indirectOffsets)).toEqual(new Set([0, 12]));
+    expect(getWGSLKernelNodeRecord(graph, 'assembly-select')?.indirect).toBe(true);
+    expect(getWGSLKernelNodeRecord(graph, 'assembly-select-clear')?.indirect).toBe(false);
     executeCommandNodesOnCPU(nodes, memory);
     const componentCount = fixture.components.length / 4;
     const vertexCount = fixture.expected.length / 2;
@@ -382,8 +425,11 @@ it.each(OFFSET_ASSEMBLY_SCENES)('parallel assembly preserves $name', fixture => 
       ...Array(32 - fixture.components.length).fill(0)
     ]);
     memory.write(metadata, new Uint32Array(capacity * 4));
+    memory.workgroupCounts.clear();
     executeCommandNodesOnCPU(nodes, memory);
     expect(Array.from(memory.readUint32(output.status))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    // Only the gate updater runs on each empty round.
+    expect(memory.workgroupCounts.get('assembly-traversal')).toBe(capacity + 1);
   } finally {
     device.destroy();
   }

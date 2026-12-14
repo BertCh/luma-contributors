@@ -2,23 +2,28 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {validateRasterWritableBuffers} from '../raster-algebra/raster-algebra-utils';
 import {clamp} from '@math.gl/core/matrix';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   getStorageBindingElementLimit,
   validateGraphViewsBelongToGraph,
@@ -32,6 +37,7 @@ import type {
   GPUOverflowStatusPort
 } from '../../analysis-core/kernels/gpu-contributor-types';
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   isRasterAlgebraBand,
@@ -200,10 +206,39 @@ export class GPURasterProfile implements GPUCommandNodeProducer {
   /** Sample row capacity. */
   readonly sampleCapacity: number;
 
-  constructor(props: GPURasterProfileProps) {
-    this.id = props.id ?? 'raster-profile';
+  constructor(inputProps: GPURasterProfileProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-profile', {
+      grid: snapshotRasterGrid,
+      values: captureRasterAlgebraInput,
+      noDataValue: true,
+      mask: true,
+      positions: true,
+      lineOffsets: true,
+      sampleCapacity: true,
+      parameters: true,
+      output: {
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'count',
+            'requiredCount',
+            'overflow'
+          ]),
+        samplePositions: true,
+        sampleDistances: true,
+        sampleValues: true,
+        sampleLineIds: true,
+        sampleCumulativeGain: true,
+        sampleCumulativeLoss: true,
+        lineSampleOffsets: true,
+        lineLengths: true,
+        lineGains: true,
+        lineLosses: true,
+        lineMinimums: true,
+        lineMaximums: true
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterDescription(id, props.grid, props.noDataValue);
     validateRasterAlgebraInput(id, 'values', props.values, props.grid, pixelCount);

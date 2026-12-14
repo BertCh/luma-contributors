@@ -3,7 +3,7 @@
 
 import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {it, expect} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
@@ -174,7 +174,7 @@ it('R5 reused WebGPU graph replaces occupied point slots with NaN padding', asyn
     graph.add(fixture.join);
     graph.add(fixture.weights!);
     const compiled = graph.compile();
-    const read = (view: import('@luma.gl/graph/gpu-core').GraphDataView) =>
+    const read = (view: import('@luma.gl/graph/api').GPUGraphDataView) =>
       view.format === 'uint32'
         ? readUint32(buffers.get(view)!, view.length)
         : readFloat32(buffers.get(view)!, view.length * (view.format === 'float32x2' ? 2 : 1));

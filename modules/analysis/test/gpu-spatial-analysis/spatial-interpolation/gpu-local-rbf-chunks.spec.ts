@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPULocalRBF} from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-local-rbf';
 import {createVectorView} from '../../utils/gpu-contributor-test-utils';

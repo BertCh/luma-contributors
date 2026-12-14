@@ -3,7 +3,7 @@
 
 /// <reference types="vite/client" />
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GraphRunner} from '../../../../../website/src/gpu/demos/kit';
 import type {

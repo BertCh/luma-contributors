@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUGraphVectorFormat} from '@luma.gl/graph/api';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {validateRefinementNumber} from '../../../src/gpu-spatial-analysis/geometry-refinement/refinement-output-validation';
 import {expect, it} from 'vitest';

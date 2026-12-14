@@ -3,10 +3,10 @@
 
 import {
   GPUCommandGraph,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   createTransientView,
-  type GraphBufferHandle
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {createScanOrderedPrefixNodes} from '../../../src/gpu-spatial-analysis/scan-statistics/scan-ordered-prefix';

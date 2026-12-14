@@ -7,7 +7,8 @@ import {
   snapshotProbitRegressionProps,
   snapshotProbitWeightsPair
 } from './probit-regression-construction';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   validateCapacity,
   validateViewLength
@@ -790,7 +791,7 @@ function computeDiagnostics(
  * The optional parameters input supplies the same effective float32 threshold as the GPU.
  * The scalar retains float64 precision.
  */
-export class CPUProbitRegressionOperation extends GPUCPUOperation {
+export class CPUProbitRegressionOperation extends CPUAnalysisOperation {
   constructor(props: ProbitRegressionOperationProps) {
     props = snapshotProbitRegressionProps(props, 'named');
     const id = props.id ?? 'probit-regression';
@@ -800,12 +801,7 @@ export class CPUProbitRegressionOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

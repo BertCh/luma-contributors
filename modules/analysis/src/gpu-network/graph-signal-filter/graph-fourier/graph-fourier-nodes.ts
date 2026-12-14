@@ -4,12 +4,10 @@
 
 import {
   createTransientView,
-  GPUMatVec,
-  GPUReduction,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUMatVec, GPUReduction, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding

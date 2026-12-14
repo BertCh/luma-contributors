@@ -111,6 +111,31 @@ it('breaks coincident hierarchy ties by row and returns a census with unit weigh
   expect(Array.from(result.status)).toEqual([4, 0]);
 });
 
+it('keeps allocation order and handles exact ticket boundaries in interleaved strata', () => {
+  const result = computeSpatialBalancedSampleOnCPU(
+    {
+      positions: new Float32Array(16),
+      frameIds: Uint32Array.of(100, 101, 102, 103, 104, 105, 106, 107),
+      strata: Uint32Array.of(3, 7, 3, 7, 3, 7, 3, 3),
+      inclusionTickets: Uint32Array.of(1, 4, 1, 2, 2, 2, 4, 4)
+    },
+    {
+      ...PROPS,
+      seed: 8,
+      allocations: [
+        {stratumId: 7, sampleCount: 2},
+        {stratumId: 3, sampleCount: 3}
+      ]
+    },
+    true
+  );
+  // Stratum 3 draws ranks 0, 4, 8. Ranks 4 and 8 start new half-open intervals.
+  expect(result.sourceRows).toEqual(Uint32Array.of(1, 3, 0, 6, 7));
+  expect(result.frameIds).toEqual(Uint32Array.of(101, 103, 100, 106, 107));
+  expect(result.inclusionProbabilities).toEqual(Float32Array.of(1, 0.5, 0.25, 1, 1));
+  expect(result.status).toEqual(Uint32Array.of(2, 0, 3, 0));
+});
+
 it('invalidates the whole frame for an unknown stratum but only the affected ticket allocation', () => {
   const fixture = fixtures[1];
   const input = {

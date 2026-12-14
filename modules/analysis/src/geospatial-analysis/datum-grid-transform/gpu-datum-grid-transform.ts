@@ -4,20 +4,20 @@
 // SPDX-FileComment: Independently implemented for WebGPU; inspired by NVIDIA RAPIDS cuProj.
 // This datum-grid extension is independently authored; no cuProj grid implementation is copied.
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
-  validatePackedView,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
   type GPUCommandGraphKernelMetadata,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {Kernel} from '@luma.gl/graph/api';
 import {fp64ify} from '@luma.gl/shaders';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -764,7 +764,7 @@ status[statusOffset + index] = failure;`
         );
     }
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         DATUM_CHUNK_WORKGROUP_SIZE,
@@ -823,7 +823,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         .map(chunk => {
           const parameters = slots[chunk.chunkIndex];
           const chunkBindings = getChunkBindings(chunk);
-          return createGPUComputeCommandNode<Parameters>({
+          return {
+            type: 'compute',
             id: `${id}-chunk-${chunk.chunkIndex}`,
             kernel: kernelDescription,
             workload: {
@@ -869,7 +870,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
                 destroy: () => kernel.destroy()
               };
             }
-          });
+          } satisfies GPUCommandGraphComputeNode<Parameters>;
         })
     ];
   }

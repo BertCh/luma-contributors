@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
-  validatePackedView,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {Kernel} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -39,6 +40,7 @@ import {
   type GPUGeodesicModel
 } from './geodesic-kernels';
 import {
+  captureGeodesicOutput,
   resolveGeodesicSpatialContext,
   flattenGeodesicOutput,
   validateGeodesicColumns,
@@ -150,10 +152,24 @@ export class GPUGeodesicDestination<
   private readonly chunkPlan: GraphChunkDispatchPlan;
 
   constructor(props: GPUGeodesicDestinationProps<Rows>) {
-    this.id = props.id ?? 'geodesic-destination';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'origins',
+      'bearings',
+      'distances',
+      'maximumIterations',
+      'spatialContext',
+      'output'
+    ]);
+    this.id = captured.id ?? 'geodesic-destination';
+    const metric = resolveGeodesicSpatialContext(this.id, captured.spatialContext);
+    props = Object.freeze({
+      ...captured,
+      spatialContext: metric.spatialContext,
+      output: captureGeodesicOutput(this.id, captured.output, ['destinations', 'finalBearings'])
+    });
     this.props = props;
     this.spatialContext = props.spatialContext;
-    const metric = resolveGeodesicSpatialContext(this.id, this.spatialContext);
     this.model = metric.model;
     this.radius = metric.radius;
     this.ellipsoid = metric.ellipsoid;
@@ -172,7 +188,7 @@ export class GPUGeodesicDestination<
       ['distances', props.distances, 'float32']
     ] as const) {
       for (const chunk of getGraphViewChunks(view))
-        validatePackedView(chunk, [format], `${id} ${name}`);
+        validateSinglePackedView(chunk, [format], `${id} ${name}`);
     }
     const rowCount = props.origins.length;
     validateCapacity(id, 'origins.length', rowCount);
@@ -322,7 +338,7 @@ const RADIUS: f32 = ${getWGSLFloatLiteral(this.radius)};`,
     // Packed callers retain the original one-node route, which uses at most eight bindings.
     if (!chunked) return [createWGSLKernelNode(graph, kernelProps)];
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         chunk.length,
         GEODESIC_CHUNK_WORKGROUP_SIZE,
@@ -374,67 +390,66 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               : binding.name
           ]
         }));
-        nodes.push(
-          createGPUComputeCommandNode<Parameters>({
-            id: `${id}-destination-${groupIndex}-chunk-${chunk.chunkIndex}`,
-            workload: {
-              operation: OPERATION,
-              variant: this.model,
-              commandCount: 1,
-              maximumInvocationCount: chunk.length,
-              maximumWorkgroupCount:
-                layouts[chunk.chunkIndex].x *
-                layouts[chunk.chunkIndex].y *
-                layouts[chunk.chunkIndex].z
-            },
-            resources: [
-              {buffer: parameters, usage: 'storage-read'},
-              ...chunkBindings.map(binding => ({
-                buffer: binding.view,
-                usage:
-                  binding.access === 'read'
-                    ? ('storage-read' as const)
-                    : ('storage-read-write' as const)
-              }))
-            ],
-            compile: ({device}) => {
-              const kernel = new Kernel(device, {
-                id: `geodesic-destination-chunk-${this.model}-${groupIndex}`,
-                source,
-                shaderLayout: {
-                  bindings: [
-                    {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
-                    ...chunkBindings.map((binding, bindingIndex) => ({
-                      name: binding.name,
-                      group: 0,
-                      location: bindingIndex + 1,
-                      type:
-                        binding.access === 'read'
-                          ? ('read-only-storage' as const)
-                          : ('storage' as const)
-                    }))
-                  ]
-                }
-              });
-              return {
-                encode: ({computePass, getBuffer}) =>
-                  kernel.dispatch(computePass, {
-                    bindings: {
-                      chunkParameters: getViewBinding(parameters, getBuffer),
-                      ...Object.fromEntries(
-                        chunkBindings.map(binding => [
-                          binding.name,
-                          getViewBinding(binding.view, getBuffer)
-                        ])
-                      )
-                    },
-                    ...layouts[chunk.chunkIndex]
-                  }),
-                destroy: () => kernel.destroy()
-              };
-            }
-          })
-        );
+        nodes.push({
+          type: 'compute',
+          id: `${id}-destination-${groupIndex}-chunk-${chunk.chunkIndex}`,
+          workload: {
+            operation: OPERATION,
+            variant: this.model,
+            commandCount: 1,
+            maximumInvocationCount: chunk.length,
+            maximumWorkgroupCount:
+              layouts[chunk.chunkIndex].x *
+              layouts[chunk.chunkIndex].y *
+              layouts[chunk.chunkIndex].z
+          },
+          resources: [
+            {buffer: parameters, usage: 'storage-read'},
+            ...chunkBindings.map(binding => ({
+              buffer: binding.view,
+              usage:
+                binding.access === 'read'
+                  ? ('storage-read' as const)
+                  : ('storage-read-write' as const)
+            }))
+          ],
+          compile: ({device}) => {
+            const kernel = new Kernel(device, {
+              id: `geodesic-destination-chunk-${this.model}-${groupIndex}`,
+              source,
+              shaderLayout: {
+                bindings: [
+                  {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
+                  ...chunkBindings.map((binding, bindingIndex) => ({
+                    name: binding.name,
+                    group: 0,
+                    location: bindingIndex + 1,
+                    type:
+                      binding.access === 'read'
+                        ? ('read-only-storage' as const)
+                        : ('storage' as const)
+                  }))
+                ]
+              }
+            });
+            return {
+              encode: ({computePass, getBuffer}) =>
+                kernel.dispatch(computePass, {
+                  bindings: {
+                    chunkParameters: getViewBinding(parameters, getBuffer),
+                    ...Object.fromEntries(
+                      chunkBindings.map(binding => [
+                        binding.name,
+                        getViewBinding(binding.view, getBuffer)
+                      ])
+                    )
+                  },
+                  ...layouts[chunk.chunkIndex]
+                }),
+              destroy: () => kernel.destroy()
+            };
+          }
+        } satisfies GPUCommandGraphComputeNode<Parameters>);
       }
     }
     return nodes;

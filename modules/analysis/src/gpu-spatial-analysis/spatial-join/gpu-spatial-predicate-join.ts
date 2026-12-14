@@ -18,17 +18,17 @@ import {createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
   type GPUCommandGraphGPUIndirectCondition,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   GPU_POINT_IN_POLYGON_CLASSIFICATION,
   GPUPairwisePointInPolygon
-} from '@luma.gl/graph/geospatial';
+} from '@luma.gl/graph/gpu-geospatial';
 import {
   getWGSLFloatLiteral,
   createWGSLActiveCountDispatch,
@@ -126,7 +126,7 @@ import {
 } from './spatial-join-capacity-plan';
 import {validateGPUCompactPairPort} from '../../analysis-core/contracts/index';
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   SPATIAL_JOIN_MAXIMUM_INDEX,
   SPATIAL_JOIN_PAGE_QUERY_WORD_COUNT,

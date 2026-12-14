@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {Kernel} from '@luma.gl/graph';
-import {createGPUComputeCommandNode, getViewBinding} from '@luma.gl/graph/gpu-core';
+import {Kernel} from '@luma.gl/graph/api';
+import {getViewBinding} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getCounterRandomSample} from '../../../src/analysis-core/counter-random-stream/counter-random-stream-numerics';
 import {
@@ -1054,7 +1055,8 @@ it('gates a sampler leaf with opaque three-axis geometry on repeated encodings',
   const {graph, view} = fixture;
   const predicate = view('uint32', Uint32Array.of(0), 8);
   const destination = view('uint32', new Uint32Array(3));
-  const leaf = createGPUComputeCommandNode({
+  const leaf = {
+    type: 'compute',
     id: 'opaque-geometry',
     resources: [{buffer: destination.view, usage: 'storage-write'}],
     compile: ({device: compileDevice}) => {
@@ -1083,7 +1085,7 @@ it('gates a sampler leaf with opaque three-axis geometry on repeated encodings',
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode;
   try {
     const gate = createSamplerPrimitiveGate(graph, 'opaque-sampler', [], [leaf]);
     graph.add([

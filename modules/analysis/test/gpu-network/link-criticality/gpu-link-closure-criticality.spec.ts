@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import type {GPULinkClosureCriticalityOutput} from '../../../src/gpu-network/link-criticality/index';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';

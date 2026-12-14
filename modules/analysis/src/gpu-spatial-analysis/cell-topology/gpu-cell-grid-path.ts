@@ -4,14 +4,14 @@
 
 import {createCellRowKernelNode} from '../cell-aggregation/cell-row-kernel';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -347,7 +347,7 @@ export class GPUCellGridPath implements GPUCommandNodeProducer {
     validateGraphChunkBindingRanges(graph, id, {'output.cells': output.cells});
     const invocationsPerRow = 1;
     for (const chunk of this.chunkPlan.chunks) {
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length, 1),
         CHUNK_WORKGROUP_SIZE,

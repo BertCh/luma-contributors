@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {
   getNetworkViews,
@@ -21,22 +21,22 @@ import {
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const other = createRequire(import.meta.url)(
-  '@luma.gl/graph/gpu-core'
-) as typeof import('@luma.gl/graph/gpu-core');
+  '@luma.gl/graph/api'
+) as typeof import('@luma.gl/graph/api');
 
 function foreignView<Format extends 'float32' | 'uint32'>(view: GraphDataView<Format>) {
-  return new other.GraphDataView(view.buffer, view);
+  return new other.GPUGraphDataView(view.buffer, view);
 }
 
 it('collects mixed constructors in nested input and output maps and checks aliases (ENT-02)', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   try {
-    expect(other.GraphDataView === GraphDataView).toBe(false);
-    expect(other.GraphVectorView === GraphVectorView).toBe(false);
+    expect(other.GPUGraphDataView === GraphDataView).toBe(false);
+    expect(other.GPUGraphVectorView === GraphVectorView).toBe(false);
     const local = createTransientView(graph, 'local', 'float32', 1);
     const remote = foreignView(createTransientView(graph, 'other', 'float32', 1));
-    const vector = new other.GraphVectorView({
+    const vector = new other.GPUGraphVectorView({
       id: 'vector',
       name: 'vector',
       format: 'float32',
@@ -98,7 +98,7 @@ it('checks mixed-constructor isochrone aliases, formats, chunking and binding us
             ...props.raster!,
             output: {
               ...props.raster!.output,
-              values: new other.GraphDataView(props.costs.buffer, {...props.costs, length: 4})
+              values: new other.GPUGraphDataView(props.costs.buffer, {...props.costs, length: 4})
             }
           }
         })
@@ -112,7 +112,7 @@ it('checks mixed-constructor isochrone aliases, formats, chunking and binding us
           ) as unknown as GraphDataView<'float32'>
         })
     ).toThrow(/mixed-isochrones.*costs.*uint32/);
-    const vector = new other.GraphVectorView({
+    const vector = new other.GPUGraphVectorView({
       id: 'chunked-costs',
       name: 'costs',
       format: 'float32',

@@ -7,8 +7,8 @@ import {
   addGPUCommandNodes,
   createTransientView,
   GPUCommandGraph,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {createGroupStatisticsKernelNode} from '../../../src/dataframe-analysis/group-statistics/group-statistics-kernel';
 import {
@@ -88,7 +88,15 @@ function createProps(
   };
 }
 
-it.each([512, 513])('unique-only count keeps the exact workload for %i rows', rowCount => {
+it.each([
+  {rowCount: 512, capacity: 256, accumulation: 'local'},
+  {rowCount: 513, capacity: 256, accumulation: 'local'},
+  {rowCount: 513, capacity: 257, accumulation: 'global'}
+])('unique-only count preserves graph IDs and bounds $rowCount rows with $capacity slots', ({
+  rowCount,
+  capacity,
+  accumulation
+}) => {
   const device = createNullWebGPUDevice();
   Object.defineProperty(device, 'props', {
     value: {...device.props, _cacheShaders: false, _cachePipelines: false}
@@ -97,7 +105,6 @@ it.each([512, 513])('unique-only count keeps the exact workload for %i rows', ro
     .spyOn(device, 'createComputePipeline')
     .mockImplementation(({id}) => ({id, destroy() {}}) as ComputePipeline);
   const graph = new GPUCommandGraph(device);
-  const capacity = 256;
   const output = createTransientView(graph, 'offset-counts', 'uint32', capacity + 64);
   const callerView = graph.createDataView(output.buffer, {format: 'uint32', length: 1});
   const uniqueCounts = graph.createDataView(output.buffer, {
@@ -130,12 +137,16 @@ it.each([512, 513])('unique-only count keeps the exact workload for %i rows', ro
     expect(find('run-clear')?.workload).toMatchObject({
       operation: 'GPUGroupStatistics',
       variant: 'run-clear',
-      maximumInvocationCount: capacity
+      commandCount: 1,
+      maximumWorkgroupCount: Math.ceil(capacity / 256),
+      maximumInvocationCount: Math.ceil(capacity / 256) * 256
     });
     expect(find('count-runs')?.workload).toMatchObject({
       operation: 'GPUGroupStatistics',
       variant: 'count-runs',
-      maximumInvocationCount: rowCount
+      commandCount: 1,
+      maximumWorkgroupCount: Math.ceil(rowCount / 256),
+      maximumInvocationCount: Math.ceil(rowCount / 256) * 256
     });
     graph.addComputePass({
       id: 'caller',
@@ -155,8 +166,8 @@ it.each([512, 513])('unique-only count keeps the exact workload for %i rows', ro
     expect(
       createPipeline.mock.calls
         .map(([props]) => props.id)
-        .filter(id => id && /distinct-c0-(run-clear|count-runs)/.test(id))
-    ).toEqual(['distinct-c0-run-clear', 'distinct-c0-count-runs']);
+        .filter(id => id && /distinct-c0-(run-(clear|local|global)|count-runs)/.test(id))
+    ).toEqual(['distinct-c0-run-clear', `distinct-c0-run-${accumulation}`]);
   } finally {
     createPipeline.mockRestore();
     device.destroy();

@@ -4,9 +4,9 @@
 import type {Buffer, Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createOutputBuffer,
@@ -95,7 +95,7 @@ export async function executeGPUOracleOperation(
     outputs: Record<string, {format: GPUGraphVectorFormat; length: number}>;
     createContributor: (
       resolve: <Format extends GPUGraphVectorFormat>(name: string) => GraphDataView<Format>
-    ) => Parameters<GPUCommandGraph['add']>[0];
+    ) => import('@luma.gl/graph/api').GPUCommandGraphEntry;
   },
   inputs: Record<string, OperationGraphInput>,
   assertRows: (rows: Record<string, number[]>) => void

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {
   GPUCommandGraph,
-  GPUVisibilityWorkflow,
   createTransientView,
-  type GraphDataView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import {CPUGPUCompaction} from '../segment-intersection/cpu-gpu-core-emulations';
 import {expect, it, vi, beforeEach, afterEach} from 'vitest';
 import * as segmentSums from '../../../src/analysis-core/kernels/sorted-segment-sums';
@@ -604,7 +605,7 @@ for (const backend of ['zonal', 'group'] as const)
     assertMultipartRecipe(
       run(recipeOutputs, (input, output, graph) => {
         const nodes: unknown[] = [];
-        const add = vi.spyOn(graph, 'add').mockImplementation(source => {
+        const add = spyOnGraphEntries(graph).mockImplementation(source => {
           if (Array.isArray(source)) nodes.push(...source);
           else if ('getCommandNodes' in source) nodes.push(...source.getCommandNodes(graph));
         });
@@ -661,7 +662,7 @@ for (const statistic of ['mean', 'minimum', 'maximum'] as const)
   it(`multipart choropleth ${statistic} uses one feature value per membership`, () => {
     const result = run(recipeOutputs, (input, output, graph) => {
       const nodes: unknown[] = [];
-      const add = vi.spyOn(graph, 'add').mockImplementation(source => {
+      const add = spyOnGraphEntries(graph).mockImplementation(source => {
         if (Array.isArray(source)) nodes.push(...source);
         else if ('getCommandNodes' in source) nodes.push(...source.getCommandNodes(graph));
       });

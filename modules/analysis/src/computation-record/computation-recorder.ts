@@ -4,11 +4,11 @@
 import type {
   CompiledGPUCommandGraph,
   GPUCommandGraph,
-  GPUCommandNode,
-  GraphBufferHandle,
-  GraphExternalTextureHandle,
-  GraphTextureHandle
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphExternalTextureHandle,
+  GPUGraphTextureHandle as GraphTextureHandle
+} from '@luma.gl/graph/api';
 import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../analysis-core/kernels/gpu-contributor-utils';
 import {recordWGSLKernelNodes} from '../analysis-core/kernels/wgsl-kernel-nodes';
@@ -32,7 +32,7 @@ export type GPUComputationRecorderProps = {
 export type GPUComputationRecordedResource =
   | GraphBufferHandle
   | GraphTextureHandle
-  | GraphExternalTextureHandle;
+  | GPUGraphExternalTextureHandle;
 
 /** Annotation after scope merging, ready for `describeGPUCommandGraph`. */
 export type GPUComputationRecordedNode = GPUComputationNodeAnnotation & {

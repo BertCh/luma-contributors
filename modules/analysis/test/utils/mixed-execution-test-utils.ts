@@ -6,10 +6,10 @@ import type {Device} from '@luma.gl/core';
 import {
   GPUGraph,
   gpuGraph,
-  type GPUGraphOperation,
+  type GPUGraphStep as GPUGraphOperation,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
-import {CPUData, CPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {CPUData, CPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 
 /** Packed rows of one graph value. */
 export type OperationGraphRows = Float32Array | Uint32Array | Int32Array;

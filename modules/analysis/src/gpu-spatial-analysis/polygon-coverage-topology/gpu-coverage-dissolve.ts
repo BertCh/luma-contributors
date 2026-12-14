@@ -7,13 +7,13 @@ import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-as
 import {resolveCoverageSnapGridSize} from '../polygon-coverage-topology/coverage-snap-settings';
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateGraphOutputsDisjointFromInputs,
@@ -270,9 +270,9 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
     if (props.positions.length < 1 || props.positions.length >= 2 ** 30) {
       throw new Error(`${id} positions must hold between 1 and 2^30 - 1 vertices`);
     }
-    validatePackedUint32View(props.ringOffsets, `${id} ringOffsets`);
-    validatePackedUint32View(props.polygonOffsets, `${id} polygonOffsets`);
-    validatePackedUint32View(props.featureOffsets, `${id} featureOffsets`);
+    validateAnalysisIndexView(props.ringOffsets, `${id} ringOffsets`);
+    validateAnalysisIndexView(props.polygonOffsets, `${id} polygonOffsets`);
+    validateAnalysisIndexView(props.featureOffsets, `${id} featureOffsets`);
     for (const [name, view] of [
       ['ringOffsets', props.ringOffsets],
       ['polygonOffsets', props.polygonOffsets],
@@ -282,7 +282,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
         throw new Error(`${id} ${name} must hold at least two entries`);
       }
     }
-    validatePackedUint32View(props.labels, `${id} labels`);
+    validateAnalysisIndexView(props.labels, `${id} labels`);
     if (props.labels.length !== props.featureOffsets.length - 1) {
       throw new Error(`${id} labels length must equal the feature count`);
     }
@@ -302,7 +302,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
       ['output.status.labelsComplete', props.output.status.labelsComplete]
     ] as const) {
       if (scalar) {
-        validatePackedUint32View(scalar, `${id} ${name}`);
+        validateAnalysisIndexView(scalar, `${id} ${name}`);
         validateRequirement(
           id,
           scalar.length >= 1,
@@ -327,7 +327,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
       ['uncertainCount', uncertainCount]
     ] as const) {
       if (scalar) {
-        validatePackedUint32View(scalar, `${id} output.status.${name}`);
+        validateAnalysisIndexView(scalar, `${id} output.status.${name}`);
         if (scalar.length < 1) {
           throw new Error(`${id} output.status.${name} must hold one uint32`);
         }

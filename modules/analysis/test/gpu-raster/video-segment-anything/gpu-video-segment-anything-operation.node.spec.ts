@@ -8,9 +8,9 @@ import {
   GPUGraphCompiler,
   gpuGraph,
   type GPUGraphVectorFormat,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getEfficientTAMCheckpointLayout} from '../../../src/raster-analysis/video-segment-anything/efficienttam-weights';
 import {GPUVideoSegmentAnythingOperation} from '../../../src/raster-analysis/video-segment-anything/gpu-video-segment-anything-operation';

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUReduction} from '@luma.gl/graph/gpu-core';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {expect, it} from 'vitest';
 import {addBuildingTessellationRecipe} from '../../../src/gpu-spatial-analysis/urban-morphology/building-tessellation';
 import {

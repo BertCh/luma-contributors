@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {
   GPUCommandGraph,
-  GPUScan,
-  GPUSort,
-  createGPUComputeCommandNode,
   createTransientView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createWGSLKernelNode,
   getWGSLKernelNodeRecord
@@ -44,13 +43,14 @@ it('S1: selected callbacks compile once on the graph device during graph compila
   const graph = new GPUCommandGraph(device);
   const compilationDevices: (typeof device)[] = [];
   addNodes(graph, [
-    createGPUComputeCommandNode({
+    {
+      type: 'compute',
       id: 'selected',
       compile: context => {
         compilationDevices.push(context.device);
         return {encode: () => {}};
       }
-    })
+    } satisfies GPUCommandGraphComputeNode
   ]);
   try {
     expect(compilationDevices).toEqual([]);

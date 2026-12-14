@@ -3,7 +3,11 @@
 
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
-import {WORKFLOW_TEMPLATES} from '../../../../../../website/src/components/meta/pages/workflows/workflows';
+import {GPU_ANALYSIS_WORKFLOW_TEMPLATES} from '@luma-contributors/analysis/catalog';
+import {
+  WORKFLOWS,
+  WORKFLOW_TEMPLATES
+} from '../../../../../../website/src/components/meta/pages/workflows/workflows';
 
 const scriptUrl = new URL(
   '../../../../../../website/scripts/verify-analysis-metadata.mjs',
@@ -13,6 +17,14 @@ const acceptance = (await import(/* @vite-ignore */ scriptUrl.href)) as {
   loadWorkflowTemplateIds(): Promise<string[]>;
   verifyWorkflowTemplateIds(actual: (string | null)[], expected: string[]): void;
 };
+
+it('uses the public workflow catalog and attaches recordings to five distinct templates', () => {
+  expect(WORKFLOW_TEMPLATES).toBe(GPU_ANALYSIS_WORKFLOW_TEMPLATES);
+  const ids = new Set(WORKFLOW_TEMPLATES.map(template => template.id));
+  expect(ids.size).toBe(28);
+  expect(ids.size).toBe(WORKFLOW_TEMPLATES.length);
+  expect(new Set(WORKFLOWS.map(workflow => workflow.template.id)).size).toBe(5);
+});
 
 it('accepts the current shared gallery including added templates, in any DOM order', async () => {
   const expected = WORKFLOW_TEMPLATES.map(template => template.id);

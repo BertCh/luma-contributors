@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  GPUCommandGraph,
-  GPU_GRID_COORDINATE_WGSL
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../src/analysis-core/kernels/analysis-grid';
 import {expect, it, vi} from 'vitest';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {
@@ -64,7 +61,7 @@ for (const [centerX, centerY] of [
     });
     try {
       const range = kernel.source.match(/fn getEncounterAxisRange\([\s\S]*?\n\}/)![0];
-      const source = `${GPU_GRID_COORDINATE_WGSL}\n${range}
+      const source = `${ANALYSIS_GRID_COORDINATE_WGSL}\n${range}
 @group(0) @binding(0) var<storage, read_write> results: array<u32>;
 @compute @workgroup_size(1) fn main() {
   let x = getEncounterAxisRange(${centerX}.0, ${distance}, ${centerX - 1}.0, ${centerX + 1}.0, 2048u);

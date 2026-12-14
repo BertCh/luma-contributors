@@ -5,11 +5,11 @@
 
 import {
   createTransientView,
-  GPUHistogram,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {GPURasterDilation} from '@luma.gl/graph/gpu-raster';
 import {
   getFixedPointHeadroomBits,

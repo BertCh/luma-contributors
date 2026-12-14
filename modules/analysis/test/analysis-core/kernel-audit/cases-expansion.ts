@@ -5,7 +5,7 @@
 import * as raster from '@luma-contributors/analysis/raster-analysis';
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {Buffer} from '@luma.gl/core';
-import {createGPUCopyCommandNode, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, vi} from 'vitest';
 import * as terrain from '../../../src/gpu-terrain/index';
@@ -1336,25 +1336,24 @@ add(
           maximumCommandNodeCount: 1,
           scratchByteLengths,
           addTileToGraph(tileGraph, tile) {
-            tileGraph.add(
-              createGPUCopyCommandNode({
-                id: `${tile.id}-identity`,
-                resources: [
-                  {buffer: tile.input, usage: 'copy-source'},
-                  {buffer: tile.prediction, usage: 'copy-destination'}
-                ],
-                compile: () => ({
-                  encode: ({commandEncoder, getBuffer}) =>
-                    commandEncoder.copyBufferToBuffer({
-                      sourceBuffer: getBuffer(tile.input),
-                      sourceOffset: tile.input.byteOffset,
-                      destinationBuffer: getBuffer(tile.prediction),
-                      destinationOffset: tile.prediction.byteOffset,
-                      size: tile.input.length * tile.input.rowByteLength
-                    })
-                })
+            tileGraph.add({
+              type: 'copy',
+              id: `${tile.id}-identity`,
+              resources: [
+                {buffer: tile.input, usage: 'copy-source'},
+                {buffer: tile.prediction, usage: 'copy-destination'}
+              ],
+              compile: () => ({
+                encode: ({commandEncoder, getBuffer}) =>
+                  commandEncoder.copyBufferToBuffer({
+                    sourceBuffer: getBuffer(tile.input),
+                    sourceOffset: tile.input.byteOffset,
+                    destinationBuffer: getBuffer(tile.prediction),
+                    destinationOffset: tile.prediction.byteOffset,
+                    size: tile.input.length * tile.input.rowByteLength
+                  })
               })
-            );
+            });
           }
         },
         output: {

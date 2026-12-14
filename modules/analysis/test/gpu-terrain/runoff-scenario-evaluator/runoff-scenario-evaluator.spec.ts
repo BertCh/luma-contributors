@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPUEnsembleCMAES} from '../../../src/analysis-core/cma-es/index';
 import {getCoreDefaultBuffer} from '../../../src/analysis-core/graph-support/buffer-identity';

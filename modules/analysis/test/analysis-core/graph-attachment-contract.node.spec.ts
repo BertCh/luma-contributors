@@ -5,8 +5,8 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it, vi} from 'vitest';
 import {GPURasterEmbeddingSimilarity} from '../../src/raster-analysis/raster-embeddings/gpu-raster-embedding-similarity';

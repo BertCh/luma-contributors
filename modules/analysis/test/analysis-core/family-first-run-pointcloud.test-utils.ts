@@ -13,7 +13,7 @@ const console = {
 // BEGIN LITERAL FENCES
 import {Buffer, type Device, luma} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
 
 function createFirstRunContext(device: Device, graph: GPUCommandGraph, buffers: Buffer[]) {

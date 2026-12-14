@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph, type GPUCPUResult} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
+import {type GPUCPUResult} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateRequirement
@@ -336,7 +338,7 @@ function publishNetworkTimeRoutingCPUResult(
 }
 
 /** CPU twin with float64 labels. GPU shape caps are dropped; budgets bind. */
-export class CPUNetworkTimeRoutingOperation extends GPUCPUOperation {
+export class CPUNetworkTimeRoutingOperation extends CPUAnalysisOperation {
   constructor(
     inputProps: NetworkTimeRoutingOperationProps | NetworkScheduledRoutingOperationProps
   ) {
@@ -350,12 +352,7 @@ export class CPUNetworkTimeRoutingOperation extends GPUCPUOperation {
     super({
       id,
       inputs: plan.inputs,
-      outputs: Object.fromEntries(
-        Object.values(plan.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(plan.outputs),
       execute({inputs}) {
         const stateVertices = getCPUOperationUint32Rows(id, inputs, 'stateVertices');
         const transitions = getCPUOperationUint32Rows(id, inputs, 'transitions', 'uint32x2');

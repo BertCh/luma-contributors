@@ -11,11 +11,11 @@ import {Buffer} from '@luma.gl/core';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {
   GPUCommandGraph,
-  GraphVectorView,
+  GPUGraphVectorView as GraphVectorView,
   createTransientView,
   getViewBindingRange,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUNetworkFlow,
   GPU_NETWORK_FLOW_WORD,
@@ -565,7 +565,7 @@ it('preflights actual aligned ranges before declaring scratch or nodes', () => {
     Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 64});
     const contributor = new GPUNetworkFlow({...props, capacities});
     expect(() => contributor.getCommandNodes(graph)).toThrow(
-      /parallel-flow view 1 aligned binding range.*284.*limit 64/
+      /parallel-flow capacities chunk 0 needs 284 bytes.*limit 64/
     );
     expect(getWGSLKernelNodeRecord(graph, 'parallel-flow-initialize-state')).toBeUndefined();
   } finally {

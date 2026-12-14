@@ -7,9 +7,9 @@ import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getGraphViewChunks} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';

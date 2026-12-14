@@ -5,10 +5,10 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUGridIndex,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
 import {afterAll, expect, it, vi} from 'vitest';
 import {GPUSegmentSnap} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-segment-snap';
 import {computeSegmentSnapOnCPU} from '../../../src/gpu-spatial-analysis/geometry-refinement/cpu-segment-snap-operation';

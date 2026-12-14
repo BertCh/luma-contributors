@@ -5,10 +5,10 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUCPUOperation,
   GPUGraph,
   type GPUCPUVector
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
 import {expect, it} from 'vitest';
 import {addResistanceConnectivityRecipe} from '../../../src/gpu-spatial-analysis/landscape-ecology/resistance-connectivity';
 import {
@@ -186,7 +186,7 @@ it('checks legacy mixed-solver terminals and names before modifying the graph', 
       solver: 'grounded-conjugate-gradient'
     }
   });
-  expect(graph.operations[0]).toBeInstanceOf(GPUCPUOperation);
+  expect(graph.operations[0]).toBeInstanceOf(CPUAnalysisOperation);
 });
 
 it('captures logical destinations and keeps the legacy GPU node IDs and caller view identity', () => {

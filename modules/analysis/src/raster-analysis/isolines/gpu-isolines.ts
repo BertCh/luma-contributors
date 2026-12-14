@@ -2,21 +2,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLKernelNode,
   createPublishNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateGPUStorageBindingByteLength,
@@ -34,9 +38,10 @@ import {
   createIterationResetNode,
   createIterationState
 } from '../../analysis-core/kernels/iteration-gate/index';
-import {validateRasterGrid} from '../raster-band-utils';
+import {snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  captureRasterAlgebraInput,
   getRasterAlgebraInputNodes,
   getRasterAlgebraInputViews,
   getNamedRasterAlgebraInputViews,
@@ -422,10 +427,44 @@ export class GPUIsolines implements GPUCommandNodeProducer, GPURasterHaloStage {
   /** Maximum number of levels (`levels.length`). */
   readonly maximumLevelCount: number;
 
-  constructor(props: GPUIsolinesProps) {
-    this.id = props.id ?? 'isolines';
+  constructor(inputProps: GPUIsolinesProps) {
+    const {id, props} = captureContributorProps(inputProps, 'isolines', {
+      grid: snapshotRasterGrid,
+      tile: {
+        domainWidth: true,
+        domainHeight: true,
+        columnOffset: true,
+        rowOffset: true,
+        ownedCells: values => Object.freeze([...values] as const)
+      },
+      values: captureRasterAlgebraInput,
+      mask: true,
+      noDataValue: true,
+      levels: true,
+      parameters: true,
+      output: {
+        segments: true,
+        segmentLevels: true,
+        segmentEdges: true,
+        polylines: {
+          vertices: true,
+          polylineOffsets: true,
+          polylineLevels: true,
+          polylineClosed: true,
+          polylineCount: true,
+          vertexCount: true
+        },
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'count',
+            'requiredCount',
+            'overflow',
+            'polylineOverflow'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const polylines = output?.polylines;
     validateRasterGrid(id, props.grid);

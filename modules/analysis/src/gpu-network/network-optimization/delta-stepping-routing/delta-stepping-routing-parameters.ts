@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUNetworkTopology} from '../../../analysis-core/contracts/network-topology';
 import type {GPUBoundedResultStatusPort} from '../../../analysis-core/contracts/status';
 import {validateFiniteNumber} from '../../../analysis-core/kernels/gpu-contributor-utils';

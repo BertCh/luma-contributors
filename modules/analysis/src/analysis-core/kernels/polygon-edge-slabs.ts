@@ -7,11 +7,11 @@ import {getStorageBindingElementLimit} from './gpu-contributor-utils';
 import {createSaturatedScanTotalNodes} from './scan-total';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {IS_FINITE_BITS_WGSL} from './wgsl-common';
 import {createFillNode, createWGSLKernelNode, type WGSLKernelBinding} from './wgsl-kernel-nodes';
 

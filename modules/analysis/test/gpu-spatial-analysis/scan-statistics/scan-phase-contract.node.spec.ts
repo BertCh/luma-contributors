@@ -4,11 +4,11 @@
 import {createHash} from 'node:crypto';
 import {
   GPUCommandGraph,
-  GraphDataView,
+  GPUGraphDataView as GraphDataView,
   createTransientView,
-  type GPUCommandNode,
-  type GraphBufferUse
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUSpatialScanStatistic} from '../../../src/gpu-spatial-analysis/scan-statistics/gpu-spatial-scan-statistic';
 import {

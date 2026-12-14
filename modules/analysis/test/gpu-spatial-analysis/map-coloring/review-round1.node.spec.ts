@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUMapColoring} from '../../../src/gpu-spatial-analysis/map-coloring/gpu-map-coloring';
 import {GPUMapColoringOperation} from '../../../src/gpu-spatial-analysis/map-coloring/gpu-map-coloring-operation';

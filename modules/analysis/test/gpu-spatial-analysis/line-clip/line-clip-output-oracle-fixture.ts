@@ -6,7 +6,7 @@ import {
   GPUSharedPaths
 } from '../../../src/gpu-spatial-analysis/line-clip/index';
 import type {OracleView} from '../line-merge/line-merge-output-oracle-fixture';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function createSharedTruncationFixture(
   graph: GPUCommandGraph,

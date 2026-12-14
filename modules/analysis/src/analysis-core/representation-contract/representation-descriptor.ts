@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {type VertexFormat, vertexFormatDecoder} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type VertexFormat, vertexFormatDecoder} from '@luma.gl/core/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterCoordinateReferenceSystem} from '@luma.gl/graph/gpu-raster';
 import {type RasterGridAffine, resolveGPURasterContext} from '../contracts/raster-grid';
 import type {GPUSpatialContext} from '../contracts/spatial-context';

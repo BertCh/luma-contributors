@@ -5,8 +5,8 @@
 import {
   getViewBindingRange,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateMaximumCount,
   validateGraphOutputsDisjointFromInputs,

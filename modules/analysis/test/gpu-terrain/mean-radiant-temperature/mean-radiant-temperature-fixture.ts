@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import * as terrain from '../../../src/gpu-terrain/index';
 import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/index';
 

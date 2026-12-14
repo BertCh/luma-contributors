@@ -4,13 +4,12 @@
 
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   resolveGPUSpatialContext,
@@ -50,9 +49,8 @@ const MAXIMUM_STRATUM_ID_EXCLUSIVE = 16777216;
 /** Published auto sort uses local bitonic through 256 rows, then 16-bucket radix histograms. */
 const BALANCED_SAMPLE_SORT_WORKGROUP_SIZE = 256;
 const BALANCED_SAMPLE_SORT_BUCKET_COUNT = 16;
-/** Upper bounds for a published auto sort pass and segmented scan at the frame row cap. */
+/** Upper bound for a published auto sort pass at the frame row cap. */
 const BALANCED_SAMPLE_SORT_NODE_ALLOWANCE = 128;
-const BALANCED_SAMPLE_SCAN_NODE_ALLOWANCE = 32;
 
 /** One stratum of the finite-point equal-probability design. */
 export type GPUSpatialSampleAllocation = {stratumId: number; sampleCount: number};
@@ -140,8 +138,9 @@ const CONSTRUCTION_FIELDS = [
  * Response loss withholds base weights for the stratum. Analyze realized sites with separately
  * justified probabilities when response affects selection.
  * Invalid/out-of-bounds rows invalidate every stratum; they are never silently omitted. Ranks
- * come from a stable GPU sort by (stratum, code) plus a segmented prefix sum of tickets, so ties
- * break by row index; the per-stratum selection pass is serial, which bounds this implementation
+ * come from a stable GPU sort by (stratum, code), so ties break by row index. Unit-mass draws
+ * index that order directly. Weighted draws walk each stratum once in increasing ticket order.
+ * The per-stratum selection pass is serial, which bounds this implementation
  * to 4096 rows and 256 strata (reference tier, not a scaling tier). Inputs stay caller-owned.
  * Compile-time: bounds, allocations, oversample counts, scalar seed/replicate and view topology.
  * Per-frame: view contents, including resident seed/replicate and the response mask.
@@ -248,7 +247,6 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
       (props.strata
         ? 2 * BALANCED_SAMPLE_SORT_NODE_ALLOWANCE + 1
         : BALANCED_SAMPLE_SORT_NODE_ALLOWANCE) +
-      (props.strata || props.inclusionTickets ? BALANCED_SAMPLE_SCAN_NODE_ALLOWANCE + 2 : 0) +
       props.allocations.length * (hasReplacementPass ? 2 : 1) +
       (props.replacement?.oversampleCounts.filter(count => count > 0).length ?? 0) +
       (oversampleCount > 0 ? 1 : 0) +
@@ -358,7 +356,7 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
     for (const [index, output] of outputs.entries()) {
       validateRequirement(
         id,
-        !outputs.slice(0, index).some(previous => doGraphDataViewsOverlap(previous, output)),
+        !outputs.slice(0, index).some(previous => analysisViewsOverlap(previous, output)),
         'output views must not overlap'
       );
     }
@@ -388,7 +386,6 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const rows = props.positions.length;
-    const directSelection = !props.strata && !props.inclusionTickets;
     const hasReplacementPass = this.oversampleCount > 0 || props.replacement?.mask !== undefined;
     const publishesPool = Boolean(
       props.output.poolInclusionProbabilities || props.output.poolDesignWeights
@@ -416,8 +413,7 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
         Object.entries(props.output).map(([name, view]) => [`output.${name}`, view])
       )
     });
-    // Every key, gather, segmented-scan plane and selected-row plane has at most rows words.
-    // GPUScan's recursive carry arrays are no larger than that plane.
+    // Every key, gather and selected-row plane has at most rows words.
     for (const [name, byteLength] of [
       ['row and selection scratch', rows * 4],
       [
@@ -446,9 +442,6 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
         'reduce positions rows'
       );
     const codes = createTransientView(graph, `${id}-codes`, 'uint32', rows);
-    const ranks = directSelection
-      ? undefined
-      : createTransientView(graph, `${id}-ranks`, 'uint32', rows);
     const selectedRows = createTransientView(
       graph,
       `${id}-selected-rows`,
@@ -579,52 +572,10 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
       keys: [...(props.strata ? [{view: props.strata}] : []), {view: codes}]
     });
     nodes.push(...sorted.nodes);
-    if (ranks) {
-      const sortedTickets = createTransientView(graph, `${id}-ticket-values`, 'uint32', rows);
-      const segmentFlags = createTransientView(graph, `${id}-segment-flags`, 'uint32', rows);
-      const sortedRanks = createTransientView(graph, `${id}-sorted-ranks`, 'uint32', rows);
-      nodes.push(
-        createWGSLKernelNode(graph, {
-          id: `${id}-sorted-tickets`,
-          operation: 'GPUSpatialBalancedSample',
-          variant: 'sorted-tickets',
-          invocationCount: rows,
-          bindings: [
-            {name: 'sortedIndices', view: sorted.sortedIndices, type: 'u32', access: 'read'},
-            ...stratumBindings,
-            ...ticketBindings,
-            {name: 'sortedTickets', view: sortedTickets, type: 'u32', access: 'read_write'},
-            {name: 'segmentFlags', view: segmentFlags, type: 'u32', access: 'read_write'}
-          ],
-          declarations: `${stratumDeclaration}\n${ticketDeclaration}`,
-          body: `let row = sortedIndices[sortedIndicesOffset + index];
-  sortedTickets[sortedTicketsOffset + index] = ticket(row);
-  var flag = 1u;
-  if (index > 0u) { flag = select(0u, 1u, stratum(row) != stratum(sortedIndices[sortedIndicesOffset + index - 1u])); }
-  segmentFlags[segmentFlagsOffset + index] = flag;`
-        }),
-        // Ranks are exclusive ticket prefix sums within a stratum. Sums wrap modulo 2^32, which is
-        // exact for a valid stratum (total at most 2^24); invalid strata never read their ranks.
-        ...new GPUScan({
-          id: `${id}-rank-scan`,
-          input: sortedTickets,
-          output: sortedRanks,
-          segmentFlags
-        }).getCommandNodes(graph),
-        createWGSLKernelNode(graph, {
-          id: `${id}-rank`,
-          operation: 'GPUSpatialBalancedSample',
-          variant: 'spatial-ranks',
-          invocationCount: rows,
-          bindings: [
-            {name: 'sortedIndices', view: sorted.sortedIndices, type: 'u32', access: 'read'},
-            {name: 'sortedRanks', view: sortedRanks, type: 'u32', access: 'read'},
-            {name: 'ranks', view: ranks, type: 'u32', access: 'read_write'}
-          ],
-          body: 'ranks[ranksOffset + sortedIndices[sortedIndicesOffset + index]] = sortedRanks[sortedRanksOffset + index];'
-        })
-      );
-    }
+    // In the sorted permutation the first row of a stratum is the count of smaller
+    // stratum IDs. Compute it during validation, independently of allocation order.
+    // Weighted targets increase strictly and stay below ticketTotal. One forward cursor
+    // suffices even when an exact ticket boundary falls on the next selected site.
     let firstOutput = 0;
     let firstSelected = 0;
     let firstOversample = 0;
@@ -641,12 +592,7 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
           variant: 'circular-systematic',
           invocationCount: 1,
           bindings: [
-            {
-              name: ranks ? 'ranks' : 'sortedIndices',
-              view: ranks ?? sorted.sortedIndices,
-              type: 'u32',
-              access: 'read'
-            },
+            {name: 'sortedIndices', view: sorted.sortedIndices, type: 'u32', access: 'read'},
             {name: 'validity', view: validity, type: 'u32', access: 'read'},
             ...stratumBindings,
             ...ticketBindings,
@@ -656,12 +602,14 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
             {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
           ],
           declarations: `${stratumDeclaration}\n${ticketDeclaration}\n${randomDeclaration}`,
-          body: `var frameCount = 0u;
+          body: `var stratumStart = 0u;
+  var frameCount = 0u;
   var ticketTotal = 0u;
   var maximumTicket = 0u;
   var valid = true;
   for (var row = 0u; row < ${rows}u; row++) {
     valid = valid && validity[validityOffset + row] == 1u;
+    stratumStart += u32(stratum(row) < ${allocation.stratumId}u);
     if (stratum(row) == ${allocation.stratumId}u) {
       frameCount++;
       let value = ticket(row);
@@ -675,7 +623,10 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
     props.inclusionTickets
       ? `let step = ticketTotal / ${allocation.sampleCount}u;
   valid = valid && ticketTotal % ${allocation.sampleCount}u == 0u && maximumTicket <= step && step > 0u;
-  let drawLimit = step;`
+  let drawLimit = step;
+  var nextPosition = stratumStart;
+  var ticketEnd = 0u;
+  var selectedRow = 0u;`
       : 'let drawLimit = frameCount;'
   }
   var shift = 0u;
@@ -694,16 +645,16 @@ fn random(counter: vec4<u32>) -> u32 { return philox4x32(counter, vec2<u32>(${pr
     if (!valid || !found) { continue; }
     let targetRank = ${props.inclusionTickets ? 'shift + sample * step' : `(shift + sample * frameCount / ${allocation.sampleCount}u) % frameCount`};
     ${
-      directSelection
-        ? `selected[selectedOffset + slot] = sortedIndices[sortedIndicesOffset + targetRank];
+      props.inclusionTickets
+        ? `while (ticketEnd <= targetRank && nextPosition < stratumStart + frameCount) {
+      selectedRow = sortedIndices[sortedIndicesOffset + nextPosition];
+      ticketEnd += ticket(selectedRow);
+      nextPosition++;
+    }
+    selected[selectedOffset + slot] = selectedRow;
+    probabilities[probabilitiesOffset + slot] = f32(ticket(selectedRow)) / f32(step);`
+        : `selected[selectedOffset + slot] = sortedIndices[sortedIndicesOffset + stratumStart + targetRank];
     probabilities[probabilitiesOffset + slot] = ${allocation.sampleCount}.0 / f32(frameCount);`
-        : `for (var row = 0u; row < ${rows}u; row++) {
-      let first = ranks[ranksOffset + row];
-      if (stratum(row) == ${allocation.stratumId}u && first <= targetRank && targetRank < first + ticket(row)) {
-        selected[selectedOffset + slot] = row;
-        probabilities[probabilitiesOffset + slot] = ${props.inclusionTickets ? 'f32(ticket(row)) / f32(step)' : `${allocation.sampleCount}.0 / f32(frameCount)`};
-      }
-    }`
     }
   }
   status[statusOffset + ${2 * allocationIndex}u] = select(0u, ${allocation.sampleCount}u, valid && found);

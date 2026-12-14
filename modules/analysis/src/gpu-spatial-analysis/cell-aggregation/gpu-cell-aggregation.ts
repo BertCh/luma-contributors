@@ -5,10 +5,10 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   GRAPH_CHUNK_PARAMETER_SLOT_WORD_COUNT,
@@ -18,7 +18,7 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createCellRowKernelNode, type CellRowKernelBinding} from './cell-row-kernel';
 import {dggs} from '@luma.gl/shaders';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 
 import {
   getGraphViewChunks,

@@ -38,7 +38,7 @@ import {
   listTestFiles,
   readNodeDurations
 } from '../../../../scripts/verification-policy.mjs';
-import runExclusions from '../../../../test/kepler-compute-example-specs.json';
+import runExclusions from '../../../../test/spec-exclusions.json';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const LOCK_MODULE = new URL('../../../../scripts/test-selection/headless-lock.mjs', import.meta.url)

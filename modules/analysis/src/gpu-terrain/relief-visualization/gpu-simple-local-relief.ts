@@ -3,19 +3,22 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) Relief Visualization Toolbox (RVT) contributors
 
+import {captureContributorProps} from '../../analysis-core/kernels/construction-snapshot';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 import {usesReliefSummedArea} from './relief-visualization-utils';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {validateGraphViewsBelongToGraph} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -163,10 +166,17 @@ export class GPUSimpleLocalRelief implements GPUCommandNodeProducer, GPURasterHa
   /** Receptive field in pixels. */
   readonly requiredHalo: number;
 
-  constructor(props: GPUSimpleLocalReliefProps) {
-    this.id = props.id ?? 'simple-local-relief';
+  constructor(inputProps: GPUSimpleLocalReliefProps) {
+    const {id, props} = captureContributorProps(inputProps, 'simple-local-relief', {
+      grid: snapshotRasterGrid,
+      elevation: captureRasterBand,
+      parameters: true,
+      maximumRadius: true,
+      quantum: true,
+      output: {relief: true, validity: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     if (!Number.isSafeInteger(props.maximumRadius) || props.maximumRadius < 1) {

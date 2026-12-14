@@ -5,9 +5,9 @@
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -199,7 +199,7 @@ fn reduceSharedMoments(local: u32) {
 
 /**
  * Equal-width bin of a value inside `[minimum, maximum]`, with the convention of the official
- * `GPUHistogram` of `@luma.gl/graph/gpu-core`: bin `floor((value - minimum) / range * BIN_COUNT)`,
+ * `GPUHistogram` of `@luma.gl/graph/api`: bin `floor((value - minimum) / range * BIN_COUNT)`,
  * the maximum in the last bin. The official kernel evaluates that expression with one float32
  * division, which WGSL does not require to be correctly rounded. Here the division only gives an
  * estimate; the bin is the `k` with `k * range <= (value - minimum) * BIN_COUNT < (k + 1) * range`,

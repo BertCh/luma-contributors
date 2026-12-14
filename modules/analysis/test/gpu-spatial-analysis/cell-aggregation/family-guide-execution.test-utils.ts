@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import * as core from '@luma.gl/core';
-import * as graph from '@luma.gl/graph/gpu-core';
+import * as graph from '@luma.gl/graph/api';
 import typescript from 'typescript';
 import * as spatial from '../../../src/gpu-spatial-analysis/index';
 import {decodeGPUGroupSum} from '../../../src/dataframe-analysis/index';
@@ -29,7 +29,7 @@ export function loadGuideFunction<FunctionType>(page: string, functionName: stri
   }).outputText;
   const modules: Record<string, unknown> = {
     '@luma.gl/core': core,
-    '@luma.gl/graph/gpu-core': graph,
+    '@luma.gl/graph/api': graph,
     '@luma-contributors/analysis/gpu-spatial-analysis': spatial,
     '@luma-contributors/analysis/dataframe-analysis': {decodeGPUGroupSum},
     '@luma-contributors/analysis/analysis-core': {GPUParameterBuffer}

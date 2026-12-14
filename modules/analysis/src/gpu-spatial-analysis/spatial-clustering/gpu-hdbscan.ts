@@ -2,19 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialOutputViews} from './spatial-output-validation';
 import {
   createTransientView,
-  doGraphDataViewsOverlap,
-  GPUFlagOffsets,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPUFlagOffsets, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {
   createFillNode,
   createWGSLDispatchGate,
@@ -220,10 +224,25 @@ export class GPUHDBSCAN implements GPUCommandNodeProducer {
   /** Conservative bound including logarithmic-squared tree contraction. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUHDBSCANProps) {
-    this.id = props.id ?? 'hierarchical-density-clustering';
+  constructor(inputProps: GPUHDBSCANProps) {
+    const {id, props} = captureContributorProps(inputProps, 'hierarchical-density-clustering', {
+      spatialContext: snapshotConstructionSpatialContext,
+      positions: true,
+      times: true,
+      temporalContext: snapshotConstructionTemporalContext,
+      parameters: true,
+      minimumClusterSize: true,
+      minimumSamples: true,
+      coreDistanceSearch: true,
+      output: {
+        labels: true,
+        coreDistances: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, ['count'])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,
@@ -317,7 +336,7 @@ export class GPUHDBSCAN implements GPUCommandNodeProducer {
       for (let second = first + 1; second < writableViews.length; second++) {
         validateRequirement(
           id,
-          !doGraphDataViewsOverlap(writableViews[first], writableViews[second]),
+          !analysisViewsOverlap(writableViews[first], writableViews[second]),
           'output fields must have disjoint writable byte ranges'
         );
       }

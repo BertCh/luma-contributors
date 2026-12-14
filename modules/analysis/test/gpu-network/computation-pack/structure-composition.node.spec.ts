@@ -7,9 +7,9 @@ import type {Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraphComputeNode
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {
   GPUAdjacencyMatrix,
   GPUNetworkAnalyticsColumns,

@@ -4,7 +4,7 @@
 
 import type {Buffer, CommandEncoder} from '@luma.gl/core';
 import {expect, it, vi} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createReplayPipeline} from './replay-pipeline';
 import {

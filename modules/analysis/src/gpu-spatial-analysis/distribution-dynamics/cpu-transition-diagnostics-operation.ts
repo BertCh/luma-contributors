@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
@@ -289,7 +289,7 @@ export function computeTransitionDiagnosticsOnCPU(
 }
 
 /** CPU twin. Class count is not capped at the GPU private-array size of 64. */
-export class CPUTransitionDiagnosticsOperation extends GPUCPUOperation {
+export class CPUTransitionDiagnosticsOperation extends CPUAnalysisOperation {
   constructor(props: TransitionDiagnosticsOperationProps) {
     props = captureTransitionDiagnosticsOperationProps(props);
     const id = props.id ?? 'transition-diagnostics';
@@ -319,27 +319,33 @@ export class CPUTransitionDiagnosticsOperation extends GPUCPUOperation {
       outputs: {
         ...(output.homogeneity
           ? {
-              [output.homogeneity]: gpuGraph.vector('float32', {
+              [output.homogeneity]: {
+                type: 'vector',
+                format: 'float32',
                 length: GPU_TRANSITION_HOMOGENEITY_LENGTH
-              })
+              }
             }
           : {}),
         ...(output.steadyStates
           ? {
-              [output.steadyStates]: gpuGraph.vector('float32', {
+              [output.steadyStates]: {
+                type: 'vector',
+                format: 'float32',
                 length: chainCount * props.classCount
-              })
+              }
             }
           : {}),
         ...(output.stateSparsity
           ? {
-              [output.stateSparsity]: gpuGraph.vector('uint32', {
+              [output.stateSparsity]: {
+                type: 'vector',
+                format: 'uint32',
                 length: GPU_TRANSITION_STATE_SPARSITY_LENGTH
-              })
+              }
             }
           : {}),
         ...(output.status?.converged
-          ? {[output.status.converged]: gpuGraph.vector('uint32', {length: 1})}
+          ? {[output.status.converged]: {type: 'vector', format: 'uint32', length: 1}}
           : {})
       },
       execute({inputs}) {

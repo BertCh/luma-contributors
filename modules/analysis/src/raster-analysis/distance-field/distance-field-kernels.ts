@@ -7,9 +7,9 @@ import {RASTER_CELL_INDEX_WGSL} from '../raster-sampling/raster-sampling-utils';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,

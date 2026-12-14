@@ -5,13 +5,11 @@
 
 import {
   createTransientView,
-  GPUConvolution,
-  GPUReduction,
-  GPUSegmentedReduction,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUConvolution, GPUReduction, GPUSegmentedReduction} from '@luma.gl/graph/gpu-primitives';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {

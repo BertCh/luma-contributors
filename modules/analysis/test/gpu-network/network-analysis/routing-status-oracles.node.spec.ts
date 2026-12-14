@@ -15,9 +15,9 @@ import {GPUNetworkServiceAreas} from '../../../src/gpu-network/network-analysis/
 import {
   GPUCommandGraph,
   createTransientView,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUGraphVectorFormat
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('R8 unassigned service-area nodes cannot certify one another as parents', async () => {

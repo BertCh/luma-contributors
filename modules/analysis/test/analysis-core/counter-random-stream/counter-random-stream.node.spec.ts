@@ -4,7 +4,7 @@
 
 import {readFileSync} from 'node:fs';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {maskWGSLComments} from '@luma.gl/shaders/wgsl';
 import {expect, it} from 'vitest';
 import {

@@ -11,13 +11,12 @@ import {RING_EXACT_TURN_WGSL} from './ring-exact-turn-wgsl';
 import {getRingInputCompletenessNodes} from './ring-input-completeness';
 import {
   createTransientView,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {allocateScratchResource} from '../kernels/allocate-scratch-resource';
 import {
   createWGSLDispatchGate,

@@ -3,17 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateTerrainBindings,
   getTerrainGateScratchByteLength
 } from '../terrain-processing/terrain-binding-preflight';
 import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {
   createIterationFinalizeNode,
   createGatedLoopNodes,
@@ -28,12 +32,13 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  snapshotRasterGrid,
   validateRasterBuffersDistinct,
   validateRasterGrid
 } from '../../raster-analysis/raster-band-utils';
@@ -171,11 +176,26 @@ export class GPUTerrainStreamOrder implements GPUCommandNodeProducer {
   readonly props: GPUTerrainStreamOrderProps;
   private readonly maximumIterations: number;
 
-  constructor(props: GPUTerrainStreamOrderProps) {
-    this.id = props.id ?? 'terrain-stream-order';
+  constructor(inputProps: GPUTerrainStreamOrderProps) {
+    const {id, props} = captureContributorProps(inputProps, 'terrain-stream-order', {
+      grid: snapshotRasterGrid,
+      flowDirections: true,
+      directionEncoding: true,
+      streams: true,
+      output: {
+        streamOrder: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'converged',
+            'iterationLimitReached',
+            'iterationCount'
+          ])
+      },
+      maximumIterations: true
+    });
+    this.id = id;
     this.props = props;
     this.maximumIterations = props.maximumIterations ?? 64;
-    const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     validateIterationBudget(id, 'maximumIterations', this.maximumIterations);

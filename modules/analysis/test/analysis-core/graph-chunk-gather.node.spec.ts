@@ -6,9 +6,9 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GraphVectorView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphVectorView as GraphVectorView,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {createGraphChunkGather} from '../../src/analysis-core/kernels/graph-chunk-gather';
 import {GPU_MAXIMUM_COMMAND_NODE_COUNT} from '../../src/analysis-core/kernels/gpu-contributor-utils';

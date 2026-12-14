@@ -5,7 +5,7 @@
 import type {NumericRasterData} from '@loaders.gl/core/loader-utils';
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {GPURasterWindow} from '../../../src/raster-analysis/raster-window/gpu-raster-window';

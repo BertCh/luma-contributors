@@ -290,7 +290,7 @@ for (const chunked of [false, true]) {
         const shapes = fixture.view('float32x3', new Float32Array(12));
         const featureStatus = fixture.view('uint32', new Uint32Array(4));
         const split = <Format extends 'float32x3' | 'uint32'>(
-          view: import('@luma.gl/graph/gpu-core').GraphDataView<Format>,
+          view: import('@luma.gl/graph/api').GPUGraphDataView<Format>,
           stride = 1
         ) => {
           if (!chunked) return view;

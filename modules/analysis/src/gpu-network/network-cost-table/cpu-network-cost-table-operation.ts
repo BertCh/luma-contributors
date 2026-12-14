@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
+import {computeBudgetedNetworkDistances} from '../network-accessibility/network-budgeted-search';
 import type {CPUNetworkReachabilityInput} from '../network-reachability/cpu-network-reachability-operation';
 import {GPU_NETWORK_REACHABILITY_MAXIMUM_LOCAL_ITERATIONS} from '../network-reachability/gpu-network-reachability';
 import {
   validateNetworkRoutingArrays,
   resolveNetworkRoutingCostPrecision,
-  addNetworkRoutingCosts,
   type CPUNetworkRoutingCostPrecision
 } from '../../analysis-core/operations/cpu-network-routing';
 import {
@@ -26,8 +27,6 @@ import {
 export const NETWORK_COST_TABLE_MAXIMUM_NODE_COUNT = 0xfffffffe;
 /** Same default local-hop budget as the GPU table. CPU rounds are uncapped unless supplied. */
 const DEFAULT_LOCAL_ITERATIONS = 16;
-/** Mirrors the GPU workgroup-local frontier queue, which spills excess entries to the next round. */
-const LOCAL_FRONTIER_CAPACITY = 256;
 
 /** Packed CSR and the same one-word cutoff view as the GPU contributor. */
 export type CPUNetworkCostTableInput = {
@@ -100,7 +99,15 @@ export function computeNetworkCostTableOnCPU(
   const nodeCount = validateNetworkRoutingArrays(input.topology);
   if (input.costLimit.length !== 1) throw new Error('costLimit must contain exactly one row');
   const builtCostLimit = Float32Array.of(input.costLimit[0]);
-  input = {topology: input.topology, costLimit: builtCostLimit, costPrecision};
+  const startNodes = new Uint32Array(1);
+  const searchInput = {
+    topology: input.topology,
+    costLimit: builtCostLimit,
+    costPrecision,
+    startNodes
+  };
+  const reached: number[] = [];
+  const workspace = {distances: new Float64Array(nodeCount).fill(Infinity), reached};
   const offsets = new Uint32Array(nodeCount + 1);
   const targets = new Uint32Array(options.capacity);
   const costs = new Float32Array(options.capacity);
@@ -109,10 +116,24 @@ export function computeNetworkCostTableOnCPU(
   let representable = true;
   for (let source = 0; source < nodeCount; source++) {
     offsets[source] = Math.min(requiredCount, options.capacity);
-    const search = computeBudgetedCosts(input, source, maximumIterations, localIterations);
+    startNodes[0] = source;
+    const search = computeBudgetedNetworkDistances(
+      searchInput,
+      maximumIterations,
+      localIterations,
+      workspace
+    );
     const {distances} = search;
     converged &&= search.converged;
-    for (let target = 0; target < nodeCount; target++) {
+    // Keep CSR targets ascending. Sort only sparse rows where k log2(k) beats scanning all
+    // vertices. Once capacity runs out, order no longer matters for counts or precision loss.
+    const full = requiredCount >= options.capacity;
+    const sparse = reached.length * Math.log2(reached.length + 1) < nodeCount;
+    if (!full && sparse && reached.length > 1) reached.sort((left, right) => left - right);
+    const visitReached = full || sparse;
+    const visitCount = visitReached ? reached.length : nodeCount;
+    for (let index = 0; index < visitCount; index++) {
+      const target = visitReached ? reached[index] : index;
       if (!Number.isFinite(distances[target]) || distances[target] < 0) continue;
       const storedCost = Math.fround(distances[target]);
       if (!Number.isFinite(storedCost)) {
@@ -142,65 +163,8 @@ export function computeNetworkCostTableOnCPU(
   };
 }
 
-/** Deterministic CPU scheduling of the bounded, 256-entry local frontier queues. */
-function computeBudgetedCosts(
-  input: CPUNetworkCostTableInput,
-  source: number,
-  maximumIterations: number,
-  localIterations: number
-): {distances: Float64Array; converged: boolean} {
-  const {offsets, neighbors, weights} = input.topology;
-  const distances = new Float64Array(offsets.length - 1).fill(Infinity);
-  let frontier: number[] = [];
-  if (!(0 > input.costLimit[0])) {
-    distances[source] = 0;
-    frontier.push(source);
-  }
-  for (let round = 0; round < maximumIterations && frontier.length; round++) {
-    const nextFrontier = new Set<number>();
-    for (let chunk = 0; chunk < frontier.length; chunk += LOCAL_FRONTIER_CAPACITY) {
-      let localFrontier = frontier.slice(chunk, chunk + LOCAL_FRONTIER_CAPACITY);
-      for (let hop = 0; hop < localIterations && localFrontier.length; hop++) {
-        const nextLocalFrontier: number[] = [];
-        const sources = localFrontier.map(node => ({node, sourceCost: distances[node]}));
-        for (const {node, sourceCost} of sources) {
-          for (
-            let edge = Math.min(offsets[node], neighbors.length);
-            edge < Math.min(offsets[node + 1], neighbors.length);
-            edge++
-          ) {
-            const target = neighbors[edge];
-            const candidate = addNetworkRoutingCosts(
-              sourceCost,
-              weights[edge],
-              input.costPrecision!
-            );
-            if (
-              target < distances.length &&
-              weights[edge] >= 0 &&
-              Number.isFinite(candidate) &&
-              !(candidate > input.costLimit[0]) &&
-              candidate < distances[target]
-            ) {
-              distances[target] = candidate;
-              if (hop + 1 < localIterations && nextLocalFrontier.length < LOCAL_FRONTIER_CAPACITY) {
-                nextLocalFrontier.push(target);
-              } else {
-                nextFrontier.add(target);
-              }
-            }
-          }
-        }
-        localFrontier = nextLocalFrontier;
-      }
-    }
-    frontier = Array.from(nextFrontier);
-  }
-  return {distances, converged: frontier.length === 0};
-}
-
 /** CPU twin, retaining the CSR capacity and iteration contracts, without GPU device limits. */
-export class CPUNetworkCostTableOperation extends GPUCPUOperation {
+export class CPUNetworkCostTableOperation extends CPUAnalysisOperation {
   constructor(props: NetworkCostTableOperationProps) {
     props = snapshotNetworkCostTableOperationProps(props);
     const id = props.id ?? 'network-cost-table';
@@ -215,12 +179,7 @@ export class CPUNetworkCostTableOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const topology = {
           offsets: getCPUOperationUint32Rows(id, inputs, 'offsets'),

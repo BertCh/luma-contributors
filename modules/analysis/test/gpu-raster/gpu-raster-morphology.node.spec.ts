@@ -4,11 +4,11 @@
 
 import {describe, expect, test} from 'vitest';
 import {
-  GraphBufferHandle,
-  GraphDataView,
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
   type GPUCommandGraphComputeNode
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {
   GPURasterClosing,
   GPURasterDilation,

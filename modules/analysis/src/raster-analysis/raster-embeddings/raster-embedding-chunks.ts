@@ -2,20 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, PipelineFactory, type Device} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphCopyNode, GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {Buffer, PipelineFactory, type Device} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  createGPUCopyCommandNode,
   createTransientView,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   getGraphViewChunks,
   GPUParameterBuffer,
@@ -196,7 +195,7 @@ export function validateRasterEmbeddingBindings<Parameters>(
     if (chunk.views['output.quantized'])
       invocationCounts.push(chunk.views['output.quantized'].length);
     for (const invocationCount of invocationCounts)
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         invocationCount,
         EMBEDDING_WORKGROUP_SIZE,
@@ -266,7 +265,7 @@ export function createRasterEmbeddingKernelNodes<Parameters>(
       ],
       kernelIndex * EMBEDDING_DISPATCH_SLOT_WORD_COUNT
     );
-    return getBoundedDispatchLayout(
+    return planAnalysisDispatch(
       id,
       kernel.invocationCount,
       EMBEDDING_WORKGROUP_SIZE,
@@ -282,7 +281,8 @@ export function createRasterEmbeddingKernelNodes<Parameters>(
   );
   const pipelineFactories = new WeakMap<Device, PipelineFactory>();
   const nodes: GPUCommandNode<Parameters>[] = [
-    createGPUCopyCommandNode({
+    {
+      type: 'copy',
       id: `${id}-dispatch-upload`,
       resources: [{buffer: parameters, usage: 'copy-destination'}],
       compile: ({device}) => {
@@ -304,7 +304,7 @@ export function createRasterEmbeddingKernelNodes<Parameters>(
           destroy: () => staging.destroy()
         };
       }
-    })
+    } satisfies GPUCommandGraphCopyNode<Parameters>
   ];
   for (const [kernelIndex, kernel] of kernels.entries()) {
     const slot = graph.createDataView(parameters.buffer, {
@@ -336,74 +336,69 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
   if (index >= ${uniformWord(0)}) { return; }
   ${replaceOffsets(kernel.body)}
 }`;
-    nodes.push(
-      createGPUComputeCommandNode({
-        id: kernel.id,
-        resources: [
-          ...kernel.bindings.map(binding => ({
-            buffer: binding.view,
-            usage:
-              binding.access === 'read'
-                ? ('storage-read' as const)
-                : ('storage-read-write' as const)
-          })),
-          {buffer: slot, usage: 'uniform'}
-        ],
-        workload: {
-          operation: kernel.operation,
-          ...(kernel.variant ? {variant: kernel.variant} : {}),
-          commandCount: 1,
-          maximumInvocationCount: kernel.invocationCount,
-          maximumWorkgroupCount:
-            layouts[kernelIndex].x * layouts[kernelIndex].y * layouts[kernelIndex].z
-        },
-        compile: ({device}) => {
-          let pipelineFactory = pipelineFactories.get(device);
-          if (!pipelineFactory) {
-            pipelineFactory = new PipelineFactory(device);
-            pipelineFactories.set(device, pipelineFactory);
-          }
-          const compiledKernel = new Kernel(device, {
-            id: kernel.operation,
-            source,
-            pipelineFactory,
-            shaderLayout: {
-              bindings: [
-                ...kernel.bindings.map((binding, location) => ({
-                  name: binding.name,
-                  group: 0,
-                  location,
-                  type:
-                    binding.access === 'read'
-                      ? ('read-only-storage' as const)
-                      : ('storage' as const)
-                })),
-                {
-                  name: 'embeddingDispatch',
-                  group: 0,
-                  location: kernel.bindings.length,
-                  type: 'uniform'
-                }
-              ]
-            }
-          });
-          return {
-            encode: ({computePass, getBuffer}) =>
-              compiledKernel.dispatch(computePass, {
-                bindings: Object.fromEntries([
-                  ...kernel.bindings.map(binding => [
-                    binding.name,
-                    getViewBinding(binding.view, getBuffer)
-                  ]),
-                  ['embeddingDispatch', getViewBinding(slot, getBuffer)]
-                ]),
-                ...layouts[kernelIndex]
-              }),
-            destroy: () => compiledKernel.destroy()
-          };
+    nodes.push({
+      type: 'compute',
+      id: kernel.id,
+      resources: [
+        ...kernel.bindings.map(binding => ({
+          buffer: binding.view,
+          usage:
+            binding.access === 'read' ? ('storage-read' as const) : ('storage-read-write' as const)
+        })),
+        {buffer: slot, usage: 'uniform'}
+      ],
+      workload: {
+        operation: kernel.operation,
+        ...(kernel.variant ? {variant: kernel.variant} : {}),
+        commandCount: 1,
+        maximumInvocationCount: kernel.invocationCount,
+        maximumWorkgroupCount:
+          layouts[kernelIndex].x * layouts[kernelIndex].y * layouts[kernelIndex].z
+      },
+      compile: ({device}) => {
+        let pipelineFactory = pipelineFactories.get(device);
+        if (!pipelineFactory) {
+          pipelineFactory = new PipelineFactory(device);
+          pipelineFactories.set(device, pipelineFactory);
         }
-      })
-    );
+        const compiledKernel = new Kernel(device, {
+          id: kernel.operation,
+          source,
+          pipelineFactory,
+          shaderLayout: {
+            bindings: [
+              ...kernel.bindings.map((binding, location) => ({
+                name: binding.name,
+                group: 0,
+                location,
+                type:
+                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+              })),
+              {
+                name: 'embeddingDispatch',
+                group: 0,
+                location: kernel.bindings.length,
+                type: 'uniform'
+              }
+            ]
+          }
+        });
+        return {
+          encode: ({computePass, getBuffer}) =>
+            compiledKernel.dispatch(computePass, {
+              bindings: Object.fromEntries([
+                ...kernel.bindings.map(binding => [
+                  binding.name,
+                  getViewBinding(binding.view, getBuffer)
+                ]),
+                ['embeddingDispatch', getViewBinding(slot, getBuffer)]
+              ]),
+              ...layouts[kernelIndex]
+            }),
+          destroy: () => compiledKernel.destroy()
+        };
+      }
+    } satisfies GPUCommandGraphComputeNode<Parameters>);
   }
   return nodes;
 }

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
   GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -139,33 +139,32 @@ export async function runGPUSensitivityDesign({
   );
   const outputView = graph.createDataView(outputHandle, {format: 'float32', length: elementCount});
   adapter.addNodes(graph, sampleOutput);
-  graph.add(
-    createGPUCopyCommandNode<GPUSensitivityEvaluation>({
-      id: 'sensitivity-store-sample',
-      resources: [
-        {buffer: sampleOutput, usage: 'copy-source'},
-        {buffer: outputView, usage: 'copy-destination'}
-      ],
-      workload: {
-        operation: SENSITIVITY_INDICES_ID,
-        commandCount: 1,
-        maximumInvocationCount: 0,
-        readByteLength: sampleByteLength,
-        writeByteLength: sampleByteLength
-      },
-      compile: () => ({
-        encode: ({commandEncoder, getBuffer, parameters}) => {
-          commandEncoder.copyBufferToBuffer({
-            sourceBuffer: getBuffer(sampleOutput),
-            sourceOffset: sampleOutput.byteOffset,
-            destinationBuffer: getBuffer(outputView),
-            destinationOffset: parameters.sampleIndex * sampleByteLength,
-            size: sampleByteLength
-          });
-        }
-      })
+  graph.add({
+    type: 'copy',
+    id: 'sensitivity-store-sample',
+    resources: [
+      {buffer: sampleOutput, usage: 'copy-source'},
+      {buffer: outputView, usage: 'copy-destination'}
+    ],
+    workload: {
+      operation: SENSITIVITY_INDICES_ID,
+      commandCount: 1,
+      maximumInvocationCount: 0,
+      readByteLength: sampleByteLength,
+      writeByteLength: sampleByteLength
+    },
+    compile: () => ({
+      encode: ({commandEncoder, getBuffer, parameters}) => {
+        commandEncoder.copyBufferToBuffer({
+          sourceBuffer: getBuffer(sampleOutput),
+          sourceOffset: sampleOutput.byteOffset,
+          destinationBuffer: getBuffer(outputView),
+          destinationOffset: parameters.sampleIndex * sampleByteLength,
+          size: sampleByteLength
+        });
+      }
     })
-  );
+  } satisfies GPUCommandGraphCopyNode<GPUSensitivityEvaluation>);
   const compiled = await graph.compileAsync();
   try {
     for (let batchStart = 0; batchStart < sampleCount; batchStart += batchSize) {

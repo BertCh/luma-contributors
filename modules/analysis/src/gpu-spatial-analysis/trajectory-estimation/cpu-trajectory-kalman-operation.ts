@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -457,7 +458,7 @@ export function computeTrajectoryKalmanOnCPU(
 }
 
 /** CPU Kalman twin; validates scalar/shape props at construction and arrays at execution. */
-export class CPUTrajectoryKalmanOperation extends GPUCPUOperation {
+export class CPUTrajectoryKalmanOperation extends CPUAnalysisOperation {
   constructor(input: TrajectoryKalmanOperationProps) {
     const props = snapshotKalmanOperationProps(input);
     const id = props.id ?? 'trajectory-kalman';
@@ -479,12 +480,7 @@ export class CPUTrajectoryKalmanOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         if (positions.length !== props.rowCount * 2)

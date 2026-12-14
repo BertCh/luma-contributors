@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {addGPUCommandNodes} from '@luma.gl/graph/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {GPUWideNumericScan} from '@luma-contributors/analysis/dataframe-analysis';
 import type {KernelAuditCase} from './kernel-audit-context';
 
@@ -32,7 +32,7 @@ export const WIDE_NUMERIC_SCAN_CASES: readonly KernelAuditCase[] = ([2, 4] as co
                   new GPUData({
                     format,
                     length,
-                    ownsBuffer: false,
+                    bufferOwnership: 'borrow',
                     buffer: device.createBuffer({
                       id: `audit-${format}-${index}`,
                       byteLength: Math.max(1, length) * components * 4,

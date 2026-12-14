@@ -4,12 +4,12 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPUApproximationStatusPort, GPUIterationStatusPort} from '../contracts/status';
-import {getGraphViewBufferIdentity} from '../graph-support/buffer-identity';
+import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -158,7 +158,7 @@ export class GPUAdaptiveTimeStep implements GPUCommandNodeProducer {
     );
     const output = {...outputFields, status};
     const views: Record<string, GraphDataView> = {initialValues};
-    const buffers = new Map([[getGraphViewBufferIdentity(initialValues), 'initialValues']]);
+    const buffers = new Map([[getGraphViewPhysicalBufferIdentity(initialValues), 'initialValues']]);
     for (const [name, view, format, length] of [
       ['parameters', parameters, 'float32', GPU_ADAPTIVE_TIME_STEP_PARAMETER_LENGTH],
       ['output.values', output.values, 'float32', cellCount],
@@ -169,7 +169,7 @@ export class GPUAdaptiveTimeStep implements GPUCommandNodeProducer {
     ] as const) {
       validateViewLength(id, name, view, length);
       validateSinglePackedView(view, [format], `${id} ${name}`, id);
-      const identity = getGraphViewBufferIdentity(view);
+      const identity = getGraphViewPhysicalBufferIdentity(view);
       const previous = buffers.get(identity);
       validateRequirement(
         id,

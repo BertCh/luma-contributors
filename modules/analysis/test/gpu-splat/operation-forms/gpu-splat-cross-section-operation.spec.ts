@@ -4,8 +4,9 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCPUOperation, GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {CPUAnalysisOperation} from '../../../src/analysis-core/operations/cpu-analysis-operation';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {GPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {
   getCPUOperationFloat32Rows,
@@ -291,7 +292,7 @@ it.each(
   const section = new GPUSplatCrossSectionOperation(props);
   const inputs = makeInputs(scenario);
   const profileId = 'select-first-section-column';
-  const profile = new GPUCPUOperation({
+  const profile = new CPUAnalysisOperation({
     id: profileId,
     inputs: {
       density: props.output.fieldDensity,

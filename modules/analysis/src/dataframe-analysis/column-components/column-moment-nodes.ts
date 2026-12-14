@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   validateCapacity,
@@ -37,7 +41,8 @@ import {
   getColumnPairWGSL,
   getReadColumnExtentWGSL,
   getReadColumnMomentWGSL,
-  getReadColumnSumWGSL
+  getReadColumnSumWGSL,
+  READ_COMPLETE_COLUMN_EXTENT_WGSL
 } from './column-components-wgsl';
 
 export type ColumnMomentInputs = {
@@ -150,11 +155,21 @@ completeRows[completeRowsOffset + index] = select(0u, 1u, keep);`
     valuesBinding,
     ...(completeRows ? [getWGSLKernelBinding('completeRows', completeRows)] : maskBindings)
   ];
+  // Only pairwise deletion needs a different extent for every pair. For complete rows,
+  // scan adjacent columns together, repeating the last column if the width is odd.
+  const extentCount = completeCase ? Math.ceil(columnCount / 2) : pairCount;
   const tileSetup = /* wgsl */ `
 let pairIndex = index % PAIR_COUNT;
 let columns = getColumnPair(pairIndex);
 let firstRow = (index / PAIR_COUNT) * ${COLUMN_COMPONENTS_TILE_ROWS}u;
 let endRow = min(firstRow + ${COLUMN_COMPONENTS_TILE_ROWS}u, ROW_COUNT);`;
+  const extentSetup = completeCase
+    ? /* wgsl */ `
+let column = (index % ${extentCount}u) * 2u;
+let columns = vec2<u32>(column, min(column + 1u, COLUMN_COUNT - 1u));
+let firstRow = (index / ${extentCount}u) * ${COLUMN_COMPONENTS_TILE_ROWS}u;
+let endRow = min(firstRow + ${COLUMN_COMPONENTS_TILE_ROWS}u, ROW_COUNT);`
+    : tileSetup;
   const loadPair = /* wgsl */ `
   ${completeRows ? 'if (completeRows[completeRowsOffset + row] == 0u) { continue; }' : ''}
   let firstCell = row * COLUMN_COUNT + columns.x;
@@ -173,13 +188,13 @@ let endRow = min(firstRow + ${COLUMN_COMPONENTS_TILE_ROWS}u, ROW_COUNT);`;
     graph,
     `${id}-internal-extents-0`,
     'float32',
-    firstTileCount * pairCount * COLUMN_COMPONENTS_EXTENT_WORDS
+    firstTileCount * extentCount * COLUMN_COMPONENTS_EXTENT_WORDS
   );
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-tile-extents`,
       operation,
-      invocationCount: firstTileCount * pairCount,
+      invocationCount: firstTileCount * extentCount,
       bindings: [...tileBindings, getWGSLKernelBinding('extentOutput', extents, 'read_write')],
       declarations:
         COLUMN_COMPONENTS_FINITE_WGSL +
@@ -188,7 +203,7 @@ let endRow = min(firstRow + ${COLUMN_COMPONENTS_TILE_ROWS}u, ROW_COUNT);`;
         WRITE_COLUMN_EXTENT_WGSL +
         'override ROW_COUNT: u32;',
       constants: {ROW_COUNT: rowCount},
-      body: /* wgsl */ `${tileSetup}
+      body: /* wgsl */ `${extentSetup}
 var extent = getEmptyExtent();
 for (var row = firstRow; row < endRow; row++) {
   ${loadPair}
@@ -202,13 +217,13 @@ writeColumnExtent(index, extent);`
       graph,
       `${id}-internal-extents-${level}`,
       'float32',
-      tileCounts[level] * pairCount * COLUMN_COMPONENTS_EXTENT_WORDS
+      tileCounts[level] * extentCount * COLUMN_COMPONENTS_EXTENT_WORDS
     );
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-merge-extents-${level}`,
         operation,
-        invocationCount: tileCounts[level] * pairCount,
+        invocationCount: tileCounts[level] * extentCount,
         bindings: [
           getWGSLKernelBinding('extentInput', extents),
           getWGSLKernelBinding('extentOutput', next, 'read_write')
@@ -217,7 +232,7 @@ writeColumnExtent(index, extent);`
           COLUMN_EXTENT_WGSL +
           getReadColumnExtentWGSL('extentInput') +
           WRITE_COLUMN_EXTENT_WGSL +
-          getMergeColumnTilesWGSL(pairCount),
+          getMergeColumnTilesWGSL(extentCount),
         constants: {PREVIOUS_TILE_COUNT: tileCounts[level - 1]},
         body: /* wgsl */ `
 var extent = getEmptyExtent();
@@ -253,7 +268,7 @@ writeColumnExtent(index, extent);`
         COLUMN_COMPONENTS_FINITE_WGSL +
         pairWGSL +
         COLUMN_EXTENT_WGSL +
-        getReadColumnExtentWGSL('extents') +
+        (completeCase ? READ_COMPLETE_COLUMN_EXTENT_WGSL : getReadColumnExtentWGSL('extents')) +
         COLUMN_FRAME_WGSL +
         momentStorageWGSL +
         WRITE_COLUMN_MOMENT_WGSL +
@@ -261,7 +276,7 @@ writeColumnExtent(index, extent);`
         'override ROW_COUNT: u32;',
       constants: {ROW_COUNT: rowCount},
       body: /* wgsl */ `${tileSetup}
-let extent = readColumnExtent(pairIndex);
+let extent = ${completeCase ? 'readCompleteColumnExtent(columns)' : 'readColumnExtent(pairIndex)'};
 let firstFrame = getColumnFrame(extent.x, extent.z);
 let secondFrame = getColumnFrame(extent.y, extent.w);
 var moment: ColumnMoment;

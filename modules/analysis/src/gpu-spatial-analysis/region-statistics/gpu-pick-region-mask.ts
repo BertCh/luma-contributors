@@ -4,14 +4,14 @@
 
 import {validateSpatialStatisticsWritableDispatches} from '../spatial-weights/spatial-statistics-writable-dispatches';
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -39,7 +39,7 @@ export function validateRegionPicks(
   picks: GraphDataView<'uint32'>,
   batchIndex?: number
 ): void {
-  validatePackedUint32View(picks, `${id} picks`);
+  validateAnalysisIndexView(picks, `${id} picks`);
   validateCapacity(id, 'picks.length', picks.length, 4, Number.MAX_SAFE_INTEGER);
   if (batchIndex !== undefined) validateCapacity(id, 'batchIndex', batchIndex, 0, 0x7fffffff);
 }
@@ -100,7 +100,7 @@ export class GPUPickRegionMask implements GPUCommandNodeProducer {
     this.props = props;
     const {picks, output} = props;
     validateRegionPicks(id, picks, props.batchIndex);
-    validatePackedUint32View(output.mask, `${id} output.mask`);
+    validateAnalysisIndexView(output.mask, `${id} output.mask`);
     validateGPUStatusPort(`${id} output.status`, output.status);
     if (output.mask.length < 1 || !output.status.overflow) {
       throw new Error(`${id} output.mask and output.status.overflow are required`);

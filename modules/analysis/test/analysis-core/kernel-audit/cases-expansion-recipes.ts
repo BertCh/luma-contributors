@@ -15,7 +15,7 @@ import {
   getSyntheticMobileSAMWeights,
   SYNTHETIC_MOBILE_SAM_CONFIGURATION
 } from '../../gpu-raster/segment-anything/mobile-sam-test-data';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 

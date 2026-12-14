@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUParquetEncodedPageBatchPlan} from '@luma.gl/graph/gpu-parse';
+import type {Buffer} from '@luma.gl/core/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {
+  GPUParquetEncodedPageBatch,
+  GPUParquetEncodedPageBatchPlan
+} from '@luma.gl/graph/gpu-parse';
 import type {
   GPUMultipartLineGeometryPort,
   GPUPackedGeometryPort,
@@ -84,7 +87,12 @@ export type GPUGeoParquetTableProps = {
   pageBatch: GPUParquetEncodedPageBatchPlan;
   /** Whether each native leaf has a Parquet offset index in this row group. Omit for unindexed leaves. */
   nativeOffsetIndex?: Readonly<{x: boolean; y: boolean}>;
-  /** Caller-owned immutable upload from createGPUParquetEncodedPageBatchInputBuffer. */
+  /** Optional upstream decode on this graph, e.g. the batch in a Parquet stream slot.
+   * Pass the slot's template plan as pageBatch and its batch.inputBuffer as inputBuffer.
+   * Keep row counts, geometry semantics, offset-index policy and output capacities compatible.
+   */
+  decodedBatch?: GPUParquetEncodedPageBatch;
+  /** Caller-owned immutable upload or the upstream slot's input buffer. */
   inputBuffer: Buffer;
   /** JSON string from the GeoParquet file footer's geo metadata key. */
   geo: string;

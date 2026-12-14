@@ -6,7 +6,7 @@ import {expect, it, vi} from 'vitest';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createRefinementOracleHarness} from './refinement-output-oracle-utils';
 import {executeGPUOracleOperation} from './refinement-output-oracle-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import * as graphTestUtils from '../../utils/gpu-contributor-test-utils';
 
 it('oracle readback buffers declare COPY_SRC and explicitly upload poison or input literals', () => {

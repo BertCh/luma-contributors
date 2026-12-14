@@ -3,7 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type VertexFormat} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {validateUrbanRecipeBindings} from '../../../src/gpu-spatial-analysis/urban-morphology/building-tessellation-validation';
 import {expectSpatialAnalysisWGSL} from '../geographic-distribution/spatial-analysis-wgsl-test-utils';

@@ -3,12 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  captureContributorProps,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -227,10 +231,21 @@ export class GPURipleyDistanceFunctions implements GPUCommandNodeProducer {
   /** Resolved compile-time observation window. */
   readonly studyWindow: GPUStudyWindow;
 
-  constructor(props: GPURipleyDistanceFunctionsProps) {
-    this.id = props.id ?? 'ripley-distance-functions';
+  constructor(inputProps: GPURipleyDistanceFunctionsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'ripley-distance-functions', {
+      hanischSearch: true,
+      spatialContext: snapshotConstructionSpatialContext,
+      studyWindow: true,
+      positions: true,
+      parameters: true,
+      gridSize: values => Object.freeze([...values] as const),
+      referenceGrid: values => Object.freeze([...values] as const),
+      radiusCount: true,
+      mask: true,
+      output: {g: true, f: true, j: true, radii: true}
+    });
+    this.id = id;
     this.props = props;
-    const id = this.id;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
     this.studyWindow = resolveGPUStudyWindow(id, props.studyWindow, this.spatialContext);
     validateRequirement(

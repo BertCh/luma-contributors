@@ -380,6 +380,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUVariationalHyperbolicLCS'
   ],
   'gpu-raster/neural-field.md': ['GPURasterNeuralField', 'GPURasterNeuralTileCodec'],
+  'gpu-raster/occupied-volume-regions.md': [],
   'gpu-raster/operations-analysis.md': [
     'GPUChangeDetection',
     'GPUContourBoxplot',
@@ -485,6 +486,60 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPURasterSieve',
     'GPUInstanceDeduplication',
     'GPUInstanceDeduplicationOperation'
+  ],
+  'gpu-raster/hydroclimate-weather.md': [
+    'GPURasterDailyExtraterrestrialRadiation',
+    'GPURasterDailyNetRadiation',
+    'GPURasterDailySolarRadiation',
+    'GPURasterDailyVaporPressure',
+    'GPURasterHargreaves',
+    'GPURasterPenmanMonteith'
+  ],
+  'gpu-raster/hydroclimate-water.md': [
+    'GPURasterCropWaterStress',
+    'GPURasterIrrigationDemand',
+    'GPURasterPrecipitationPhase',
+    'GPURasterRootZoneBalance',
+    'GPURasterRootZoneCapacity',
+    'GPURasterSnowBalance'
+  ],
+  'gpu-raster/hydroclimate-satellite.md': [
+    'GPURasterBrightnessTemperature',
+    'GPURasterSurfaceBlackbodyRadiance',
+    'GPURasterTemperatureCondition',
+    'GPURasterThermalEvapotranspiration',
+    'GPURasterVegetationCondition',
+    'GPURasterVegetationHealth'
+  ],
+  'gpu-raster/river-hydraulics.md': [
+    'GPURasterGrainMobility',
+    'GPURasterGrainSettling',
+    'GPURasterManningBedShear',
+    'GPURasterOpenChannelFlow',
+    'GPURasterPlaneBedLoad',
+    'GPURasterRouseProfile'
+  ],
+  'gpu-raster/water-optics.md': [
+    'GPURasterDepthInvariantIndex',
+    'GPURasterDiffuseAttenuation',
+    'GPURasterOceanChlorophyll',
+    'GPURasterOpticalBathymetry',
+    'GPURasterSunGlintCorrection',
+    'GPURasterWaterTurbidity'
+  ],
+  'gpu-raster/landscape-windows.md': [
+    'GPURasterForestFragmentation',
+    'GPURasterLandscapeDiversity',
+    'GPURasterLocalLacunarity',
+    'GPURasterMapDisagreement'
+  ],
+  'gpu-raster/radar-deformation.md': [
+    'GPURasterEastUpDecomposition',
+    'GPURasterEastUpObservation',
+    'GPURasterInterferometricPrecision',
+    'GPURasterLineOfSightProjection',
+    'GPURasterPhaseClosure',
+    'GPURasterPhaseDisplacement'
   ],
   'gpu-raster/raster-time-series.md': [
     'addStationStackRecipe',

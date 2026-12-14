@@ -5,7 +5,7 @@
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -243,7 +243,7 @@ export type CPUMaximumInscribedCircleOperationProps = Omit<
 };
 
 /** CPU twin; explicit cellCapacity and maximumIterations bind as on the contributor. */
-export class CPUMaximumInscribedCircleOperation extends GPUCPUOperation {
+export class CPUMaximumInscribedCircleOperation extends CPUAnalysisOperation {
   constructor(props: CPUMaximumInscribedCircleOperationProps) {
     props = snapshotRefinementOperationProps(props, 'cpu-circle');
     const storage = props.storage;
@@ -293,20 +293,22 @@ export class CPUMaximumInscribedCircleOperation extends GPUCPUOperation {
       outputs: Object.fromEntries([
         ...Object.values(operation.outputs).map(output => [
           output.value,
-          gpuGraph.vector(output.format, {length: output.length})
+          {type: 'vector', format: output.format, length: output.length}
         ]),
         ...Object.entries(extraOutput)
           .filter(([, value]) => value !== undefined)
           .map(([port, value]) => [
             value!,
-            gpuGraph.vector(
-              port === 'witnessOffsets'
-                ? 'float32x2'
-                : port === 'precisionLimited'
-                  ? 'uint32'
-                  : 'float32',
-              {length: props.featureCount}
-            )
+            {
+              type: 'vector',
+              format:
+                port === 'witnessOffsets'
+                  ? 'float32x2'
+                  : port === 'precisionLimited'
+                    ? 'uint32'
+                    : 'float32',
+              length: props.featureCount
+            }
           ])
       ]),
       execute({inputs}) {

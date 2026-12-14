@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createClassificationKernelNode as createWGSLKernelNode} from './classification-kernel-node';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   createTransientView,
-  getBoundedDispatchLayout,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
   getAutomaticWGSLKernelWorkgroupSize,
   getWGSLFloatLiteral,
@@ -645,7 +645,7 @@ function getRefinementNodes<Parameters>(
   const getRowArmNodes = (baseId: string, slot: number) =>
     valueChunks.flatMap((chunk, chunkIndex) => {
       if (chunk.length === 0) return [];
-      const layout = getBoundedDispatchLayout(
+      const layout = planAnalysisDispatch(
         operation,
         chunk.length,
         rowWorkgroupSize,

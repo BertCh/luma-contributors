@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUBVH, GPUCompaction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-core';
+import {GPUBVH} from '@luma.gl/graph/gpu-spatial-index';
+import {GPUCompaction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {describe, expect, it, vi} from 'vitest';
 import {TypedData, WgslExec} from 'wgsl_reflect';
 import * as boundsReduction from '../../../src/analysis-core/graph-support/bounds-reduction';

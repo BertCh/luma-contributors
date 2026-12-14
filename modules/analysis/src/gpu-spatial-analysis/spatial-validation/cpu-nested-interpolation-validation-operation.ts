@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {snapshotNestedValidationProps} from './nested-validation-construction';
 import {solveCPUEquilibratedSystem} from '../../analysis-core/kernels/cpu-equilibrated-solve';
 import {
@@ -198,12 +199,39 @@ function getRadialValue(kernel: string, separation: number): number {
   }
 }
 
+function createNeighborSearch(
+  {positions, response}: CPUNestedInterpolationValidationInput,
+  mask: Uint32Array,
+  neighborCount: number,
+  distances: Float64Array
+) {
+  const rows: number[] = [];
+  for (let row = 0; row < response.length; row++) {
+    if (
+      mask[row] !== 0 &&
+      Number.isFinite(response[row]) &&
+      Number.isFinite(positions[row * 2]) &&
+      Number.isFinite(positions[row * 2 + 1])
+    )
+      rows.push(row);
+  }
+  return (query: number) => {
+    const queryX = positions[query * 2];
+    const queryY = positions[query * 2 + 1];
+    if (!Number.isFinite(queryX) || !Number.isFinite(queryY)) return [];
+    for (const row of rows)
+      distances[row] = Math.hypot(positions[row * 2] - queryX, positions[row * 2 + 1] - queryY);
+    // Restore row order on ties even when reusing a previous query's sorted scratch.
+    rows.sort((first, second) => distances[first] - distances[second] || first - second);
+    return rows.slice(0, neighborCount);
+  };
+}
+
 function predictRow(
   input: CPUNestedInterpolationValidationInput,
-  mask: Uint32Array,
+  neighbors: readonly number[],
   query: number,
-  candidate: GPUNestedInterpolationCandidate,
-  neighborCount: number
+  candidate: GPUNestedInterpolationCandidate
 ): number {
   const {positions, response} = input;
   const distance = (first: number, second: number) =>
@@ -211,18 +239,6 @@ function predictRow(
       positions[first * 2] - positions[second * 2],
       positions[first * 2 + 1] - positions[second * 2 + 1]
     );
-  if (!Number.isFinite(positions[query * 2]) || !Number.isFinite(positions[query * 2 + 1]))
-    return NaN;
-  const neighbors = Array.from({length: response.length}, (_, row) => row)
-    .filter(
-      row =>
-        mask[row] !== 0 &&
-        Number.isFinite(response[row]) &&
-        Number.isFinite(positions[row * 2]) &&
-        Number.isFinite(positions[row * 2 + 1])
-    )
-    .sort((first, second) => distance(first, query) - distance(second, query) || first - second)
-    .slice(0, neighborCount);
   const retained = neighbors.length;
   if (retained === 0) return NaN;
   if (candidate.mode === 'ordinary-kriging') {
@@ -353,6 +369,7 @@ export function computeNestedInterpolationValidationOnCPU(
   const predictions = new Float64Array(foldCount * rowCount).fill(NaN);
   const metrics = new Float64Array(foldCount * 6).fill(NaN);
   const status = new Uint32Array(foldCount);
+  const distances = new Float64Array(rowCount);
   for (let fold = 0; fold < foldCount; fold++) {
     const training = input.training.subarray(fold * rowCount, (fold + 1) * rowCount);
     const testing = input.testing.subarray(fold * rowCount, (fold + 1) * rowCount);
@@ -370,24 +387,29 @@ export function computeNestedInterpolationValidationOnCPU(
         bufferDistance: options.innerBufferDistance
       }
     );
-    let best = Infinity;
-    candidates.forEach((candidate, candidateIndex) => {
-      let squares = 0;
-      let count = 0;
-      let missing = 0;
-      for (let split = 0; split < innerFoldCount; split++) {
-        const innerTraining = inner.training.subarray(split * rowCount, (split + 1) * rowCount);
-        for (let row = 0; row < rowCount; row++) {
-          if (inner.testing[split * rowCount + row] === 0) continue;
-          const predicted = predictRow(input, innerTraining, row, candidate, neighborCount);
+    // Neighbor selection depends only on the split and the query. Traverse held-out
+    // rows in the same order for every model, sharing each search across the ladder.
+    const totals = candidates.map(() => ({squares: 0, count: 0, missing: 0}));
+    for (let split = 0; split < innerFoldCount; split++) {
+      const innerTraining = inner.training.subarray(split * rowCount, (split + 1) * rowCount);
+      const findNeighbors = createNeighborSearch(input, innerTraining, neighborCount, distances);
+      for (let row = 0; row < rowCount; row++) {
+        if (inner.testing[split * rowCount + row] === 0) continue;
+        const neighbors = findNeighbors(row);
+        candidates.forEach((candidate, candidateIndex) => {
+          const total = totals[candidateIndex];
+          const predicted = predictRow(input, neighbors, row, candidate);
           if (!Number.isFinite(predicted) || !Number.isFinite(input.response[row])) {
-            missing++;
-            continue;
+            total.missing++;
+            return;
           }
-          squares += (predicted - input.response[row]) ** 2;
-          count++;
-        }
+          total.squares += (predicted - input.response[row]) ** 2;
+          total.count++;
+        });
       }
+    }
+    let best = Infinity;
+    totals.forEach(({squares, count, missing}, candidateIndex) => {
       const score = count > 0 && missing === 0 ? squares / count : NaN;
       scores.set([score, count, missing], (fold * candidates.length + candidateIndex) * 3);
       if (Number.isFinite(score) && score < best) {
@@ -396,16 +418,17 @@ export function computeNestedInterpolationValidationOnCPU(
       }
     });
     if (selected[fold] === NONE) status[fold] |= 2;
-    else
+    else {
+      const findNeighbors = createNeighborSearch(input, mask, neighborCount, distances);
       for (let row = 0; row < rowCount; row++)
         if (testing[row] !== 0)
           predictions[fold * rowCount + row] = predictRow(
             input,
-            mask,
+            findNeighbors(row),
             row,
-            candidates[selected[fold]],
-            neighborCount
+            candidates[selected[fold]]
           );
+    }
     let count = 0;
     let missing = 0;
     let squares = 0;
@@ -461,7 +484,7 @@ export function computeNestedInterpolationValidationOnCPU(
  * Serial nested-search twin. Accepts up to 16,777,216 observations to keep count outputs exact.
  * Prediction, inner-mask, candidate-score and metric array lengths each cap at 4,294,967,295.
  */
-export class CPUNestedInterpolationValidationOperation extends GPUCPUOperation {
+export class CPUNestedInterpolationValidationOperation extends CPUAnalysisOperation {
   constructor(props: NestedInterpolationValidationOperationProps) {
     props = snapshotNestedValidationProps(props);
     const id = props.id ?? 'nested-interpolation-validation';
@@ -470,12 +493,7 @@ export class CPUNestedInterpolationValidationOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const response = getCPUOperationFloat32Rows(id, inputs, 'response');
         if (response.length !== props.rowCount)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getDefaultSpatialJoinCandidateCapacity} from './spatial-join-capacity-plan';
 import {

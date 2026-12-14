@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getPlatformInfo, Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import {getPlatformInfo, Kernel} from '@luma.gl/graph/api';
 import {WGSLShaderAssembler} from '@luma.gl/shaders';
 import {POINT_CLOUD_NORM_FP64_MODULE} from './pointcloud-norm-comparison-wgsl';
 import {
@@ -11,16 +12,15 @@ import {
   type WGSLKernelBinding,
   type WGSLKernelNodeRecord
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   GRAPH_CHUNK_PARAMETER_SLOT_WORD_COUNT,
@@ -151,7 +151,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     }).source;
   }
   const layouts = plan.chunks.map(chunk =>
-    getBoundedDispatchLayout(
+    planAnalysisDispatch(
       id,
       chunk.length,
       POINT_CLOUD_CHUNK_WORKGROUP_SIZE,
@@ -217,7 +217,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           bindings
         };
         registerWGSLKernelNodeRecord(graph, kernelRecord);
-        return createGPUComputeCommandNode<Parameters>({
+        return {
+          type: 'compute',
           id: `${id}-chunk-${chunk.chunkIndex}`,
           kernel: kernelDescription,
           workload: {
@@ -248,7 +249,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<Parameters>;
       })
   ];
 }
@@ -402,7 +403,6 @@ export function validatePointCloudChunkViews(
           .map(name => [`${name} chunk ${chunk.chunkIndex}`, chunk.views[name]])
       )
   );
-  validatePointCloudLogicalViews(id, outputs);
   const inputs = [
     ...Object.entries(residentInputs),
     ...plan.chunks
@@ -413,9 +413,7 @@ export function validatePointCloudChunkViews(
           .map(name => [`${name} chunk ${chunk.chunkIndex}`, chunk.views[name]] as const)
       )
   ];
-  for (const [name, view] of inputs) {
-    if (view) validatePointCloudLogicalViews(id, {...outputs, [`input ${name}`]: view});
-  }
+  validatePointCloudLogicalViews(id, outputs, inputs);
   for (const chunk of plan.chunks.filter(chunk => chunk.length)) {
     for (const dispatch of dispatches)
       validatePointCloudPackedViews(

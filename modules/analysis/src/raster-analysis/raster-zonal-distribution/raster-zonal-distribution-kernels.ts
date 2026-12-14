@@ -4,13 +4,11 @@
 
 import {
   createTransientView,
-  GPUGroupAggregation,
-  GPUSegmentedReduction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation, GPUSegmentedReduction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';

@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  captureContributorProps,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext,
+  snapshotConstructionTemporalContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {TRAJECTORY_MAXIMUM_CANDIDATE_CAPACITY} from '../trajectory-analysis/trajectory-counts-wgsl';
 import {
   validateTrajectoryBindings,
@@ -11,13 +17,12 @@ import {
 } from '../trajectory-analysis/trajectory-binding-validation';
 import {
   createTransientView,
-  GPUCompaction,
-  GPUSort,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createLoadBalancedSegmentSumNodes} from '../../analysis-core/kernels/load-balanced-for-each';
@@ -356,10 +361,76 @@ export class GPUZoneEvents implements GPUCommandNodeProducer {
   /** Resolved BVH leaf capacity. */
   readonly leafCapacity: number;
 
-  constructor(props: GPUZoneEventsProps) {
-    this.id = props.id ?? 'zone-events';
+  constructor(inputProps: GPUZoneEventsProps) {
+    const {id, props} = captureContributorProps(inputProps, 'zone-events', {
+      spatialContext: snapshotConstructionSpatialContext,
+      zonesSpatialContext: snapshotConstructionSpatialContext,
+      tracks: {
+        kind: true,
+        trackOffsets: true,
+        temporalContext: snapshotConstructionTemporalContext,
+        positions: true,
+        timestamps: true,
+        sourceIds: true
+      },
+      zones: {
+        kind: true,
+        featureOffsets: true,
+        polygonOffsets: true,
+        ringOffsets: true,
+        positions: true,
+        sourceIds: true
+      },
+      candidateCapacity: true,
+      trackEventCapacity: true,
+      leafCapacity: true,
+      spatialSort: true,
+      maximumGap: true,
+      output: {
+        events: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.events.status'
+            ),
+          eventZones: true,
+          eventTypes: true,
+          eventTimes: true,
+          eventRows: true,
+          eventPositions: true
+        },
+        dwellTimes: true,
+        visitCounts: true,
+        visitTable: {
+          ids: true,
+          status: (status, contributorId) =>
+            captureWritableStatusFields(
+              contributorId,
+              status,
+              ['count', 'requiredCount', 'overflow', 'candidateOverflow'],
+              'output.visitTable.status'
+            ),
+          zones: true,
+          visits: true,
+          dwellTimes: true,
+          firstEnterTimes: true,
+          lastExitTimes: true
+        },
+        trackEventCounts: true,
+        status: (status, contributorId) =>
+          captureWritableStatusFields(contributorId, status, [
+            'candidateOverflow',
+            'candidateCount',
+            'trackOverflow',
+            'eventOverflow'
+          ])
+      }
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);
     resolveGPUSecondarySpatialContext(
       this.id,

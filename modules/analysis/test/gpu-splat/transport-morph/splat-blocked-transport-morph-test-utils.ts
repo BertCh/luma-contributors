@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSplatTransportBlockDiagnostics} from '../../../src/splat-analysis/transport-morph/blocked/gpu-splat-blocked-transport-morph';
 import type {GPUSplatTransportMorphOutput} from '../../../src/splat-analysis/transport-morph/gpu-splat-transport-morph';
 

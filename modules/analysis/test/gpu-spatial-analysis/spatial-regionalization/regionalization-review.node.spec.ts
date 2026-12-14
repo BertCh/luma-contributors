@@ -13,8 +13,8 @@ import {
   GPUGraph,
   gpuGraph,
   createTransientView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURegionPartitionEvaluation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-region-partition-evaluation';
 import {GPUMaxPRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-max-p-regions-operation';
@@ -39,7 +39,7 @@ import {getRegionalizationOperationInputs} from './regionalization-operation-tes
 import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import type {CPUMaxPRegionsInput} from '../../../src/gpu-spatial-analysis/spatial-regionalization/cpu-max-p-regions-operation';
 import type {CPUAZPRegionsInput} from '../../../src/gpu-spatial-analysis/spatial-regionalization/cpu-azp-regions-operation';
-import type {CPUVector} from '@luma.gl/graph/gpu-data';
+import type {CPUVector} from '@luma.gl/graph/api';
 import {
   makeCPUVector,
   getCPUVectorRows,

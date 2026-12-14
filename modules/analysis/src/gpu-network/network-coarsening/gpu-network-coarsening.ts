@@ -11,19 +11,18 @@ import {
 import {getFixedPointSource, getFixedPointAddSource} from './network-coarsening-fixed-point';
 import {createCoarseningPublicationNodes} from './network-coarsening-publication';
 import {snapshotCoarseningConstructionProps} from './network-coarsening-construction';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {
   createTransientView,
-  GPUScan,
-  GPUUint32Gather,
-  doGraphDataViewsOverlap,
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan, GPUUint32Gather} from '@luma.gl/graph/gpu-primitives';
+import {analysisViewsOverlap} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   createFillNode,
@@ -449,7 +448,7 @@ export class GPUNetworkCoarsening implements GPUCommandNodeProducer {
         );
         validateRequirement(
           id,
-          !doGraphDataViewsOverlap(first, second),
+          !analysisViewsOverlap(first, second),
           'output writable byte ranges must not overlap'
         );
       }

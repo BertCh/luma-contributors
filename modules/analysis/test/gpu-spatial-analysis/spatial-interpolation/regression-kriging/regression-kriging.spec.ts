@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUReduction, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import meusePositionsUrl from '../../../../../../examples/deck/spatial-analysis-showcase/public/data/meuse-validation/samplePositionRD.bin?url';
 import meuseDistanceUrl from '../../../../../../examples/deck/spatial-analysis-showcase/public/data/meuse-validation/sampleDist.bin?url';

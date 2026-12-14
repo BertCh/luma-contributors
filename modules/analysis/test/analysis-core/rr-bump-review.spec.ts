@@ -2,11 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {
-  GPUCommandGraph,
-  createTransientView,
-  GPU_GRID_COORDINATE_WGSL
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../src/analysis-core/kernels/analysis-grid';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUPointDensity} from '../../src/gpu-spatial-analysis/point-density/gpu-point-density';
@@ -79,7 +76,7 @@ for (const [centerX, centerY] of [
             access: 'read_write'
           }
         ],
-        declarations: `${GPU_GRID_COORDINATE_WGSL}\n${range}`,
+        declarations: `${ANALYSIS_GRID_COORDINATE_WGSL}\n${range}`,
         body: `let x = getEncounterAxisRange(${centerX}.0, ${distance}, ${centerX - 1}.0, ${centerX + 1}.0, 2048u);
       let y = getEncounterAxisRange(${centerY}.0, ${distance}, ${centerY - 1}.0, ${centerY + 1}.0, 2048u);
       results[resultsOffset] = x.x; results[resultsOffset + 1u] = x.y;

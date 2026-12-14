@@ -61,7 +61,7 @@ test.each([
 ])('padded global and boundary extents remain admissible to native geographic fitting: %j', (positions, expected) => {
   const bounds = getGeographicViewportBounds([Float32Array.from(positions)], 2)!;
   expect(bounds).toEqual(expected);
-  // Pinned Kepler validateBounds requires finite longitudes in [-180,180], latitudes in [-90,90].
+  // Viewport bounds require finite longitudes in [-180,180], latitudes in [-90,90].
   expect(bounds.every(Number.isFinite)).toBe(true);
   expect(bounds[0]).toBeGreaterThanOrEqual(-180);
   expect(bounds[2]).toBeLessThanOrEqual(180);
@@ -125,4 +125,12 @@ test('B4 forwards the explicit positionSize', () => {
     1 + 2 ** -23,
     2 + 2 ** -22
   ]);
+});
+
+test.each([-91, 91])('rejects latitude %s before padding a canonical viewport', latitude => {
+  const batches = [Float32Array.of(30, 0, 0), Float32Array.of(0, latitude, 0)];
+  expect(() => getGeographicViewportBounds(batches, 3)).toThrow(
+    /GeographicViewportBounds latitude.*-90.*90/
+  );
+  expect(() => getGeographicViewportFit(batches, 3)).toThrow(/latitude.*-90.*90/);
 });

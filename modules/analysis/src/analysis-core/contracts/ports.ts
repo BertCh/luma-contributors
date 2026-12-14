@@ -4,12 +4,12 @@
 
 import type {
   GPUCommandGraph,
-  GPUCommandNode,
-  GraphDataView,
-  GraphVectorView
-} from '@luma.gl/graph/gpu-core';
-import {getViewBindingRange} from '@luma.gl/graph/gpu-core';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {getViewBindingRange} from '@luma.gl/graph/api';
+import type {GPUFloat32Positions} from '@luma.gl/graph/gpu-geospatial';
 import type {GPUUint32Rows} from '../kernels/gpu-contributor-types';
 import {
   validateGraphOutputsDisjointFromInputs,

@@ -4,7 +4,7 @@
 
 import {addPreparedRecipe} from './prepared-recipe';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

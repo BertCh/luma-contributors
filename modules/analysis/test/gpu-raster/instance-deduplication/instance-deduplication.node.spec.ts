@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Texture} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {
   GPUInstanceDeduplication,
@@ -276,6 +276,25 @@ it.each([
   const expected = suppression === 'linear' ? SOFT_SCORES[1] / 2 : SOFT_SCORES[1] * Math.exp(-0.5);
   expect(result.selectedScores[2]).toBeCloseTo(expected, 6);
   expect(result.complete[0]).toBe(1);
+});
+
+it('soft NMS resolves ties by input row after decay and counts past capacity', () => {
+  const input = {
+    boxes: Float32Array.of(0, 0, 3, 1, 0, 0, 3, 1, 0, 0, 3, 1, 1, 0, 4, 1, 0, 0, 3, 1),
+    scores: Float32Array.of(1, 0.25, 0.375, 0.75, 0.5),
+    classIds: Uint32Array.of(0, 0, 1, 0, 2),
+    parameters: getGPUInstanceDeduplicationParameterValues({
+      intersectionOverUnionThreshold: 0.5,
+      minimumScore: 0.375
+    })
+  };
+  const result = computeBoxInstanceDeduplicationOnCPU(input, {suppression: 'linear', capacity: 3});
+  // Row 3 decays to the floor, tying row 2. Row 4 wins the second round across classes.
+  expect([...result.ids]).toEqual([0, 4, 2]);
+  expect([...result.selectedScores]).toEqual([1, 0.5, 0.375]);
+  expect(result.requiredCount[0]).toBe(4);
+  expect(result.overflow[0]).toBe(1);
+  expect(result.complete[0]).toBe(0);
 });
 
 it('the mask oracle distinguishes seam links, exact-threshold equality and deterministic edge overflow', () => {

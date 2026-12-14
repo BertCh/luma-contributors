@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {describe, expect, it} from 'vitest';
 import {Function as WgslFunction, Struct, WgslExec, WgslParser} from 'wgsl_reflect';
 import {CROSS_VIEW_PREPARE_DECLARATIONS} from '../../../src/raster-analysis/cross-view-point-query/cross-view-point-query-kernels';

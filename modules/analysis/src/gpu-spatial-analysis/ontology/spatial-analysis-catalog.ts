@@ -8,7 +8,7 @@ import type {
   GPUSpatialAnalysisCapabilityEvidence,
   GPUSpatialAnalysisCapabilityQuery
 } from './spatial-analysis-ontology';
-import {KEPLER_ANALYSIS_CAPABILITIES} from './kepler-analysis-catalog';
+import {SPATIAL_RECIPE_CAPABILITIES} from './spatial-recipes-catalog';
 import {COVERAGE_EXPANSION_CAPABILITIES} from './coverage-expansion-catalog';
 import {NESTED_VALIDATION_CAPABILITY} from '../spatial-validation/spatial-validation-descriptors';
 import {
@@ -25,7 +25,7 @@ const OPPORTUNITY = 'opportunity' as const;
  * constructors so importing discovery metadata does not pull every contributor into an application.
  */
 const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
-  ...KEPLER_ANALYSIS_CAPABILITIES,
+  ...SPATIAL_RECIPE_CAPABILITIES,
   ...COVERAGE_EXPANSION_CAPABILITIES,
   NESTED_VALIDATION_CAPABILITY,
   {

@@ -20,7 +20,10 @@ import {
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';
 import {requireTestDevice} from '../utils/require-test-device';
 import {constructPointCloudShowcaseSnippet} from './pointcloud-showcase-snippets';
-import {addPointCloudSupportVoxelPart} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/terrain/point-cloud-voxel-parts';
+import {
+  addOccupiedVoxelDraw,
+  addPointCloudSupportVoxelPart
+} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/terrain/point-cloud-voxel-parts';
 import {
   createGroundSeedCoverageNode,
   createSupportedGroundClassesNode,
@@ -38,6 +41,37 @@ import {
   getPointCloudICPSupportText,
   summarizePointCloudGround
 } from '../../../../website/src/gpu/runs/entries/dataframe-pointcloud-records/_lib/pointcloud-display';
+
+it('draws one representative per nonempty voxel and resets the indirect count on replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const counts = fixture.view('uint32', Uint32Array.of(0, 3, 1, 0, 2));
+    const indices = fixture.view('uint32', new Uint32Array(5));
+    // The count is word one of an indirect draw record. Other words must survive both runs.
+    const draw = fixture.view('uint32', Uint32Array.of(6, 99, 0, 0));
+    addOccupiedVoxelDraw(fixture.graph, {
+      id: 'voxel-draw',
+      counts: counts.view,
+      representatives: fixture.view('uint32', Uint32Array.of(99, 4, 0, 99, 2)).view,
+      indices: indices.view,
+      drawCount: fixture.graph.createDataView(draw.view.buffer, {
+        format: 'uint32',
+        byteOffset: 4,
+        length: 1
+      })
+    });
+    await fixture.run();
+    expect(await readIntegers(draw.buffer)).toEqual([6, 3, 0, 0]);
+    expect((await readIntegers(indices.buffer)).slice(0, 3)).toEqual([4, 0, 2]);
+    counts.buffer.write(new Uint32Array(5));
+    await fixture.run();
+    expect(await readIntegers(draw.buffer)).toEqual([6, 0, 0, 0]);
+  } finally {
+    fixture.destroy();
+  }
+});
 
 it('merges two points into the arithmetic centroid with an empty second tile', async () => {
   const device = await getWebGPUTestDevice();

@@ -4,10 +4,10 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   getViewBindingRange,
-  type GraphBufferHandle,
-  type GraphDataView,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView,
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {

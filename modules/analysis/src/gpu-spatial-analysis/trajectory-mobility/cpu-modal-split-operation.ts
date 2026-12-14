@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
+import {getContributorOutputDeclarations} from '../../analysis-core/operations/contributor-output-declarations';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   getGPUGreatCircleRadius,
@@ -176,7 +177,7 @@ export function computeModalSplitOnCPU(
 }
 
 /** CPU twin. Prediction uses an output-owned mode table instead of a writable input. */
-export class CPUModalSplitOperation extends GPUCPUOperation {
+export class CPUModalSplitOperation extends CPUAnalysisOperation {
   constructor(props: ModalSplitOperationProps) {
     props = snapshotModalSplitOperationProps(props);
     const id = props.id ?? 'modal-split';
@@ -198,12 +199,7 @@ export class CPUModalSplitOperation extends GPUCPUOperation {
     super({
       id,
       inputs: operation.inputs,
-      outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
-        ])
-      ),
+      outputs: getContributorOutputDeclarations(operation.outputs),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const trackOffsets = getCPUOperationUint32Rows(id, inputs, 'trackOffsets');

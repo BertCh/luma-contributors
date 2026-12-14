@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCPUVector, GPUGraphVectorFormat, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import type {
+  GPUCPUVector,
+  GPUGraphVectorFormat,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUPolygonTriangulationOperation} from '../../src/analysis-core/polygon-triangulation/gpu-polygon-triangulation-operation';
 import {CPUPolygonTriangulationOperation} from '../../src/analysis-core/polygon-triangulation/cpu-polygon-triangulation-operation';

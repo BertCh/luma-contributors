@@ -5,13 +5,12 @@
 import {
   createTransientView,
   getViewElementOffset,
-  GPUMatMul,
-  GPUTranspose,
-  GPU_TRANSPOSE_TILE_SIZE,
-  type GraphDataView,
+  type GPUGraphDataView as GraphDataView,
   type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode
+} from '@luma.gl/graph/api';
+import {GPUMatMul, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
+import {ANALYSIS_TRANSPOSE_TILE_SIZE} from '../../analysis-core/kernels/analysis-spectral-limits';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,
@@ -678,7 +677,7 @@ function preflight<Parameters>(
   validateRequirement(id, device.type === 'webgpu', 'device must support WebGPU compute');
   const computeLimits = {
     maxComputeWorkgroupSizeX: RAFT_LINEAR_WORKGROUP_SIZE,
-    maxComputeWorkgroupSizeY: GPU_TRANSPOSE_TILE_SIZE,
+    maxComputeWorkgroupSizeY: ANALYSIS_TRANSPOSE_TILE_SIZE,
     maxComputeWorkgroupSizeZ: 1,
     maxComputeInvocationsPerWorkgroup: RAFT_LINEAR_WORKGROUP_SIZE,
     maxComputeWorkgroupStorageSize: RAFT_WORKGROUP_STORAGE_BYTES

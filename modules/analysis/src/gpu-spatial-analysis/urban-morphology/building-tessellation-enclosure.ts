@@ -6,8 +6,8 @@ import {getSpatialAnalysisPackedKernelNodes} from '../geographic-distribution/sp
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {GPUPolygonTriangulation} from '../../analysis-core/polygon-triangulation/gpu-polygon-triangulation';
 
 /** Triangulates one bounded enclosure, including holes, once per encoding. @internal */

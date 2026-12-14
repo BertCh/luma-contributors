@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../test/utils/graph-entry-spy';
 import {Buffer} from '@luma.gl/core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUPointHorizonProfile} from '../../src/gpu-terrain/point-horizon/gpu-point-horizon-profile';
 import {GPUPointHorizonVisibility} from '../../src/gpu-terrain/point-horizon/gpu-point-horizon-visibility';
 import {
   getViewBindingRange,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {describe, expect, it, vi} from 'vitest';
 import {TERRAIN_CASES} from '../analysis-core/kernel-audit/cases-terrain';
 import {
@@ -149,7 +150,7 @@ function createFixture(name: string, selectedCase?: KernelAuditCase) {
     });
   };
   let contributor: Contributor | undefined;
-  const declaration = vi.spyOn(context.graph, 'add').mockImplementation(node => {
+  const declaration = spyOnGraphEntries(context.graph).mockImplementation(node => {
     if ('getCommandNodes' in node) contributor = node as Contributor;
   });
   const auditCase =
@@ -202,7 +203,7 @@ function createFixture(name: string, selectedCase?: KernelAuditCase) {
 function watchDeclarations(context: ReturnType<typeof createKernelAuditContext>) {
   const buffers = vi.spyOn(context.graph, 'createTransientBuffer');
   const textures = vi.spyOn(context.graph, 'createTransientTexture');
-  const nodes = vi.spyOn(context.graph, 'add');
+  const nodes = spyOnGraphEntries(context.graph);
   return {
     expectUnchanged() {
       expect(buffers).not.toHaveBeenCalled();

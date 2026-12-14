@@ -7,7 +7,11 @@ import {
   resolveGPUTemporalContext,
   type GPUTemporalContext
 } from '../../analysis-core/contracts/index';
-import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandGraphNode as GPUCommandNode,
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getGPUSpaceTimeRelativeTimes,

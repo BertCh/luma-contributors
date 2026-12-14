@@ -8,7 +8,7 @@ import {expectIteratedSURResult, type IteratedSURExpectation} from './iterated-s
 import {CPUSeeminglyUnrelatedRegressionOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-seemingly-unrelated-regression-operation';
 import {GPUSeeminglyUnrelatedRegressionOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-seemingly-unrelated-regression-operation';
 import spatialFixture from './seemingly-unrelated-regression-spatial-operation-fixtures.json';
-import {createTransientView, GPUCommandGraph, GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, GPUGraph, gpuGraph} from '@luma.gl/graph/api';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
@@ -19,7 +19,7 @@ import {GPUSeeminglyUnrelatedRegression} from '../../../src/gpu-spatial-analysis
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {getGPUSeeminglyUnrelatedRegressionParameterValues} from '../../../src/gpu-spatial-analysis/spatial-regression/seemingly-unrelated-regression-parameters';
 import {getCPUVectorRows, makeCPUVector} from '../../utils/mixed-execution-test-utils';
-import type {CPUVector} from '@luma.gl/graph/gpu-data';
+import type {CPUVector} from '@luma.gl/graph/api';
 
 it('R9 validates the public parameter layout and refuses physical parameter/output aliasing', () => {
   const target = Float32Array.of(99, 77);

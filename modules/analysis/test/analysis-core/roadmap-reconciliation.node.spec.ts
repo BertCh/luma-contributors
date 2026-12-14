@@ -3,7 +3,7 @@
 
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUClassBreaks} from '../../src/dataframe-analysis/column-classification/gpu-class-breaks';
 import {getGPUClassBreaksParameterLength} from '../../src/dataframe-analysis/column-classification/class-breaks-parameters';
@@ -120,54 +120,6 @@ it('R2 retains the local-system bound and usable-sample indexing acceptance case
   expect(row).toContain(
     'Automatic RBF indexing builds the grid over usable samples after excluding masked or nonfinite samples'
   );
-});
-
-it('R3 keeps a fast table preview from closing any AX-40 map gate', () => {
-  const script = readRepositoryFile(
-    'examples/deck/kepler-compute/scripts/ax-analysis-sheet-qualification.mjs'
-  );
-  expect(script).toContain('mapLatencyMilliseconds: null');
-  expect(script).toContain('Retained table preview measured');
-  expect(script).toContain('qualified: false');
-  const row = readRoadmapRow(
-    'AX-40',
-    'Analysis experience (AX, implementation pass landed 2026-11-15)'
-  );
-  expect(row).toContain('including kernel density');
-  expect(row).toContain('500 ms');
-  expect(row).toContain('map update');
-  expect(row).toContain('table preview alone');
-});
-
-it('R4 assigns the million-row fixture and established thresholds only to AX-20', () => {
-  const script = readRepositoryFile(
-    'examples/deck/kepler-compute/scripts/ax-profile-qualification.mjs'
-  );
-  expect(script).toContain("address.searchParams.set('rows', '256')");
-  expect(script).toContain('length: 24');
-  const fixture = readRepositoryFile('modules/kepler/test/profile/dataset-profile-gpu.spec.ts');
-  expect(fixture).toContain('rowCount = 1_000_000');
-  expect(fixture).toContain('metadata(rowCount, 8)');
-  const row = readRoadmapRow(
-    'AX-20',
-    'Analysis experience (AX, implementation pass landed 2026-11-15)'
-  );
-  for (const phrase of ['1,000,000', '8 columns', 'same frame', '1 s', '10 s', 'progress']) {
-    expect(row).toContain(phrase);
-  }
-  expect(row).toContain('dataset-profile-gpu.spec.ts');
-  const residentRows = findRoadmapRows(
-    readRepositoryFile('dev-docs/roadmap.md'),
-    'AX-02',
-    'Analysis experience (AX, implementation pass landed 2026-11-15)',
-    'implementation'
-  );
-  expect(residentRows.length).toBeLessThanOrEqual(1);
-  const residentRow = residentRows[0]?.text;
-  if (residentRow) {
-    expect(residentRow).not.toMatch(/million|latency|threshold/);
-    expect(residentRow).toContain('resident');
-  }
 });
 
 it('R5 describes simple holed tessellation and budgeted CSR metrics as shipped routes', () => {

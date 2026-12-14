@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphBufferHandle, GraphDataView, GraphTextureHandle} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphBufferHandle as GraphBufferHandle,
+  GPUGraphDataView as GraphDataView,
+  GPUGraphTextureHandle as GraphTextureHandle
+} from '@luma.gl/graph/api';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {isDeepStrictEqual} from 'node:util';
 import {WgslReflect} from 'wgsl_reflect';

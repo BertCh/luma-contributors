@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer} from '@luma.gl/core';
-import type {DynamicBuffer} from '@luma.gl/core/dynamic';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {Buffer} from '@luma.gl/core/api';
+import type {DynamicBuffer} from '@luma.gl/graph/api';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {GPUVector} from '@luma.gl/graph/api';
 import {validateRequirement} from '../kernels/analysis-validation-error';
 import {validateSinglePackedView} from '../kernels/gpu-contributor-utils';
 import type {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUGraph, GPUUploadOperation} from '@luma.gl/graph/gpu-core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuUpload} from '@luma.gl/graph/api';
+import {GPUVector} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createCopyOperation} from './contributor-output-oracles-fixture';
@@ -17,7 +17,7 @@ it('generic lowering resolves each copy port to its literal graph value', async 
     ['rightInput', right],
     ['poisonInput', Uint32Array.of(99, 99, 99)]
   ] as const) {
-    graph.add(new GPUUploadOperation({output, format: 'uint32', data}));
+    graph.add(gpuUpload, {output, format: 'uint32', data});
   }
   const operation = createCopyOperation();
   graph.add(operation);

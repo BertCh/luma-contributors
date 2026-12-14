@@ -86,7 +86,7 @@ function run(directory: string, script: string, ...arguments_: string[]) {
 
 function packageFixture(): string {
   const directory = fixture('verify-package-exports.mjs');
-  for (const name of ['analysis', 'lenses', 'kepler']) {
+  for (const name of ['analysis', 'acoustics', 'lenses']) {
     write(
       directory,
       `modules/${name}/package.json`,
@@ -466,18 +466,18 @@ it('rejects a completed cycle when only an imported lens JSON changes under the 
 
 it('TOOL-108 rejects a completed cycle when only a resolved dependency declaration changes', async () => {
   // One level below the package entry declaration, with its size and mtime restored, so only
-  // the bytes of a declaration the compiler reads through `@luma.gl/graph` differ.
+  // the bytes of a declaration the compiler reads through `@luma.gl/graph/api` differ.
   const values = 'node_modules/@luma.gl/graph/dist/values.d.ts';
   const files: Record<string, string> = {
     'tsconfig.json': readFileSync(join(ROOT, 'tsconfig.json'), 'utf8'),
     'tsconfig.check-src.json': readFileSync(join(ROOT, 'tsconfig.check-src.json'), 'utf8'),
     'modules/analysis/src/index.ts':
-      "import type {GraphValue} from '@luma.gl/graph';\nexport type Value = GraphValue;\n",
+      "import type {GraphValue} from '@luma.gl/graph/api';\nexport type Value = GraphValue;\n",
     'node_modules/@luma.gl/graph/package.json': JSON.stringify({
       name: '@luma.gl/graph',
       version: '1.0.0',
       type: 'module',
-      exports: {'.': {types: './dist/index.d.ts', import: './dist/index.js'}}
+      exports: {'./api': {types: './dist/index.d.ts', import: './dist/index.js'}}
     }),
     'node_modules/@luma.gl/graph/dist/index.d.ts': "export * from './values.js';\n",
     [values]: 'export type GraphValue = number;\n'

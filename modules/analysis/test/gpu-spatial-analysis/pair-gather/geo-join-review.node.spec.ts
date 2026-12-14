@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {readFileSync} from 'node:fs';
 import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
@@ -605,16 +605,16 @@ it('final1 compact pair rows gather attributes while caller IDs remain permuted'
       chunkSettings: settings
     });
     execute(columnKernel.source, columnKernel.constants, {
-      rowsIn: right,
-      sourceIn: Uint32Array.of(10, 20),
-      columnOut: attributes,
+      indices: right,
+      sourceWords: Uint32Array.of(10, 20),
+      outputWords: attributes,
       chunkSettings: settings
     });
     expect(Array.from(attributes)).toEqual([10, 20]);
     execute(columnKernel.source, columnKernel.constants, {
-      rowsIn: right,
-      sourceIn: Uint32Array.of(1, 0),
-      columnOut: attributes,
+      indices: right,
+      sourceWords: Uint32Array.of(1, 0),
+      outputWords: attributes,
       chunkSettings: settings
     });
     expect(Array.from(attributes)).toEqual([1, 0]);

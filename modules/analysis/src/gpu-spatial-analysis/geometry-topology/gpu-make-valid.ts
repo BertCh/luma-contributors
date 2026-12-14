@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUScan,
-  validatePackedUint32View,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -261,7 +261,7 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
       ['featureOffsets', faces.featureOffsets],
       ['sourceIds', faces.sourceIds]
     ] as const) {
-      validatePackedUint32View(view, `${this.id} output.polygons.${name}`);
+      validateAnalysisIndexView(view, `${this.id} output.polygons.${name}`);
     }
     if (
       ringCapacity < 1 ||

@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type VertexFormat} from '@luma.gl/core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer, type VertexFormat} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   createTransientView,
   getViewBindingRange,
-  type GraphVectorView,
-  validatePackedView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCopyCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphCopyNode as GPUCopyCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView} from './gpu-contributor-utils';
 import {
   getGraphViewChunks,
   isGraphVectorView,
@@ -72,7 +72,7 @@ export function createGraphChunkGather<Format extends VertexFormat, Parameters>(
   );
   validateGraphViewsBelongToGraph(id, graph, [source]);
   for (const [chunkIndex, chunk] of chunks.entries()) {
-    validatePackedView(chunk, [source.format], `${id} source chunk ${chunkIndex}`);
+    validateSinglePackedView(chunk, [source.format], `${id} source chunk ${chunkIndex}`);
     validateRequirement(
       id,
       chunk.rowByteLength === source.rowByteLength,
@@ -128,7 +128,8 @@ export function createGraphChunkGather<Format extends VertexFormat, Parameters>(
     const size = chunk.length * chunk.rowByteLength;
     const chunkDestinationOffset = destinationOffset;
     destinationOffset += size;
-    return createGPUCopyCommandNode<Parameters>({
+    return {
+      type: 'copy',
       id: `${id}-copy-${chunkIndex}`,
       resources: [
         {buffer: chunk, usage: 'copy-source'},
@@ -152,7 +153,7 @@ export function createGraphChunkGather<Format extends VertexFormat, Parameters>(
           });
         }
       })
-    });
+    } satisfies GPUCommandGraphCopyNode<Parameters>;
   });
   return {view, nodes};
 }

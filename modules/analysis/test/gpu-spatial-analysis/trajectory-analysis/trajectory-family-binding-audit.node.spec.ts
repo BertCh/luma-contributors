@@ -18,7 +18,7 @@ import {
   recordWGSLKernelNodes,
   getWGSLKernelNodeRecord
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 
 const CONTRIBUTORS = [
   'GPUTrajectoryMetrics',

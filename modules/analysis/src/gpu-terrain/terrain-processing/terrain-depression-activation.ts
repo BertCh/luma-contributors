@@ -4,10 +4,10 @@
 
 import {
   createTransientView,
-  GPUScan,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUScan} from '@luma.gl/graph/gpu-primitives';
 import {getParallelMergeTreeNodes} from '../../analysis-core/kernels/parallel-merge-tree';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getTerrainFlowTracingWGSL} from '../hydrology/terrain-flow-tracing';

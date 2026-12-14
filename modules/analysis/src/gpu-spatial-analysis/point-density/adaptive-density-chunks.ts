@@ -4,13 +4,13 @@
 
 import {
   createTransientView,
-  GPUReduction,
-  GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
+import {ANALYSIS_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/analysis-grid';
 import {
   getGPUGridIndexMaximumCellCount,
   getGraphViewChunks,
@@ -205,7 +205,7 @@ export function getChunkedAdaptiveDensityNodes<Parameters>(
 const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SUPPORT_FACTOR: f32 = ${supportFactor};
 ${domainConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}${ADAPTIVE_PARAMETER_VALIDITY_WGSL}
+${DENSITY_VALUE_WGSL}${ANALYSIS_GRID_COORDINATE_WGSL}${ADAPTIVE_PARAMETER_VALIDITY_WGSL}
 ${ADAPTIVE_CHUNK_PARAMETER_VALIDITY_WGSL}
 ${getKernelValueWGSL(kernel)}`;
   const factorDeclaration = `const FACTOR_LIMIT: f32 = ${getWGSLFloatLiteral(bandwidthFactorLimit)};`;

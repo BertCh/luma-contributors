@@ -3,19 +3,23 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  validatePackedView,
+  captureContributorProps,
+  captureConstructionFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
   getViewBindingRange,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphViewsBelongToGraph,
   validateCapacity,
@@ -33,6 +37,8 @@ import {
   validateRasterFractionalWritableViews
 } from '../fractional-coverage/raster-fractional-tile-kernel';
 import {
+  captureRasterBand,
+  snapshotRasterGrid,
   getRasterBandViews,
   getRasterBufferBandNodes,
   validateRasterBandBelongsToGraph,
@@ -227,6 +233,32 @@ export type GPURasterExtremaPyramidOutput = {
   combined: GraphDataView<'float32'>;
 };
 
+/* Level offsets and dimensions determine shader indexing. The combined view is a live input. */
+export function captureRasterExtremaPyramid(
+  pyramid: GPURasterExtremaPyramidOutput
+): GPURasterExtremaPyramidOutput {
+  const {layout, combined} = pyramid;
+  const fields = captureConstructionFields(layout, [
+    'width',
+    'height',
+    'firstBlockSize',
+    'footprint',
+    'length',
+    'levels'
+  ]);
+  return Object.freeze({
+    combined,
+    layout: Object.freeze({
+      ...fields,
+      levels: Object.freeze(
+        fields.levels.map(level =>
+          captureConstructionFields(level, ['level', 'blockSize', 'width', 'height', 'offset'])
+        )
+      )
+    })
+  });
+}
+
 /**
  * Validates a caller-supplied pyramid against the grid a consumer works on.
  *
@@ -269,7 +301,7 @@ function getConstantStem(prefix: string): string {
 }
 
 function validateViewLength(id: string, name: string, view: GraphDataView, length: number): void {
-  validatePackedView(view, ['float32'], `${id} ${name}`);
+  validateSinglePackedView(view, ['float32'], `${id} ${name}`);
   if (view.length !== length) {
     throw new Error(`${id} ${name} must contain ${length} values`);
   }
@@ -352,10 +384,17 @@ export class GPURasterExtremaPyramid implements GPUCommandNodeProducer {
    */
   readonly output?: GPURasterExtremaPyramidOutput;
 
-  constructor(props: GPURasterExtremaPyramidProps) {
-    this.id = props.id ?? 'raster-extrema-pyramid';
+  constructor(inputProps: GPURasterExtremaPyramidProps) {
+    const {id, props} = captureContributorProps(inputProps, 'raster-extrema-pyramid', {
+      firstBlockSize: true,
+      levelCount: true,
+      footprint: true,
+      grid: snapshotRasterGrid,
+      input: captureRasterBand,
+      output: {minimum: true, maximum: true, combined: true}
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     validateRasterGrid(id, props.grid);
     this.layout = getGPURasterExtremaPyramidLayout(props.grid, props);
     validateRasterAlgebraInput(id, 'input', props.input, props.grid);

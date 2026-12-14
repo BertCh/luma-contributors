@@ -6,9 +6,9 @@ import {
   createTransientView,
   getViewBindingRange,
   GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {Buffer} from '@luma.gl/core';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
 import {GPURasterBestAvailablePixel} from '../../../src/raster-analysis/raster-time-series/gpu-raster-best-available-pixel';

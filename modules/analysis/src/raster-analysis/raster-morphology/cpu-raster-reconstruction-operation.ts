@@ -4,7 +4,7 @@
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
@@ -117,7 +117,7 @@ export function computeRasterReconstructionOnCPU(
  * validity may have spare capacity; calibration reads only the grid prefix at their original offsets.
  * Band samples, scale and offset use float32 conversion before multiplication/addition, as on the GPU.
  */
-export class CPURasterReconstructionOperation extends GPUCPUOperation {
+export class CPURasterReconstructionOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterReconstructionOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -190,12 +190,12 @@ export class CPURasterReconstructionOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [props.output.values]: gpuGraph.vector('float32', {length}),
-        [props.output.validity]: gpuGraph.vector('uint32', {length}),
+        [props.output.values]: {type: 'vector', format: 'float32', length},
+        [props.output.validity]: {type: 'vector', format: 'uint32', length},
         ...Object.fromEntries(
           Object.values(props.output.status)
             .filter(value => value !== undefined)
-            .map(value => [value, gpuGraph.vector('uint32', {length: 1})])
+            .map(value => [value, {type: 'vector', format: 'uint32', length: 1}])
         )
       },
       execute({inputs}) {

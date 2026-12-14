@@ -5,9 +5,9 @@
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUReduction,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {expect, it, vi} from 'vitest';
 import {createKernelDensityBandwidthNodes} from '../../../src/gpu-spatial-analysis/point-density/kernel-density-bandwidth';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';

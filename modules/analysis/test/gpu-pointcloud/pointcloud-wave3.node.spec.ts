@@ -3,7 +3,7 @@
 
 import {afterAll, expect, it} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPointCloudNeighborhoods,
   GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY,

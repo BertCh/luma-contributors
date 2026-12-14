@@ -5,7 +5,7 @@
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {EXACT_HANISCH_SEARCH_WGSL} from '../../../src/dataframe-analysis/pair-statistics/exact-hanisch-search';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUPointPatternIndices} from '../../../src/dataframe-analysis/pair-statistics/gpu-point-pattern-indices';
 import {
   createNullWebGPUDevice,

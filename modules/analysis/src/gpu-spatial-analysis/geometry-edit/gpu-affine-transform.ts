@@ -6,18 +6,19 @@ import {toRadians} from '@math.gl/core/matrix';
 import {
   createTransientView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView,
-  validatePackedView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView
+} from '@luma.gl/graph/api';
+import {validateSinglePackedView as validatePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {
   validateGraphOutputsDisjointFromInputs,
   getGraphViewChunks,
   validateCapacity,
   validateCommandNodeBudget,
   validateFiniteNumber,
+  validateRequirement,
   validateGPUStorageBindingByteLength,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -29,6 +30,7 @@ import {
   validateGraphChunkDispatchBindings,
   type GraphChunkDispatchPlan
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createAffineChunkNodes} from './gpu-affine-transform-chunks';
 import {GPUGeometryMeasures} from '../geometry-measures/gpu-geometry-measures';
 import {GEOMETRY_STATS_STRIDE} from '../geometry-measures/geometry-measures-kernels';
@@ -98,6 +100,13 @@ export function getGPUAffineTransformParameterValues(
   const [skewX, skewY] = settings.skew ?? [0, 0];
   const [translateX, translateY] = settings.translate ?? [0, 0];
   const origin = settings.origin ?? [0, 0];
+  validateRequirement(
+    OPERATION,
+    origin === 'center' ||
+      origin === 'centroid' ||
+      (typeof origin !== 'string' && origin.length === 2),
+    "origin must be 'center', 'centroid' or a coordinate pair"
+  );
   const originPoint = typeof origin === 'string' ? [0, 0] : origin;
   const originMode = origin === 'center' ? 1 : origin === 'centroid' ? 2 : 0;
   if (
@@ -171,7 +180,7 @@ type GPUAffineTransformSharedProps<
    * (`geometry-measures`), and pass the frame's context.
    */
   spatialContext?: GPUSpatialContext;
-  /** Packed or chunked planar vertices. Chunked input requires no computed origins. */
+  /** Packed or chunked planar vertices. Chunked input supports fixed origins and singleton point centers. */
   positions: Rows;
   /** Per-feature origins that `parameters` may select. Default none. */
   origins?: readonly GPUAffineTransformOrigin[];
@@ -253,7 +262,7 @@ export class GPUAffineTransform<
   readonly props: GPUAffineTransformProps<Rows>;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
-  /** Number of features, or 0 when no ring offsets are given. */
+  /** Number of features, or 0 for a global line transform without offsets. */
   readonly featureCount: number;
   /** Resolved geometry type. */
   readonly geometryType: 'points' | 'lines' | 'polygons';
@@ -263,12 +272,44 @@ export class GPUAffineTransform<
   readonly estimatedCommandNodeCount: number | undefined;
   private readonly chunkPlan: GraphChunkDispatchPlan;
 
-  constructor(props: GPUAffineTransformProps<Rows>) {
-    this.id = props.id ?? 'affine-transform';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
+  private readonly usesPointCenter: boolean;
+
+  constructor(input: GPUAffineTransformProps<Rows>) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'positions',
+      'origins',
+      'parameters',
+      'featureTransforms',
+      'output'
+    ]);
+    this.origins = Object.freeze([...(captured.origins ?? [])]);
+    this.id = captured.id ?? 'affine-transform';
+    this.spatialContext = resolveGPUSpatialContext(this.id, captured.spatialContext);
+    const {geometryType} = input;
+    const layoutFields =
+      geometryType === 'polygons'
+        ? ({
+            geometryType,
+            ...captureConstructionFields(input, ['ringOffsets', 'polygonOffsets', 'featureOffsets'])
+          } as const)
+        : geometryType === 'points'
+          ? ({geometryType, ...captureConstructionFields(input, ['featureOffsets'])} as const)
+          : ({
+              geometryType,
+              ...captureConstructionFields(input, ['lineOffsets', 'featureOffsets'])
+            } as const);
+    const props: GPUAffineTransformProps<Rows> = Object.freeze({
+      ...captured,
+      ...layoutFields,
+      ...(captured.spatialContext && {spatialContext: this.spatialContext}),
+      ...(captured.origins && {origins: this.origins}),
+      output: captureConstructionFields(captured.output, ['positions'])
+    });
     this.props = props;
     this.geometryType = props.geometryType ?? 'lines';
-    this.origins = props.origins ?? [];
+
     const {id} = this;
     if (!['points', 'lines', 'polygons'].includes(this.geometryType)) {
       throw new Error(`${id} geometryType must be 'points', 'lines' or 'polygons'`);
@@ -287,11 +328,14 @@ export class GPUAffineTransform<
     if (props.featureTransforms && this.origins.length > 0) {
       throw new Error(`${id} origins apply only to parameters, not featureTransforms`);
     }
+    const singletonPoints = props.geometryType === 'points' && !props.featureOffsets;
+    this.usesPointCenter = singletonPoints && this.origins.includes('center');
+    const needsMeasurements = this.origins.length > 0 && !this.usesPointCenter;
     this.chunkPlan = planGraphChunkDispatch(id, {
       positions: props.positions,
       'output.positions': props.output.positions
     });
-    if (this.origins.length > 0) {
+    if (needsMeasurements) {
       validateSinglePackedView(
         props.positions,
         ['float32x2'],
@@ -307,8 +351,9 @@ export class GPUAffineTransform<
       for (const chunk of getGraphViewChunks(view))
         validatePackedView(chunk, ['float32x2'], `${id} positions`);
     }
-    this.estimatedCommandNodeCount =
-      this.origins.length > 0 ? undefined : this.chunkPlan.nonemptyChunkCount + 1;
+    this.estimatedCommandNodeCount = needsMeasurements
+      ? undefined
+      : this.chunkPlan.nonemptyChunkCount + 1;
     if (this.estimatedCommandNodeCount !== undefined)
       validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateCapacity(
@@ -348,8 +393,10 @@ export class GPUAffineTransform<
       ? layout.featureOffsets.length - 1
       : layout.ringOffsets
         ? layout.ringOffsets.length - 1
-        : 0;
-    if ((props.featureTransforms || this.origins.length > 0) && !layout.ringOffsets) {
+        : singletonPoints
+          ? props.positions.length
+          : 0;
+    if ((props.featureTransforms || needsMeasurements) && !this.featureCount) {
       throw new Error(`${id} per-feature transforms and origins require offsets`);
     }
     if (props.parameters) {
@@ -388,7 +435,9 @@ export class GPUAffineTransform<
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {props, id, featureCount, origins} = this;
+    const {props, id, featureCount, usesPointCenter} = this;
+    // An individual point is its own center. No bounds reduction or scratch is needed.
+    const origins = usesPointCenter ? [] : this.origins;
     const layout = getAffineLayout(props);
     validateGraphChunkDispatchBindings(graph, id, this.chunkPlan);
     validateGraphChunkBindingRanges(graph, id, {
@@ -408,6 +457,7 @@ export class GPUAffineTransform<
         ...layout,
         parameters: props.parameters,
         featureTransforms: props.featureTransforms,
+        usesPointCenter,
         featureCount
       });
     }
@@ -464,6 +514,7 @@ export class GPUAffineTransform<
         polygonOffsets: layout.polygonOffsets,
         parameters: props.parameters,
         featureTransforms: props.featureTransforms,
+        usesPointCenter,
         bounds,
         centroids,
         featureCount,

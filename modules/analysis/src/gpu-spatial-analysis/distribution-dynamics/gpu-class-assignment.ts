@@ -7,15 +7,15 @@ import {
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 
+import {validateAnalysisIndexView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  validatePackedUint32View,
-  getBoundedDispatchLayout,
-  type GraphVectorView,
+  type GPUGraphVectorView as GraphVectorView,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateGraphOutputsDisjointFromInputs,
@@ -177,9 +177,9 @@ export class GPUClassAssignment<
     for (const chunk of getGraphViewChunks(props.values))
       validateSinglePackedView(chunk, ['float32'], `${id} values`);
     validateSinglePackedView(props.breaks, ['float32'], `${id} breaks`);
-    validatePackedUint32View(props.classCount, `${id} classCount`);
+    validateAnalysisIndexView(props.classCount, `${id} classCount`);
     for (const chunk of getGraphViewChunks(props.output))
-      validatePackedUint32View(chunk, `${id} output`);
+      validateAnalysisIndexView(chunk, `${id} output`);
     if (props.classCount.length < 1) {
       throw new Error(`${id} classCount must hold one row`);
     }
@@ -191,7 +191,7 @@ export class GPUClassAssignment<
     }
     if (props.mask) {
       for (const chunk of getGraphViewChunks(props.mask))
-        validatePackedUint32View(chunk, `${id} mask`);
+        validateAnalysisIndexView(chunk, `${id} mask`);
       if (props.mask.length !== props.values.length) {
         throw new Error(`${id} mask length must equal values length`);
       }
@@ -222,7 +222,7 @@ export class GPUClassAssignment<
     validateGraphChunkGroupKernelSupport(graph, id, 4 + Number(Boolean(mask)), WORKGROUP_SIZE);
     for (const chunk of chunkPlan.chunks) {
       if (chunk.length > 0)
-        getBoundedDispatchLayout(
+        planAnalysisDispatch(
           id,
           chunk.length,
           WORKGROUP_SIZE,

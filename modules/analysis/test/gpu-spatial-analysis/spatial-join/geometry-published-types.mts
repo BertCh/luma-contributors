@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView, GraphVectorView, GPUGridBinningBounds} from '@luma.gl/graph/gpu-core';
-import type {GPUScalarRows} from '@luma.gl/graph/geospatial';
+import type {GPUGraphDataView as GraphDataView, GPUGraphVectorView as GraphVectorView} from '@luma.gl/graph/api';
+import type {AnalysisGridBinningBounds} from '../../../src/analysis-core/kernels/analysis-port-types';
+import type {GPUScalarRows} from '@luma.gl/graph/gpu-geospatial';
 import type {
   GPUNearestFeatureJoinOutput,
   GPUPointDensityBounds
@@ -32,7 +33,7 @@ export type UpstreamNearestDistances = GPUNearestFeatureJoinOutput<
   GPUScalarRows
 >;
 export type ResolvedDensityBounds = Verify<
-  GPUGridBinningBounds extends GPUPointDensityBounds ? true : false
+  AnalysisGridBinningBounds extends GPUPointDensityBounds ? true : false
 >;
 export type ScalarDensityBounds = Verify<
   GraphDataView<'float32'> extends GPUPointDensityBounds ? true : false

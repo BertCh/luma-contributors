@@ -8,7 +8,7 @@ import {addPreparedRecipe} from './prepared-recipe';
 import {snapshotRecipeRasterMetadata} from './recipe-raster-metadata';
 
 import {validateRecipeBoundary, getRecipeView, getOrCreateView} from './recipe-utils';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPURasterFillNoData,
   type GPURasterFillNoDataProps

@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {spyOnGraphEntries} from '../../../../../test/utils/graph-entry-spy';
 import {Buffer} from '@luma.gl/core';
-import {
-  createTransientView,
-  GPUCommandGraph,
-  GPUTranspose,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {expect, it, vi} from 'vitest';
 import {addNetworkLocationAllocationAdapter} from '../../../src/gpu-spatial-analysis/location-allocation/network-location-allocation-adapter';
 import {computeLocationAllocationOnCPU} from '../../../src/gpu-spatial-analysis/location-allocation/cpu-location-allocation-operation';
-import {GPULocationAllocation} from '../../../src/gpu-spatial-analysis/location-allocation/gpu-location-allocation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
@@ -58,13 +54,12 @@ it.each([
 ] as const)('adds %s with source completeness through the real graph path', facilityAxis => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const add = vi.spyOn(graph, 'add');
+  const compute = vi.spyOn(graph, 'addComputePass');
   try {
     const props = createReviewProps(graph, facilityAxis);
     const {contributor} = addNetworkLocationAllocationAdapter(graph, props);
-    const combined = add.mock.calls.find(
-      ([primitive]) =>
-        (primitive as {id?: string}).id === 'review-allocation-combine-costs-complete'
+    const combined = compute.mock.calls.find(
+      ([node]) => node.id === 'review-allocation-combine-costs-complete'
     )?.[0];
     expect(combined).toBeDefined();
     if (!combined) throw new Error('Missing combined evidence node');
@@ -72,7 +67,7 @@ it.each([
     memory.write(props.matrix.converged, Uint32Array.of(1));
     for (const complete of [0, 1]) {
       memory.write(props.matrix.sourceComplete, Uint32Array.of(complete));
-      executeCommandNodesOnCPU([combined as GPUCommandNode], memory);
+      executeCommandNodesOnCPU([combined], memory);
       expect(memory.readUint32(contributor.props.costsComplete!)[0]).toBe(complete);
     }
   } finally {
@@ -83,8 +78,7 @@ it.each([
 it('uses a prototype sourceComplete getter to clear the published completion word', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const add = vi.spyOn(graph, 'add');
-  const lower = vi.spyOn(GPULocationAllocation.prototype, 'getCommandNodes');
+  const compute = vi.spyOn(graph, 'addComputePass');
   try {
     const props = createReviewProps(graph);
     const {sourceComplete, ...matrixFields} = props.matrix;
@@ -96,10 +90,10 @@ it('uses a prototype sourceComplete getter to clear the published completion wor
     }
     const matrix = Object.assign(new Matrix(), matrixFields);
     const {contributor} = addNetworkLocationAllocationAdapter(graph, {...props, matrix});
-    const completionNodes = [
-      ...add.mock.calls.map(([node]) => node as GPUCommandNode),
-      ...lower.mock.results[0].value
-    ].filter(node => node.id?.endsWith('-costs-complete'));
+    // Observe each declared pass once, whether added directly or through a contributor.
+    const completionNodes = compute.mock.calls
+      .map(([node]) => node)
+      .filter(node => node.id.endsWith('-costs-complete'));
     expect(completionNodes.map(node => node.id)).toEqual([
       'review-allocation-combine-costs-complete',
       'review-allocation-costs-complete'
@@ -117,7 +111,6 @@ it('uses a prototype sourceComplete getter to clear the published completion wor
       expect(memory.readUint32(props.output.status)[2]).toBe(complete);
     }
   } finally {
-    lower.mockRestore();
     device.destroy();
   }
 });
@@ -157,7 +150,7 @@ it.each([
       'output.objective': {output: {...props.output, objective: word}}
     };
     const allocate = vi.spyOn(graph, 'createTransientBuffer');
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     expect(() =>
       addNetworkLocationAllocationAdapter(graph, {
         ...props,
@@ -184,6 +177,42 @@ it('rejects an allocation output overlapping an unused matrix identity axis', ()
       })
     ).toThrow(/output\.assignments.*matrix\.targetNodes.*overlap/);
   } finally {
+    device.destroy();
+  }
+});
+
+it('protects a dormant facility matrix axis through a second wrapper of the same storage', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const storage = {byteLength: 24, usage: Buffer.STORAGE};
+  const axis = device.createBuffer(storage);
+  const destination = device.createBuffer(storage);
+  try {
+    const nativeHandle = {};
+    Object.defineProperty(axis, 'handle', {value: nativeHandle});
+    Object.defineProperty(destination, 'handle', {value: nativeHandle});
+    const props = createReviewProps(graph, 'rows');
+    const targetNodes = graph.createDataView(graph.importBuffer({id: 'axis', ...storage}, axis), {
+      format: 'uint32',
+      length: 3
+    });
+    const outputBuffer = graph.importBuffer({id: 'destination', ...storage}, destination);
+    const assign = (byteOffset: number) =>
+      addNetworkLocationAllocationAdapter(graph, {
+        ...props,
+        matrix: {...props.matrix, targetNodes},
+        output: {
+          ...props.output,
+          assignments: graph.createDataView(outputBuffer, {format: 'uint32', length: 3, byteOffset})
+        }
+      });
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    expect(() => assign(8)).toThrow(/matrix\.targetNodes.*output\.assignments.*overlap/);
+    expect(allocate).not.toHaveBeenCalled();
+    expect(() => assign(12)).not.toThrow();
+  } finally {
+    destination.destroy();
+    axis.destroy();
     device.destroy();
   }
 });
@@ -281,7 +310,7 @@ it.each([
       }
     };
     const allocate = vi.spyOn(graph, 'createTransientBuffer');
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     expect(() => addNetworkLocationAllocationAdapter(graph, invalid)).toThrow(/target graph/);
     const allocationsAfterRejection = allocate.mock.calls.length;
     const additionsAfterRejection = add.mock.calls.length;
@@ -351,7 +380,7 @@ it.each([
     const demandWeights = createTransientView(graph, 'demand-weights', 'float32', 3);
     const assignmentNodes = createTransientView(graph, 'assignment-nodes', 'uint32', 3);
     const allocate = vi.spyOn(graph, 'createTransientBuffer');
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     const valid = {...props, demandWeights, assignmentNodes};
     expect(() => addNetworkLocationAllocationAdapter(graph, {...valid, ...invalid[field]})).toThrow(
       `review-allocation ${field} chunk 0 buffer usage must include Buffer.STORAGE`
@@ -429,7 +458,7 @@ it('can retry when the supplied matrix dimensions exceed the device demand limit
       targetNodes: createTransientView(graph, 'smaller-targets', 'uint32', 2)
     };
     const allocate = vi.spyOn(graph, 'createTransientBuffer');
-    const add = vi.spyOn(graph, 'add');
+    const add = spyOnGraphEntries(graph);
     expect(() => addNetworkLocationAllocationAdapter(graph, props)).toThrow(/demand rows/);
     const allocationsAfterRejection = allocate.mock.calls.length;
     const additionsAfterRejection = add.mock.calls.length;
@@ -485,7 +514,7 @@ it.each([
 ] as const)('preserves labelled %s, trips, target mapping and matrix evidence', facilityAxis => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const add = vi.spyOn(graph, 'add');
+  const add = spyOnGraphEntries(graph);
   const floats = (name: string, length: number) =>
     createTransientView(graph, name, 'float32', length);
   const integers = (name: string, length: number) =>

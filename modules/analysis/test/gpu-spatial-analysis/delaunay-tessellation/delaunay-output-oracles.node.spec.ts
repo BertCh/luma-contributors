@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUDelaunayTessellation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {GPUVoronoiDiagram} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-voronoi-diagram';
 import {
@@ -115,10 +115,12 @@ it('captures Voronoi accessor ports once, including stable inherited convergence
     });
     const nodes = new GPUVoronoiDiagram(props).getCommandNodes(graph);
     expect(
-      nodes.some(node =>
-        getWGSLKernelNodeRecord(graph, node.id)?.bindings.some(
-          binding => binding.view === safe && binding.access === 'read_write'
-        )
+      nodes.some(
+        node =>
+          'id' in node &&
+          getWGSLKernelNodeRecord(graph, node.id)?.bindings.some(
+            binding => binding.view === safe && binding.access === 'read_write'
+          )
       )
     ).toBe(true);
   } finally {
@@ -359,10 +361,12 @@ it('preserves a declared Delaunay diagnostic after caller status mutation', () =
       .createContributor(port => (port === 'positions' ? positions : views[port]) as never)
       .getCommandNodes(graph);
     expect(
-      nodes.some(node =>
-        getWGSLKernelNodeRecord(graph, node.id)?.bindings.some(
-          binding => binding.view === views['approximation'] && binding.access === 'read_write'
-        )
+      nodes.some(
+        node =>
+          'id' in node &&
+          getWGSLKernelNodeRecord(graph, node.id)?.bindings.some(
+            binding => binding.view === views['approximation'] && binding.access === 'read_write'
+          )
       )
     ).toBe(true);
   } finally {

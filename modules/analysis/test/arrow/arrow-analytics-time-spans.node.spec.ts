@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {runInNewContext} from 'node:vm';
-import {getArrowVectorBufferSource} from '@luma.gl/graph/arrow';
+import {getArrowVectorBufferSource} from '@luma.gl/graph/arrow/adapters';
 import * as arrow from 'apache-arrow';
 import {expect, it, vi} from 'vitest';
 import {

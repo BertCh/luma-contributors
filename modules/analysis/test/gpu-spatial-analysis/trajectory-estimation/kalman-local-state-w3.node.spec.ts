@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {GPUTrajectoryKalman} from '../../../src/gpu-spatial-analysis/trajectory-estimation/gpu-trajectory-kalman';
 import {computeTrajectoryKalmanOnCPU} from '../../../src/gpu-spatial-analysis/trajectory-estimation/cpu-trajectory-kalman-operation';
@@ -10,7 +10,7 @@ import {
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 import {createKalmanLocalMetadata} from '../../../src/gpu-spatial-analysis/trajectory-estimation/kalman-local-publication';
-import {getViewBinding} from '@luma.gl/graph/gpu-core';
+import {getViewBinding} from '@luma.gl/graph/api';
 import {GPUTrajectoryKalmanOperation} from '../../../src/gpu-spatial-analysis/trajectory-estimation/gpu-trajectory-kalman-operation';
 
 it('S3 GPU Kalman named form validates covarianceMode at construction', () => {

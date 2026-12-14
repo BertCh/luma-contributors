@@ -6,7 +6,7 @@ import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientat
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getGPUSpatialWeightsTilePlan, getWeightsRowBodyWGSL} from './chunked-weights-kernels';
 import {getRegressionTileLayout, getRowTileSumNodes} from './regression-row-tiles';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSpatialLagMaximumLikelihoodProps} from './gpu-spatial-lag-maximum-likelihood';
 
 /** Exact row-product equality to row zero, with a conservative unsupported-span fallback. */

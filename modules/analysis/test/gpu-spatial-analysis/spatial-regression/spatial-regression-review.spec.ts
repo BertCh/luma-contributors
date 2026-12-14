@@ -16,8 +16,8 @@ import {
   getCPUVectorRows,
   type OperationGraphInput
 } from '../../utils/mixed-execution-test-utils';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUVector} from '@luma.gl/graph/api';
 import {createRegressionResidualDisplayNode} from '../../../../../examples/deck/spatial-analysis-shared/regression-residual-display';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {expectRegressionRowsClose} from './regression-operation-test-utils';

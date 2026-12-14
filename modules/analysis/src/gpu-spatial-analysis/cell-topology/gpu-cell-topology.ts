@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {planAnalysisDispatch} from '../../analysis-core/kernels/analysis-dispatch';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
   getViewBinding,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView,
-  type GraphVectorView,
-  type GPUCommandNodeProducer
-} from '@luma.gl/graph/gpu-core';
-import {Kernel} from '@luma.gl/graph';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphVectorView as GraphVectorView,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer
+} from '@luma.gl/graph/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   createGraphChunkDispatchParameters,
   planGraphChunkDispatch,
@@ -379,7 +379,7 @@ export class GPUCellTopology implements GPUCommandNodeProducer {
     });
     const invocationsPerRow = props.operation.type === 'children' ? this.stride : 1;
     const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
+      planAnalysisDispatch(
         id,
         Math.max(chunk.length * invocationsPerRow, 1),
         CHUNK_WORKGROUP_SIZE,
@@ -615,7 +615,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           indirect: false
         };
         registerWGSLKernelNodeRecord(graph, kernelRecord);
-        return createGPUComputeCommandNode<Parameters>({
+        return {
+          type: 'compute',
           id: `${kernelProps.id}-${chunk.chunkIndex}`,
           kernel: kernelDescription,
           resources: kernelBindings.map(binding => ({
@@ -650,7 +651,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<Parameters>;
       });
     return [...nodes, ...chunkNodes];
   }

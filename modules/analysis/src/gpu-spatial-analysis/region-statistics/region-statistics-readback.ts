@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
-import {GPUReadbackRing, type GPUReadbackTicket} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
+import {GPUReadbackRing, type GPUReadbackTicket} from '@luma.gl/graph/api';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPU_REGION_STATISTICS_FLAGS,

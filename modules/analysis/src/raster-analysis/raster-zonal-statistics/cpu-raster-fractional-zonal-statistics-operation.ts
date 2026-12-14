@@ -4,7 +4,7 @@
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {CPUAnalysisOperation} from '../../analysis-core/operations/cpu-analysis-operation';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
@@ -234,7 +234,7 @@ function validateStatisticsOptions(
 }
 
 /** CPU aggregate with the same packed graph values as the GPU operation. */
-export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation {
+export class CPURasterFractionalZonalStatisticsOperation extends CPUAnalysisOperation {
   constructor(inputProps: RasterFractionalZonalStatisticsOperationProps) {
     const captured = captureConstructionFields(inputProps, [
       'id',
@@ -302,7 +302,11 @@ export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation
       outputs: Object.fromEntries(
         Object.entries(props.output).map(([port, value]) => [
           value,
-          gpuGraph.vector(port === 'validity' ? 'uint32' : 'float32', {length: props.zoneCount})
+          {
+            type: 'vector',
+            format: port === 'validity' ? 'uint32' : 'float32',
+            length: props.zoneCount
+          }
         ])
       ),
       execute({inputs: rows}) {

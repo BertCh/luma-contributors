@@ -2,18 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {afterEach, describe, expect, test, vi} from 'vitest';
+import {describe, expect, test} from 'vitest';
 import {
   ANALYSIS_DEFAULT_BUFFER_SIZE,
   ANALYSIS_DEFAULT_STORAGE_BUFFER_BINDING_SIZE,
   getAnalysisMaximumRowCount,
   getAnalysisRequiredLimits
 } from '../../src/analysis-core/graph-support/device-limits';
-import {
-  getHostRequiredLimits,
-  resolveHostRequiredLimits
-} from '../../../../examples/deck/kepler-compute/src/device-limits';
-
 // Recorded Apple byte ceilings, with synthetic binding/compute limits to exercise target caps.
 const APPLE_ADAPTER_LIMITS = {
   maxStorageBuffersPerShaderStage: 32,
@@ -22,8 +17,6 @@ const APPLE_ADAPTER_LIMITS = {
   maxComputeWorkgroupStorageSize: 32768,
   maxComputeInvocationsPerWorkgroup: 1024
 };
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe('analysis required device limits', () => {
   test('requests adapter buffer maxima and targets sixteen storage bindings', () => {
@@ -166,38 +159,5 @@ describe('analysis packed row capacity', () => {
     expect(() => getAnalysisMaximumRowCount(APPLE_ADAPTER_LIMITS, bytesPerRow)).toThrow(
       'analysis-device-limits bytesPerRow must be an integer in [1,'
     );
-  });
-});
-
-describe('kepler analysis device request', () => {
-  test('requests all adapter bindings and maximum buffer sizes', async () => {
-    vi.stubGlobal('navigator', {
-      gpu: {requestAdapter: async () => ({limits: APPLE_ADAPTER_LIMITS})}
-    });
-    expect(await resolveHostRequiredLimits()).toEqual({
-      maxStorageBuffersPerShaderStage: 32,
-      maxStorageBufferBindingSize: 4294967292,
-      maxBufferSize: 4294967292
-    });
-    expect(getHostRequiredLimits()).toEqual(await resolveHostRequiredLimits());
-  });
-
-  test('clears resolved limits when no adapter is available or discovery fails', async () => {
-    vi.stubGlobal('navigator', {
-      gpu: {requestAdapter: async () => ({limits: APPLE_ADAPTER_LIMITS})}
-    });
-    await resolveHostRequiredLimits();
-    vi.stubGlobal('navigator', {gpu: {requestAdapter: async () => null}});
-    expect(await resolveHostRequiredLimits()).toEqual({});
-    vi.stubGlobal('navigator', {
-      gpu: {
-        requestAdapter: async () => {
-          throw Error('Unavailable');
-        }
-      }
-    });
-    expect(await resolveHostRequiredLimits()).toEqual({});
-    vi.stubGlobal('navigator', {});
-    expect(await resolveHostRequiredLimits()).toEqual({});
   });
 });

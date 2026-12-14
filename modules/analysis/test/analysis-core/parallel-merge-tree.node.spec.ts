@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {expect, it} from 'vitest';
 import {getParallelMergeTreeNodes} from '../../src/analysis-core/kernels/parallel-merge-tree';
 import {auditWGSLModule} from './kernel-audit/kernel-audit-wgsl';
