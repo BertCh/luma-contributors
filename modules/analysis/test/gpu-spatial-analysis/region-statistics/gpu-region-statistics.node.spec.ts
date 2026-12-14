@@ -60,7 +60,8 @@ it('GPURegionStatistics orders selection, statistics, and summary nodes', () => 
     .getCommandNodes(graph)
     .map(node => node.id);
   const order = [
-    'stats-filter',
+    // A rectangle is selected through GPURegionMask, as a polygon is.
+    'stats-region',
     'stats-counts-clear',
     'stats-count',
     'stats-sum',

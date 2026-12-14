@@ -380,10 +380,10 @@ it('reports a dispatch for each radix histogram and scatter in compiled prefligh
     for (const bitOffset of [0, 4, 8]) {
       for (const stage of ['histogram', 'scatter']) {
         const id = `mask-test-sort-rings-radix-digit-${bitOffset}-${stage}`;
+        // The luma.gl 10.0.4 sort passes declare workgroups and leave the invocation count unset.
         expect(radixStages.find(node => node.id === id)).toMatchObject({
           commandCount: 1,
-          maximumWorkgroupCount: 3,
-          maximumInvocationCount: 3 * 256
+          maximumWorkgroupCount: 3
         });
       }
     }

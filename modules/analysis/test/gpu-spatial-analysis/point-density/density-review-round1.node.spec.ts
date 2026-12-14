@@ -158,7 +158,7 @@ it('S3 refuses long seam scalars and aliased writable outputs', () => {
           }
         }
       })
-  ).toThrow(/exactly one/);
+  ).toThrow(/^line-density output\.status\.antimeridianUncertainCount must have 1 rows/);
   expect(
     () =>
       new GPULineDensity({

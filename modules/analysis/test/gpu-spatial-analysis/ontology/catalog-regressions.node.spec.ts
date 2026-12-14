@@ -968,7 +968,7 @@ function getDataframeGuideFunction(
   const dependencies: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     '@luma-contributors/analysis/dataframe-analysis': dataframe,
     '@luma-contributors/analysis/gpu-spatial-analysis': {GPUOrdinaryLeastSquares},
-    '@luma.gl/graph/api': {GPUGather, GPUMask},
+    '@luma.gl/graph/gpu-primitives': {GPUGather, GPUMask},
     '@luma-contributors/analysis/analysis-core': {}
   };
   runInNewContext(

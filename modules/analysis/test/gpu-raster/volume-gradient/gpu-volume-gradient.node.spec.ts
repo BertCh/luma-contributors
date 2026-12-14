@@ -307,7 +307,7 @@ it('preflights graph ownership, the device 3D axis and the padded upstream alloc
   withFixture((graph, props) => {
     Object.defineProperty(graph.device.limits, 'maxStorageBufferBindingSize', {value: 512});
     expect(() => new GPUVolumeGradient(props).getCommandNodes(graph)).toThrow(
-      /^gpu-volume-gradient grid padded gradient must meet GPUFiniteDifference3D device limits/
+      /^gpu-volume-gradient grid padded gradient needs \d+ bytes in one binding \(limit 512\)/
     );
   });
   withFixture((graph, props) => {

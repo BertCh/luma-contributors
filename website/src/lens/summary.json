@@ -8,17 +8,17 @@
     "gpu-terrain": 47,
     "splat-analysis": 5
   },
-  "kernels": 40873,
+  "kernels": 40862,
   "copies": 607,
-  "gatedKernels": 11593,
+  "gatedKernels": 11689,
   "dependencies": {
-    "raw": 135445,
-    "war": 36158,
+    "raw": 135449,
+    "war": 36062,
     "waw": 3392
   },
-  "resourceCount": 27433,
+  "resourceCount": 27437,
   "inventoryKnown": true,
-  "resourceBytes": 521691160,
+  "resourceBytes": 521658968,
   "resourceBytesKind": "lower-bound",
   "snapshots": 3746,
   "formulas": 1013,
@@ -36,6 +36,6 @@
     "id": "gpu-spatial-analysis.max-p-regions",
     "kernels": 1029
   },
-  "recordBytes": 57288088,
-  "viewModelBytes": 8378686
+  "recordBytes": 57269657,
+  "viewModelBytes": 8372321
 }

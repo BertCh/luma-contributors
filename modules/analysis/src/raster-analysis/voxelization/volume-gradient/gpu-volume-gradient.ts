@@ -334,6 +334,24 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
           device.limits.maxComputeInvocationsPerWorkgroup >= 256,
         'grid padded gradient must meet GPUFiniteDifference3D device limits (256 invocations)'
       );
+      // GPUFiniteDifference3D refuses an oversized chunk only after the scratch is declared.
+      const paddedGradientByteLength =
+        differenceDimensions[0] * differenceDimensions[1] * differenceDimensions[2] * 16;
+      validateGPUStorageBindingByteLength(
+        device,
+        id,
+        'grid padded gradient',
+        paddedGradientByteLength,
+        'use a smaller grid or a device with a larger storage binding'
+      );
+      validateCapacity(
+        id,
+        'grid padded gradient byteLength',
+        paddedGradientByteLength,
+        1,
+        device.limits.maxBufferSize,
+        'device maxBufferSize'
+      );
     }
     // This pass binds only caller views and can preflight before gradient scratch is declared.
     const brickBoundsNode = output.brickBounds

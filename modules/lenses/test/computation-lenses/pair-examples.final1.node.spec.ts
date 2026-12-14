@@ -48,7 +48,11 @@ vi.mock('@luma.gl/graph/api', async importOriginal => ({
     id,
     format,
     length
-  }),
+  })
+}));
+// The examples import the histogram from the primitives entry point of luma.gl 10.0.4.
+vi.mock('@luma.gl/graph/gpu-primitives', async importOriginal => ({
+  ...(await importOriginal<typeof import('@luma.gl/graph/gpu-primitives')>()),
   GPUHistogram: class {
     constructor(props: Record<string, unknown>) {
       probes.histograms.push(props);

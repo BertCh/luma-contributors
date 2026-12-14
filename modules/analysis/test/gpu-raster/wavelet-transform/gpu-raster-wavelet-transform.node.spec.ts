@@ -311,7 +311,7 @@ it('preflights the larger spatial axis before allocating scratch and allows retr
       value: {...limits, maxComputeWorkgroupsPerDimension: 1}
     });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
-      /^test-wavelet requires 2 workgroups, exceeding the 3D dispatch limit of 1/
+      /^test-wavelet requires 2 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
     );
     expect(allocate).not.toHaveBeenCalled();
 

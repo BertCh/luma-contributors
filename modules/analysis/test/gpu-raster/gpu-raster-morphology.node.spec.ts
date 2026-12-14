@@ -498,8 +498,15 @@ function makeRecordingGraph(
     },
     passes,
     transientHandles,
-    addComputePass(pass: GPUCommandGraphComputeNode<void>): void {
-      passes.push(pass);
+    // luma.gl 10.0.4 declares the dispatch through graph.add with named bindings.
+    add(node: {
+      id: string;
+      bindings: {buffer: GraphDataView; usage: 'storage-read' | 'storage-write'}[];
+    }): void {
+      passes.push({
+        id: node.id,
+        resources: node.bindings.map(({buffer, usage}) => ({buffer, usage}))
+      } as unknown as GPUCommandGraphComputeNode<void>);
     },
     createTransientBuffer(descriptor: {
       id: string;

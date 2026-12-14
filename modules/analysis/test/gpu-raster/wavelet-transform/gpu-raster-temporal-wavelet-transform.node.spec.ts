@@ -325,7 +325,7 @@ it('preflights an impossible dispatch and retries with a power of two below a 19
       value: {...limits, maxComputeWorkgroupsPerDimension: 1}
     });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
-      /^raster-temporal-wavelet-transform requires 4 workgroups, exceeding the 3D dispatch limit of 1/
+      /^raster-temporal-wavelet-transform requires 4 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
     );
     expect(allocate).not.toHaveBeenCalled();
 
@@ -505,7 +505,7 @@ it('checks the full inverse staging dispatch before allocating transient storage
     });
     // The 51 pair invocations fit. The full 85-word staging copy needs two workgroups.
     expect(() => contributor.getCommandNodes(graph)).toThrow(
-      /^raster-temporal-wavelet-transform requires 2 workgroups, exceeding the 3D dispatch limit of 1/
+      /^raster-temporal-wavelet-transform requires 2 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
     );
     expect(allocate).not.toHaveBeenCalled();
   } finally {

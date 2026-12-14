@@ -628,7 +628,7 @@ it('preflights the value reduction dispatch before declaring graph resources', (
       value: {...limits, maxComputeWorkgroupsPerDimension: 3}
     });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
-      /^components-validation output.components capacity requires 64 workgroups, exceeding the 3D dispatch limit of 3 per dimension/
+      /^components-validation output.components capacity requires 64 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 3\)/
     );
     Object.defineProperty(device, 'limits', {value: limits});
     expect(contributor.getCommandNodes(graph).some(node => node.id.endsWith('-value-means'))).toBe(

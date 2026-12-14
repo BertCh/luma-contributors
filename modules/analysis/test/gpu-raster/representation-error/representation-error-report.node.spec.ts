@@ -339,7 +339,7 @@ it('preflights dispatch and scratch before declaring the bounded, fixed-stride k
   const dispatchLimit = device.limits.maxComputeWorkgroupsPerDimension;
   device.limits.maxComputeWorkgroupsPerDimension = 5;
   expect(() => contributor.getCommandNodes(graph)).toThrow(
-    /^representation-error-report requires 195 workgroups, exceeding the 3D dispatch limit of 5 per dimension/
+    /^representation-error-report requires 195 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 5\)/
   );
   device.limits.maxComputeWorkgroupsPerDimension = dispatchLimit;
   const byteLimit = device.limits.maxStorageBufferBindingSize;

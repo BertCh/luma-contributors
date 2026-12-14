@@ -1,36 +1,36 @@
 {
-  "lumaVersion": "10.0.0",
+  "lumaVersion": "10.0.4",
   "entryPoints": 13,
-  "sourceFileCount": 4387,
-  "contributorClassCount": 887,
-  "importStatementCount": 3382,
+  "sourceFileCount": 4680,
+  "contributorClassCount": 966,
+  "importStatementCount": 4034,
   "imports": [
     {
-      "specifier": "@luma.gl/graph/gpu-core",
-      "count": 2400
+      "specifier": "@luma.gl/graph/api",
+      "count": 2472
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-primitives",
+      "count": 546
     },
     {
       "specifier": "@luma.gl/graph/gpu-raster",
-      "count": 520
+      "count": 546
     },
     {
-      "specifier": "@luma.gl/core",
-      "count": 276
+      "specifier": "@luma.gl/core/api",
+      "count": 306
     },
     {
       "specifier": "@luma.gl/shaders",
-      "count": 58
+      "count": 60
     },
     {
-      "specifier": "@luma.gl/graph",
-      "count": 36
+      "specifier": "@luma.gl/graph/gpu-geospatial",
+      "count": 26
     },
     {
-      "specifier": "@luma.gl/graph/gpu-data",
-      "count": 24
-    },
-    {
-      "specifier": "@luma.gl/graph/geospatial",
+      "specifier": "@luma.gl/graph/gpu-spatial-index",
       "count": 15
     },
     {
@@ -43,6 +43,10 @@
     },
     {
       "specifier": "@luma.gl/graph/gpu-vector-search",
+      "count": 9
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-scene",
       "count": 8
     },
     {
@@ -58,10 +62,6 @@
       "count": 3
     },
     {
-      "specifier": "@luma.gl/core/dynamic",
-      "count": 2
-    },
-    {
       "specifier": "@luma.gl/graph/gpu-physics",
       "count": 2
     },
@@ -74,22 +74,34 @@
       "count": 1
     },
     {
+      "specifier": "@luma.gl/graph/api/diagnostics",
+      "count": 1
+    },
+    {
+      "specifier": "@luma.gl/graph/arrow/adapters",
+      "count": 1
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-dataframe",
+      "count": 1
+    },
+    {
       "specifier": "@luma.gl/graph/gpu-dggs",
       "count": 1
     },
     {
-      "specifier": "@luma.gl/graph/gpu-graph",
+      "specifier": "@luma.gl/graph/gpu-sfm",
       "count": 1
     },
     {
-      "specifier": "@luma.gl/graph/gpu-tables",
+      "specifier": "@luma.gl/graph/gpu-volume",
       "count": 1
     }
   ],
   "workarounds": {
     "dropped": 4,
-    "workaround": 36,
-    "accepted regression": 5,
+    "workaround": 27,
+    "accepted regression": 3,
     "obsolete": 0,
     "unmeasured": 1
   }

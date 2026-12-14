@@ -322,7 +322,8 @@ it('rejects distinct imports of one native writable buffer before reserving reci
           output: {compositionOnly: independentComposition, spatialOnly}
         })
     ).toThrow(
-      /^segregation-counterfactual outputs must not share buffers with inputs: spatialOnly conflicts with baseline$/
+      // The shared dispatch check compares native allocations and reports this alias first.
+      /^segregation-counterfactual read\.baseline chunk 0 and write\.spatialOnly chunk 0 aligned binding byte ranges must not overlap$/
     );
     const state = graph as unknown as {buffers: Map<string, unknown>; nodes: unknown[]};
     const before = [...state.buffers.keys()];

@@ -118,7 +118,8 @@ it('encodes once per preview build and decodes point edits using source pixel in
     const values = {'configuration.imageSize': 32, 'points.labels': 1};
     expect(specification.rebuildOn).toEqual(['configuration.imageSize']);
     const build = specification.build(builder, inputs, values);
-    expect(decoderAdd).toHaveBeenCalledTimes(1);
+    // luma.gl 10.0.4 expands a producer through graph.add, so count the top-level producer only.
+    expect(decoderAdd.mock.calls.filter(([entry]) => 'getCommandNodes' in entry)).toHaveLength(1);
     expect(compile).toHaveBeenCalledTimes(1);
     const encoderGraph = compile.mock.contexts[0];
     expect(encoderGraph).not.toBe(graph);

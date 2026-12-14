@@ -276,7 +276,7 @@ it.each([
   [
     'dispatch capacity',
     {maxComputeWorkgroupsPerDimension: 1},
-    /^kriging-mutual-information requires 2 workgroups, exceeding the 3D dispatch limit of 1 per dimension/
+    /^kriging-mutual-information requires 2 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
   ]
 ] as const)('refuses insufficient %s before registering graph resources', (_, patch, message) => {
   const context = createKernelAuditContext(CONTRIBUTOR_ID);

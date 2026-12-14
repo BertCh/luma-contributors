@@ -154,16 +154,16 @@ for (const model of ['poisson', 'bernoulli', 'space-time-permutation'] as const)
         const digest = createHash('sha256').update(JSON.stringify(contract)).digest('hex');
         const expected = {
           poisson: [
-            '17045ac97766b9020bd54650ddd302c9fdc3f06bff310709dc5cbe8d75ad9ff1',
-            '17045ac97766b9020bd54650ddd302c9fdc3f06bff310709dc5cbe8d75ad9ff1'
+            '98f750c39951b2751cfaa234191e1201077dd08a8a998a4e8e4b9f20a0b696ca',
+            '98f750c39951b2751cfaa234191e1201077dd08a8a998a4e8e4b9f20a0b696ca'
           ],
           bernoulli: [
-            'f1aef22c69d1ecf8b43f416c5d4f7303b7b728ce3bc1aaaa612057aef4061bb0',
-            '231dfe667298808be078c973f0e44ad6da9ce265aa7dab3a7d335fe043c49737'
+            '04d9127b0244c89805013e88ccc0e9f93ad87f55cde74ab8333788d4b36bb338',
+            'a07acf12bb272c3fa2d303e0d0cd8765d78f9a10bf223a189323176ec12e9383'
           ],
           'space-time-permutation': [
-            'd4f84fdd4a2a42d6b05acde919e16bf4e85306a2b7907ee6190a977e4203aeaa',
-            'c2fa20e47855b35a88b353ed3d9b2f4eb719110823173fffa56e2081bbf55a9f'
+            '6110dacb505cb69cf17a8f99993e97e4285c6680d277848cae7e5462b1b34c91',
+            'd45584416402f09d0bb2b1c36d544e8461fff46e2aefede7f76e9fe85954932f'
           ]
         };
         expect(digest).toBe(expected[model][Number(parallelDraws)]);

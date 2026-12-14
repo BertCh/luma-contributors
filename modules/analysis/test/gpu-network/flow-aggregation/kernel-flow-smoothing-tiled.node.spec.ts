@@ -94,7 +94,7 @@ it.each([
   [
     'maxComputeWorkgroupsPerDimension',
     9,
-    'kernel-flow-smoothing requires 4105 workgroups, exceeding the 3D dispatch limit of 9'
+    'kernel-flow-smoothing requires 4105 workgroups, exceeding the 3D dispatch limit (maxComputeWorkgroupsPerDimension 9)'
   ],
   [
     'maxStorageBufferBindingSize',

@@ -55,12 +55,16 @@ it('rejects active native aliases at encoding and accepts a physically separate 
     expect
       .soft(() => validateRegressionOutputDispatches('test', {first, overlapping}, []))
       .not.toThrow();
-    expect.soft(() => validateSpatialOutputViews('test', {}, [[first, unaligned]])).not.toThrow();
+    // One dispatch compares native allocations, including a dormant view encoding never binds.
+    const alignedOverlap = /aligned binding byte ranges must not overlap/;
+    expect
+      .soft(() => validateSpatialOutputViews('test', {}, [[first, unaligned]]))
+      .toThrow(alignedOverlap);
     expect
       .soft(() =>
         validateRegressionOutputDispatches('test', {first, unaligned}, [['first', 'unaligned']])
       )
-      .not.toThrow();
+      .toThrow(alignedOverlap);
     expect
       .soft(() => validateSpatialOutputViews('test', {}, [{read: [first], write: [aligned]}]))
       .not.toThrow();

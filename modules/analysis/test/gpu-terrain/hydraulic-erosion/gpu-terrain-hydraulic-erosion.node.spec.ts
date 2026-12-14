@@ -510,7 +510,7 @@ it('refuses an unsupported storage count or dispatch before reserving graph reso
       value: {...originalLimits, maxComputeWorkgroupsPerDimension: 1}
     });
     expect(() => contributor.getCommandNodes(context.graph)).toThrow(
-      /exceeding the 3D dispatch limit of 1/
+      /exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
     );
     expect(getAuditResourceCounts(context)).toEqual(before);
     Object.defineProperty(context.device, 'limits', {value: originalLimits});

@@ -288,7 +288,9 @@ it('preserves component dispatch IDs and reports upstream workload only for Hodg
             expect(node.condition).toBeUndefined();
           }
           if (id === heat.id && suffix.startsWith('components-')) {
-            expect(node.commandCount).toBe(0);
+            // Heat keeps the published primitive's own report: luma.gl 10.0.4 counts the
+            // command and its workgroups and leaves the invocation count unset.
+            expect(node.commandCount).toBe(1);
             expect(node.maximumInvocationCount).toBe(0);
           }
         }

@@ -402,7 +402,7 @@ it('declares bounded graph passes in dependency order and returns borrowed outpu
       'skeleton-publish-network-status',
       'csr-orient-edges',
       'csr-gather',
-      'csr-convert-offsets-0-0',
+      'csr-convert',
       'pad-line-offsets',
       'publish-status',
       'publish-capacity-status',

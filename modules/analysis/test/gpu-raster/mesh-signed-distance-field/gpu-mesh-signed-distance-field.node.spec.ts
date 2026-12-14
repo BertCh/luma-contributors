@@ -620,7 +620,8 @@ it.each([
   {
     limits: {maxComputeWorkgroupsPerDimension: 1},
     cellCount: 257,
-    message: /^mesh-test requires 2 workgroups, exceeding the 3D dispatch limit of 1/
+    message:
+      /^mesh-test requires 2 workgroups, exceeding the 3D dispatch limit \(maxComputeWorkgroupsPerDimension 1\)/
   },
   {
     limits: {maxComputeWorkgroupSizeX: 128},

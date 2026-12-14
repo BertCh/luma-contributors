@@ -16,7 +16,12 @@ it('B1 constructs all four overflow kernels without malformed exponent literals'
   try {
     expect(fixture.bounds).toMatchObject({format: 'float32x4', length: 1});
     const sources = getGPUCommandNodeKernelSources(fixture.nodes);
-    expect(sources.filter(({source}) => source.includes('fn getCoordinate('))).toHaveLength(4);
+    // The two published builders carry luma.gl's helper. The two analysis readers carry the
+    // analysis-owned rectangular grid helper, because the upstream WGSL is not a public export.
+    expect(sources.filter(({source}) => source.includes('fn getCoordinate('))).toHaveLength(2);
+    expect(
+      sources.filter(({source}) => source.includes('fn getRectangularGridCoordinate('))
+    ).toHaveLength(2);
     for (const {source} of sources) {
       expect(source).not.toMatch(/\d[eE][+-]?\d+\.\d/);
     }

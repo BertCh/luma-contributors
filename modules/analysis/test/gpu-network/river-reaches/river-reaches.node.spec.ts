@@ -472,15 +472,15 @@ it('captures nested ports and declares bounded primitive passes on both sort pat
       if (reachCapacity === 0) {
         expect(identifiers).toContain('test-reaches-clear-offsets');
       } else {
-        expect(identifiers).toContain('test-reaches-csr-offsets-0-0');
-        const privateOffsets = bufferUses('csr-offsets-0-0').find(
+        expect(identifiers).toContain('test-reaches-csr');
+        const privateOffsets = bufferUses('csr').find(
           use => 'length' in use && use.buffer.id === 'test-reaches-internal-csr-offsets'
         );
         expect(privateOffsets).toMatchObject({length: offsets.length + 1});
         expect(bufferUses('publish-offsets')).toContain(privateOffsets);
         expect(bufferUses('publish-offsets')).toContain(offsets);
         expect(identifiers.indexOf('test-reaches-gather-slope')).toBeGreaterThan(
-          identifiers.indexOf('test-reaches-csr-offsets-0-0')
+          identifiers.indexOf('test-reaches-csr')
         );
       }
       if (reachCapacity === 5) {

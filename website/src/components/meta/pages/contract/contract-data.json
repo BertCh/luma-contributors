@@ -7,8 +7,8 @@
   },
   {
    "id": "multiple-classes",
-   "files": 7,
-   "findings": 15
+   "files": 8,
+   "findings": 17
   },
   {
    "id": "root-file",
@@ -17,11 +17,11 @@
   },
   {
    "id": "single-invocation-data-loop",
-   "files": 41,
-   "findings": 55
+   "files": 34,
+   "findings": 46
   }
  ],
- "totalFindings": 92,
+ "totalFindings": 85,
  "ports": [
   {
    "name": "candidateOverflow",

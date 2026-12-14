@@ -136,12 +136,12 @@ function getDigest(nodes: readonly GPUCommandNode[], legacySampleVariancePin = f
 // existing step, curvature, tangent ranking and final angle expressions into shared functions.
 // The derivation changes only those WGSL fragments.
 const EXPECTED: Record<string, string> = {
-  'march-float32': 'b33ba5c27e1ec27e3dc474b6031d7dffe142aa689689694d308e048367ffceca',
-  'sweep-unorm16': '28b4e205b8434a5155bf1529d5816680d69fcbb30d1521af82fb3f7ef51a4f8c',
-  'zonal-sorted': '48cadc91738d99a644d68b5692a1b5fab2c5c5498d5f06f1cef2f1c5f55f396e',
-  'zonal-atomic': '51558cacae29a0b3e981dcf84bc19340ad9599eadeae43361370a898474e6e30',
-  'zonal-geographic': '782b9b6327303741b15e8bd73e07c4bd1662df780b96f4775fea178b3e1f7eda',
-  'zonal-dictionary': 'e2da2061272707cc2c3655c94606cc1d3aebfeab30128fb766c04b861636fdb9'
+  'march-float32': '712db08168187e3e8e5a2b24048ddc5421fddeafa92e5bee81aea8f08b9fbbae',
+  'sweep-unorm16': '343f8de191dc790f9e55ec83c8c4fe26ba60b4eebb628ba9f7022fc310dcd593',
+  'zonal-sorted': '23af1554cc928cd9804af2449d5be5058ae0d70a3981aae0202ac38e2feade9a',
+  'zonal-atomic': '4f4306eba0271b6394c51aaee8fdb9b9985b1e3199bf4a33f210b4e3ac734f30',
+  'zonal-geographic': '12e641204d16d1c3c3a4b5a18af69536e67297308a2c4a8c288146748908e0d6',
+  'zonal-dictionary': 'cde4cccbd91c478b47fff5d91e7fc224124153486d704cc8c15665561287872a'
 };
 for (const route of [
   'march-float32',

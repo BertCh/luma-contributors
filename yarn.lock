@@ -6170,6 +6170,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"long@npm:^3.2.0":
+  version: 3.2.0
+  resolution: "long@npm:3.2.0"
+  checksum: 10c0/03884ad097403bda356228899c8397d7e4e2cd26489983034faa8e52ab9f18df4539de548571ad2f574ecf78454fc377bbcd2ba8ba76d567bf973345aefcbdb2
+  languageName: node
+  linkType: hard
+
 "longest-streak@npm:^3.0.0":
   version: 3.1.0
   resolution: "longest-streak@npm:3.1.0"
@@ -6385,6 +6392,7 @@ __metadata:
     parquet-wasm: "npm:0.7.2"
     playwright: "npm:1.62.1"
     probe.gl: "npm:^5.0.0"
+    s2-geometry: "npm:^1.2.10"
     semver: "npm:^7.8.5"
     ts-patch: "npm:4.0.1"
     typescript: "npm:6.0.3"
@@ -8527,6 +8535,15 @@ __metadata:
   version: 4.0.6
   resolution: "run-async@npm:4.0.6"
   checksum: 10c0/3e512c689d356238a06a59839deddeb09aec23bc66f780fe970fcf12b64bfc00c6880e9530ea22b8cf88a927145561f5a43343d8be87166e849ec0daaa3d4cf4
+  languageName: node
+  linkType: hard
+
+"s2-geometry@npm:^1.2.10":
+  version: 1.2.10
+  resolution: "s2-geometry@npm:1.2.10"
+  dependencies:
+    long: "npm:^3.2.0"
+  checksum: 10c0/4cc50d9ee56a15731d8952755ef30f22c5139158c77b4ee0d015fc3676049ffc632d7e6fd489aeeabb04b8ded59d1577b8a270b0317f675a31b70adfecd9e9df
   languageName: node
   linkType: hard
 

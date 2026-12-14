@@ -60,7 +60,10 @@ it('selects the middle row at extreme scale and preserves ordinary medoid cost w
     const groupMagnitudes = getBinding(cost, 'group-medoid-group-magnitudes');
     const magnitudes = getBinding(magnitude, 'group-sorted-magnitudes');
     const costs = getBinding(cost, 'group-medoid-costs');
-    expect(getBinding(magnitude, 'group-medoid-group-magnitudes')).toBe(groupMagnitudes);
+    // The segment reduction binds its own view of the scratch; the storage is what is shared.
+    const reducedMagnitudes = getBinding(magnitude, 'group-medoid-group-magnitudes');
+    expect(reducedMagnitudes.buffer).toBe(groupMagnitudes.buffer);
+    expect(reducedMagnitudes).toStrictEqual(groupMagnitudes);
     // Feed stable sort and segment-offset results. The max tree cannot run in the barrier-free
     // interpreter, so compute its exact maximum from the production gather output.
     memory.write(indices, Uint32Array.of(0, 1, 2, 3, 4));
