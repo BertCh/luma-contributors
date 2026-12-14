@@ -20,7 +20,7 @@ import {
   GPUCommandGraph,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {GPUBufferSelection} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../graph-buffers';
 import {GraphSwap} from '../graph-swap';

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTerrainDerivativesParameterValues,
   getGPUTerrainVectorRuggednessParameterValues,
@@ -13,7 +13,7 @@ import {
   GPUTerrainRuggedness,
   GPUTerrainVectorRuggedness
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {ALPS} from '../../cartography/gazetteer';
 import type {MapAnnotation} from '../../cartography/types';
 import {importGraphBuffer} from '../../engine/graph-buffers';

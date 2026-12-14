@@ -3,19 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
-  addNetworkDisruptionRecipe,
+  gpuNetworkDisruptionRecipe,
   GPUNetworkStructure,
   GPUNetworkSubgraphFilter,
   GPU_NETWORK_ACCESSIBILITY_PARAMETER_LENGTH,
   getGPUNetworkAccessibilityParameterValues
 } from '@luma-contributors/analysis/gpu-network';
-import {
-  GPUCommandGraph,
-  GPUElementwise,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUElementwise} from '@luma.gl/graph/gpu-primitives';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {SpatialAnalysisResources} from '../../engine/resources';
@@ -152,7 +149,7 @@ export async function createRailResilience(
       output: {strongComponents: view(componentLabelsBuffer, 'uint32', nodeCount)}
     })
   );
-  const result = addNetworkDisruptionRecipe(graph, {
+  graph.add(gpuNetworkDisruptionRecipe, {
     id: 'rail-disruption',
     rowCount: 1,
     search: {
@@ -181,6 +178,7 @@ export async function createRailResilience(
       accessibilityDifferences: view(accessibilityDifferencesBuffer, 'float32', 1)
     }
   });
+  const result = graph.getContribution('rail-disruption', gpuNetworkDisruptionRecipe);
   graph.add(
     new GPUElementwise({
       id: 'publish-baseline-convergence',

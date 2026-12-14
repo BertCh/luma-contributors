@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
   type GPUCommandGraphExecution
-} from '@luma.gl/graph/gpu-core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+} from '@luma.gl/graph/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {
   GPUGraphAlgorithmsData,
   GPUGraphAlgorithmsCoreNumber,
@@ -105,7 +105,7 @@ export class GraphVectorFactory {
       buffer,
       format: 'uint32',
       length: values.length,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     });
     const vector = new GPUVector<'uint32'>({
       type: 'data',

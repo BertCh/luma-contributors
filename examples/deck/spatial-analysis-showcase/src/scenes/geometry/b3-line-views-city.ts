@@ -4,7 +4,7 @@
 
 import {type LocalMetricProjection} from '../../engine/projection';
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPULineChunkParameterValues,
   getGPULineLocateParameterValues,
@@ -17,7 +17,7 @@ import {
   GPU_LINE_LOCATE_PARAMETER_LENGTH,
   GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {GraphSwap} from '../../engine/graph-swap';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import {formatCount, SpatialAnalysisResources} from '../../engine/resources';

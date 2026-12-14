@@ -496,7 +496,7 @@ export default defineScene<HarborPlaybackOptions>({
   snippet: state => {
     const stopSpeed = ((state.stopSpeedKnots * 1852) / 3600).toFixed(2);
     const resampled = state.focus === 'transit' || state.showRoutes;
-    return `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    return `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryPlayhead, GPUTrajectoryMetrics, GPUTrajectoryResample,
   getGPUTrajectoryPlayheadParameterValues, getGPUTrajectoryMetricsParameterValues

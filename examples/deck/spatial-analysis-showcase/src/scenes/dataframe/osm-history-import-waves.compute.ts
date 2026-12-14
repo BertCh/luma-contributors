@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   and,
   column,
@@ -16,13 +16,9 @@ import {
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
   GPUTimeWindowFilter
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUTable} from '@luma.gl/graph/gpu-tables';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUTable} from '@luma.gl/graph/api';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import {createPlaybackClock} from '../../engine/playback';
 import {formatCount, SpatialAnalysisResources} from '../../engine/resources';
@@ -126,7 +122,7 @@ export async function createOsmImportWaves(
       type: 'data',
       name,
       format,
-      data: [new GPUData<Format>({buffer, format, length: count, ownsBuffer: false})],
+      data: [new GPUData<Format>({buffer, format, length: count, bufferOwnership: 'borrow'})],
       ownsData: false
     });
   const frame = new GPUDataFrame<FrameSchema>({
@@ -140,9 +136,11 @@ export async function createOsmImportWaves(
     ownership: 'borrowed'
   });
   const monthlyQuery = frame
+    .query()
     .histogram('day', {edges: Array.from(history.monthEdges)})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'osm-waves-monthly'}));
   const windowQuery = frame
+    .query()
     .filter(
       and(
         column('day').greaterThanOrEqual(parameter('from', 0)),

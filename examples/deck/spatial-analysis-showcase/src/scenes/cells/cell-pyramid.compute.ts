@@ -14,7 +14,7 @@
  *   A resolution is a kernel constant, so each choice is its own small graph, compiled on first use.
  * - Class view: the roll-up table becomes a value column and a mask (`addShowcaseCellTableColumnsNode`
  *   adapter), `GPUClassBreaks` classifies it and `GPUColorScale` colors it, all on the GPU.
- * - Compare view: `addPeriodComparisonRecipe` aggregates two periods (two masks over the same observation
+ * - Compare view: `gpuPeriodComparisonRecipe` aggregates two periods (two masks over the same observation
  *   rows), outer-joins them with `GPUCellTableCompare` into delta, ratio, percent change and a
  *   z-score, then classifies the delta around zero. The layer draws either the classes or any
  *   compared column.
@@ -22,13 +22,13 @@
 
 import type {Layer} from '@deck.gl/core';
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   DrawCommandBuffer,
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   getGPUClassBreaksParameterLength,
   getGPUClassBreaksParameterValues,
@@ -39,7 +39,7 @@ import {
   type GPUClassBreaksMethod
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
-  addPeriodComparisonRecipe,
+  gpuPeriodComparisonRecipe,
   GPUCellLevelSelection,
   GPUCellPyramid,
   GPUCellRollup,
@@ -715,7 +715,7 @@ export async function createCellPyramid(
       const valueView = sum
         ? importGraphBuffer(graph, 'values', researchGradeBuffer, 'float32', pointCount)
         : undefined;
-      addPeriodComparisonRecipe(graph, {
+      graph.add(gpuPeriodComparisonRecipe, {
         id: 'period',
         family: 'quadbin',
         resolution,

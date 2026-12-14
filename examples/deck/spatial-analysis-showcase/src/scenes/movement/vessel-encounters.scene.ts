@@ -311,9 +311,9 @@ export default defineScene<VesselEncountersOptions>({
     }
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addClockEncounters, GPUTrackSimilarity, GPUTrajectoryResample,
+  gpuClockEncounters, GPUTrackSimilarity, GPUTrajectoryResample,
   getGPUTrajectoryClockParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -326,7 +326,8 @@ routeGraph.add(new GPUTrajectoryResample({
 
 const graph = new GPUCommandGraph(device, {id: 'encounters'});
 const pairs = {ids, status: {count, overflow}, partners, firstBuckets, minimumDistances, bucketCounts};
-addClockEncounters(graph, {
+graph.add(gpuClockEncounters, {
+  id: 'clock-encounters',
   spatialContext: vessels.spatialContext,
   positions: maskedPositions, timestamps, trackOffsets, // fixes of vessels slower than ${state.minSpeedKnots} kn set to NaN by a kernel
   clock: clock.importToGraph(graph), bucketCount: 720,  // shared instants start + k * step
@@ -349,7 +350,7 @@ clock.write(getGPUTrajectoryClockParameterValues({start: ${state.clockStartHour 
 compiled.encode(commandEncoder, {parameters: undefined});`,
 
   about: {
-    what: '`addClockEncounters` evaluates every vessel at the same instants (a `GPUTrajectoryResample` with a shared clock; a vessel is absent outside its own time span) and `GPUTrajectoryEncounters` indexes those samples in a space-and-time grid to list the pairs within a distance of each other in the same bucket. `GPUTrackSimilarity` then scores each pair of whole routes with the discrete Hausdorff and Frechet distances.',
+    what: '`gpuClockEncounters` evaluates every vessel at the same instants (a `GPUTrajectoryResample` with a shared clock; a vessel is absent outside its own time span) and `GPUTrajectoryEncounters` indexes those samples in a space-and-time grid to list the pairs within a distance of each other in the same bucket. `GPUTrackSimilarity` then scores each pair of whole routes with the discrete Hausdorff and Frechet distances.',
     why: 'Meetings are where risk and interaction happen: collision avoidance, tugs and tows rendezvous, ferries sharing a lane, escorts. Knowing *whether the two vessels were on the same route* separates convoys and escorts (alike routes) from vessels that merely crossed paths.',
     howToRead:
       'Colored lines join vessels that are within the distance at the chosen time. A purple connector joins vessels whose whole-day routes nearly coincide; a yellow one joins vessels from very different routes. The white line is the selected vessel; with tracks colored by route distance, the lanes shared with it glow purple.'
@@ -376,7 +377,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative: 'A space-time lattice bins vessels at the same minute.',
       optionsMode: 'fresh',
       title: 'Everyone on one clock',
-      body: 'Vessels report at different instants, so they cannot be compared directly. **`addClockEncounters`** first resamples every track onto **one shared clock** (`GPUTrajectoryResample` in clock mode): bucket *k* is the instant *start + k x step*, and a vessel is *absent* (NaN) outside its own track time. Then **`GPUTrajectoryEncounters`** looks for pairs in the same bucket.\n\nThe dashed lattice on the map is the actual **3 × 3 neighbourhood** searched for one returned pair: only samples in the same bucket and neighbouring 400 m cells are tested. The clock is a parameter buffer. Set the **Clock step** to 60 s and **Clock starts at** to 12:00 UTC: twice the time resolution, covering the afternoon and evening. A shorter step misses fewer passes between buckets, which matters because a vessel at 12 knots travels 370 m in a minute.',
+      body: 'Vessels report at different instants, so they cannot be compared directly. **`gpuClockEncounters`** first resamples every track onto **one shared clock** (`GPUTrajectoryResample` in clock mode): bucket *k* is the instant *start + k x step*, and a vessel is *absent* (NaN) outside its own track time. Then **`GPUTrajectoryEncounters`** looks for pairs in the same bucket.\n\nThe dashed lattice on the map is the actual **3 × 3 neighbourhood** searched for one returned pair: only samples in the same bucket and neighbouring 400 m cells are tested. The clock is a parameter buffer. Set the **Clock step** to 60 s and **Clock starts at** to 12:00 UTC: twice the time resolution, covering the afternoon and evening. A shorter step misses fewer passes between buckets, which matters because a vessel at 12 knots travels 370 m in a minute.',
       options: {clockStepSeconds: 60, clockStartHour: 12},
       highlight: {readout: 'clock'},
       controls: ['clockStepSeconds', 'clockStartHour'],

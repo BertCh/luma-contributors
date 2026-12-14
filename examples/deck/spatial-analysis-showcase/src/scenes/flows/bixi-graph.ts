@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {Buffer, type Device} from '@luma.gl/core/api';
+import {GPUData, GPUVector} from '@luma.gl/graph/api';
 import type {GPUGraphAlgorithmsAdjacency} from '@luma.gl/graph/gpu-graph-algorithms';
 import type {BixiFlows} from './bixi-data';
 
@@ -61,7 +61,12 @@ export class BixiGraphVectors {
       usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
     });
     this.buffers.push(buffer);
-    const data = new GPUData<Format>({buffer, format, length: values.length, ownsBuffer: false});
+    const data = new GPUData<Format>({
+      buffer,
+      format,
+      length: values.length,
+      bufferOwnership: 'borrow'
+    });
     const vector = new GPUVector<Format>({
       type: 'data',
       name,

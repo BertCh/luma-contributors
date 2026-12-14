@@ -17,7 +17,7 @@ import {
   GPUTimeWindowFilter
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUGeometryMeasures} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {createPlaybackClock} from '../../engine/playback';

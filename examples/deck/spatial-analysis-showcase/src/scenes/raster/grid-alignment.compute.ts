@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
-import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterRegistration,
   GPURasterReprojection

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   getGPUEdgeBundlingParameterValues,
   GPUEdgeBundling
@@ -13,7 +13,7 @@ import {
   GPUGreatCircleArcs,
   GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUGraphAlgorithmsForceLayout,
   GPUGraphAlgorithmsSpatialForceLayout

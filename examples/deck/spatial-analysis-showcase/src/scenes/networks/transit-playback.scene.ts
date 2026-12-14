@@ -271,7 +271,7 @@ export default defineScene<TransitPlaybackOptions>({
       : [])
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTrajectoryPlayhead, getGPUTrajectoryPlayheadParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUTimeWindowFilter, getGPUTimeWindowFilterParameterValues

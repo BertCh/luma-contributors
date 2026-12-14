@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
-  addRasterResistanceConnectivityRecipe,
+  gpuRasterResistanceConnectivityRecipe,
   getGPUBrownianBridgeUtilizationParameterValues,
   getRasterResistanceConnectivityParameterValues,
   GPUBrownianBridgeUtilization
@@ -93,7 +93,7 @@ async function runRasterCircuit(device: Device, density: Float32Array, barrier: 
     const vertexCurrents = resources.createBuffer('cell-currents', 4 * WILDLIFE_CELL_COUNT);
     const diagnostics = resources.createBuffer('diagnostics', 16);
     const solverStatus = resources.createBuffer('solve-status', 16);
-    addRasterResistanceConnectivityRecipe(graph, {
+    graph.add(gpuRasterResistanceConnectivityRecipe, {
       id,
       grid: WILDLIFE_GRID,
       resistance: {

@@ -373,7 +373,7 @@ export default defineScene<HealthRegressionOptions>({
   snippet: state => {
     const knn = state.weights.startsWith('knn');
     return `import {
-  addSpatialRegressionRecipe, GPUContiguityWeights, GPUSpatialWeightsTransform,
+  gpuSpatialRegressionRecipe, GPUContiguityWeights, GPUSpatialWeightsTransform,
   GPUSpatialTwoStageLeastSquares, GPUSpatialErrorGM
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -386,15 +386,19 @@ graph.add(new GPUSpatialWeightsTransform({spatialContext: projection.spatialCont
 }
 
 // 2. OLS + LM diagnostics + residual local Moran, one recipe
-const regression = addSpatialRegressionRecipe(graph, {
+graph.add(gpuSpatialRegressionRecipe, {
+  id: 'spatial-regression',
   predictors, response, predictorCount: ${state.model === 'income' ? 1 : state.model === 'economic' ? 4 : 8},
   weights, settings: {significanceLevel: ${state.significance}},   // result.setSettings repacks it per frame
   parameters: moranParameters,         // GPUParameterBuffer the recipe fills from settings
   olsParameters: ridgeParameters,      // [lambda]: a per-frame buffer write
-  ols: {coefficients, standardErrors, tStatistics, summary, status: {code: olsStatus}, residuals, fitted},
-  diagnostics: {tests, summary, status: {code: diagnosticsStatus}},
-  residualMoran: {zScores, localI, quadrants, pValues}
+  output: {
+    ols: {coefficients, standardErrors, tStatistics, summary, status: {code: olsStatus}, residuals, fitted},
+    diagnostics: {tests, summary: diagnosticsSummary, status: {code: diagnosticsStatus}},
+    residualMoran: {zScores, localI, quadrants, pValues}
+  }
 });
+const regression = graph.getContribution('spatial-regression', gpuSpatialRegressionRecipe);
 
 // 3. The two alternatives the diagnostics choose between
 lagGraph.add(new GPUSpatialTwoStageLeastSquares({
@@ -454,7 +458,7 @@ errorGraph.add(new GPUSpatialErrorGM({weights, predictors, response, predictorCo
       headline: 'Local residual patterns require a multiple-testing caveat',
       textAlternative:
         'Red and blue tract groups mark high-high and low-low economic-model residual patterns passing uncorrected analytic local tests.',
-      body: 'Ordinary least squares assumes independent errors. **`GPUSpatialRegressionDiagnostics`** tests that against the spatial weights: **LM-lag** (does a neighbour’s outcome matter?), **LM-error** (are the errors correlated?), their **robust** versions and **Moran’s I** of the residuals. The matching spreg tests are `LMtests` and `MoranRes`.\n\n**Map** now shows *OLS residual clusters (local Moran)*: exploratory **clusters** of OLS residuals from a local Moran run inside the same graph by **`addSpatialRegressionRecipe`**: red clusters are places the model under-predicts, blue clusters where it over-predicts. These are analytic local Moran tests at **{{localInference}}**, without multiple-testing correction across tracts; false positives are expected. The **Moran’s I** readout is a separate global residual test and does not establish significance of individual mapped clusters.',
+      body: 'Ordinary least squares assumes independent errors. **`GPUSpatialRegressionDiagnostics`** tests that against the spatial weights: **LM-lag** (does a neighbour’s outcome matter?), **LM-error** (are the errors correlated?), their **robust** versions and **Moran’s I** of the residuals. The matching spreg tests are `LMtests` and `MoranRes`.\n\n**Map** now shows *OLS residual clusters (local Moran)*: exploratory **clusters** of OLS residuals from a local Moran run inside the same graph by **`gpuSpatialRegressionRecipe`**: red clusters are places the model under-predicts, blue clusters where it over-predicts. These are analytic local Moran tests at **{{localInference}}**, without multiple-testing correction across tracts; false positives are expected. The **Moran’s I** readout is a separate global residual test and does not establish significance of individual mapped clusters.',
       options: {model: 'economic', ridge: -2, map: 'clusters'},
       controls: ['weights', 'significance', 'map'],
       readouts: ['localInference', 'moran', 'lmLag', 'lmError']

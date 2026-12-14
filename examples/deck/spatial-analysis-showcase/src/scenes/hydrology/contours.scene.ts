@@ -434,7 +434,7 @@ export default defineScene<ContoursOptions>({
     }
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUIsolines, GPUIsobands, GPUIsobandRings, getGPUIsolinesParameterValues,
   getGPUIsobandsParameterValues

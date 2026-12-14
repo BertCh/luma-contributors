@@ -17,7 +17,7 @@ import {
 } from '../../engine/analysis-frame';
 import {type Layer} from '@deck.gl/core';
 import {HURRICANE_CLASS} from '../../cartography/hue-registry';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUDistanceField,
   GPU_DISTANCE_FIELD_PARAMETER_LENGTH,
@@ -25,7 +25,7 @@ import {
   getGPUDistanceFieldParameterValues,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {
   SpatialAnalysisPointLayer,

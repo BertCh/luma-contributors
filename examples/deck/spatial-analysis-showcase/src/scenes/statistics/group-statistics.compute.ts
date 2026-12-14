@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {GPUGroupStatistics, GPUKeyLookup} from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassCounts, getClassIndex} from '../../cartography/breaks';
 import {getClassTableLayerProps} from '../../cartography/class-table';
 import {NO_DATA_COLOR} from '../../cartography/hue-registry';

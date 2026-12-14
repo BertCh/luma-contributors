@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addRasterZonalDistributionRecipe,
-  addRegionalRasterChangeRecipe,
+  gpuRasterZonalDistributionRecipe,
+  gpuRegionalRasterChangeRecipe,
   type GPURasterZonalDistributionRecipeProps,
   type GPURegionalRasterChangeRecipeProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -28,7 +28,9 @@ export function addDixieRasterZonalDistribution(
   graph: GPUCommandGraph<void>,
   props: GPURasterZonalDistributionRecipeProps
 ) {
-  return addRasterZonalDistributionRecipe(graph, props);
+  const id = props.id ?? 'raster-zonal-distribution-recipe';
+  graph.add(gpuRasterZonalDistributionRecipe, {...props, id});
+  return graph.getContribution(id, gpuRasterZonalDistributionRecipe);
 }
 
 /** Two-date common-support quadrant summary with exact projected cell areas. */
@@ -36,7 +38,9 @@ export function addDixieRegionalChange(
   graph: GPUCommandGraph<void>,
   props: GPURegionalRasterChangeRecipeProps
 ) {
-  return addRegionalRasterChangeRecipe(graph, props);
+  const id = props.id ?? 'regional-raster-change-recipe';
+  graph.add(gpuRegionalRasterChangeRecipe, {...props, id});
+  return graph.getContribution(id, gpuRegionalRasterChangeRecipe);
 }
 
 /** One graph with calibrated whole-cell distributions for both dates and paired change support. */

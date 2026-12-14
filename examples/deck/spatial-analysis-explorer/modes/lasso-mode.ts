@@ -13,14 +13,14 @@
 
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer, Viewport} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
-  GPUGridIndex,
   type CompiledGPUCommandGraph,
-  type GPUGridIndexView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   getGPURegionStatisticsSummaryLength,
   GPUPickRegionMask,
@@ -309,7 +309,10 @@ export const lassoMode: SpatialAnalysisModeDefinition = {
       return set;
     }
 
-    function importGridIndexView(graph: GPUCommandGraph<void>, set: PointSet): GPUGridIndexView {
+    function importGridIndexView(
+      graph: GPUCommandGraph<void>,
+      set: PointSet
+    ): GPURegionStatisticsGridIndex['index'] {
       const cellCount = GRID_SIZE[0] * GRID_SIZE[1];
       return {
         gridSize: GRID_SIZE,
@@ -324,7 +327,7 @@ export const lassoMode: SpatialAnalysisModeDefinition = {
         objectIds: importGraphBuffer(graph, 'object-ids', set.objectIds, 'uint32', set.count),
         count: importGraphBuffer(graph, 'index-count', set.indexCount, 'uint32', 1),
         overflow: importGraphBuffer(graph, 'index-overflow', set.indexOverflow, 'uint32', 1)
-      } as GPUGridIndexView;
+      } as GPURegionStatisticsGridIndex['index'];
     }
 
     /**

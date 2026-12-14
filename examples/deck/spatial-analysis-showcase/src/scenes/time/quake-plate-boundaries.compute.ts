@@ -8,7 +8,7 @@ import {
   QUAKE_LINKS_WGSL
 } from './quake-distance-cell';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
 import {
   getGPUDistanceFieldParameterValues,
@@ -17,7 +17,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisRasterLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {GraphSwap} from '../../engine/graph-swap';

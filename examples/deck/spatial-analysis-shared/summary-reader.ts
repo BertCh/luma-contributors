@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
-import {GPUReadbackRing} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
+import {GPUReadbackRing} from '@luma.gl/graph/api';
 
 /** The part of an app's resource tracker that {@link SummaryReader} needs. */
 export type SummaryReaderResources = {

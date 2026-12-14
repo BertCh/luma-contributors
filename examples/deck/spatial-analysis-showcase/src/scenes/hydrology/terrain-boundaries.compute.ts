@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import type {Layer} from '@deck.gl/core';
 import {
   GPUTerrainPeakProminence,
@@ -13,12 +13,12 @@ import {
   getGPUTerrainFlowParameterValues,
   GPU_TERRAIN_FLOW_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-terrain';
-import {addDrainageNetworkRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {gpuDrainageNetworkRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {
   SpatialAnalysisPointLayer,
@@ -333,7 +333,7 @@ export async function createTerrainBoundaries(
       body: 'var missingBits:u32=0x7fc00000u;let missing=bitcast<f32>(missingBits);let value=prominence[prominenceOffset+index];let valid=value==value&&abs(value)<3.402823e38;displayProminence[displayProminenceOffset+index]=select(missing,value,valid);'
     });
 
-    const drainage = addDrainageNetworkRecipe(graph, {
+    graph.add(gpuDrainageNetworkRecipe, {
       id: 'bounded-d8-drainage',
       flow: {
         grid: grid.rasterGrid,
@@ -348,6 +348,7 @@ export async function createTerrainBoundaries(
       },
       maximumSteps: cellCount
     });
+    const drainage = graph.getContribution('bounded-d8-drainage', gpuDrainageNetworkRecipe);
     const flowDirsView = drainage.outputs.flowDirections;
     const streamsView = drainage.outputs.streams;
     const accumulationView = drainage.outputs.accumulation;

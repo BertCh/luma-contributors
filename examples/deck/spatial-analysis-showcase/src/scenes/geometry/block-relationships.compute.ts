@@ -4,16 +4,16 @@
 
 import {PathLayer, PolygonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
-  addBuildingAdjacencyRecipe,
-  addBuildingTessellationRecipe,
-  addVisibilityGraphRecipe,
+  gpuBuildingAdjacencyRecipe,
+  gpuBuildingTessellationReferenceRecipe,
+  gpuVisibilityGraphRecipe,
   GPUBufferSurface,
   GPUBoundsFilter,
   GPUGeometryMeasures,
@@ -387,7 +387,7 @@ async function createBlockRelationshipsVariant(
     return bufferOutput;
   });
 
-  const visibility = addVisibilityGraphRecipe(graph, {
+  graph.add(gpuVisibilityGraphRecipe, {
     id: 'synthetic-block-probe-visibility',
     positions: importView(probePositions, 'float32x2', data.probePositions.length / 2),
     segments: importView(obstacleSegments, 'float32x4', data.obstacleSegments.length / 4),
@@ -396,6 +396,11 @@ async function createBlockRelationshipsVariant(
     tolerance: 0.005,
     region: {fillRule: 'nonzero', freeSpace: 'outside'}
   });
+  const visibility = graph.getContribution(
+    'synthetic-block-probe-visibility',
+    gpuVisibilityGraphRecipe
+  );
+  if ('topology' in visibility) throw new Error('Block visibility requires reference outputs');
   const visibilityBuffers = makeVisibilityBuffers(
     resources,
     importView,
@@ -610,12 +615,16 @@ async function createBlockRelationshipsVariant(
         'adjacency-orientations',
         orientations
       );
-      const recipe = addBuildingAdjacencyRecipe(adjacencyGraph, {
+      adjacencyGraph.add(gpuBuildingAdjacencyRecipe, {
         id: 'block-building-adjacency',
         sharedPaths: sharedInput,
         lineBuildingIds: adjacencyImporter(lineOwnerBuffer, 'uint32', data.lineBuildingIds.length),
         orientations: adjacencyImporter(orientationBuffer, 'float32', BUILDING_COUNT)
       });
+      const recipe = adjacencyGraph.getContribution(
+        'block-building-adjacency',
+        gpuBuildingAdjacencyRecipe
+      );
       const outputBuffers = makeAdjacencyReadbackBuffers(
         adjacencyResources,
         adjacencyImporter,
@@ -1868,7 +1877,7 @@ async function buildTessellationVariant(
       input.buildingIds
     );
     const enclosureBuffer = resources.createBuffer('synthetic-convex-enclosure', data.enclosure);
-    const recipe = addBuildingTessellationRecipe(graph, {
+    graph.add(gpuBuildingTessellationReferenceRecipe, {
       id: 'block-boundary-sampled-tessellation',
       segments: importView(segmentsBuffer, 'float32x4', input.segments.length / 4),
       segmentBuildingIds: importView(ownersBuffer, 'uint32', input.buildingIds.length),
@@ -1884,6 +1893,10 @@ async function buildTessellationVariant(
         rings: TESS_RING_CAPACITY
       }
     });
+    const recipe = graph.getContribution(
+      'block-boundary-sampled-tessellation',
+      gpuBuildingTessellationReferenceRecipe
+    );
     const summaryBuffers = makeTessellationReadbackBuffers(
       graph,
       resources,

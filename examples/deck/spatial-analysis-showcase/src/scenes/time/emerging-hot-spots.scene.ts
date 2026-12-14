@@ -442,9 +442,9 @@ export default defineScene<EmergingHotSpotsOptions>({
     }
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addSpaceTimeHotSpotsRecipe,
+  gpuSpaceTimeHotSpotsRecipe,
   GPUEmergingHotSpots, GPUNeighborSearch
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUTemporalReduction} from '@luma-contributors/analysis/dataframe-analysis';
@@ -483,7 +483,8 @@ const emerging = new GPUEmergingHotSpots({
 });
 graph.add(emerging);`
     : `// calendar ${state.cube === 'months' ? 'months' : 'five-day periods'} of 2023 -> cube -> Gi* -> categories in one recipe
-const recipe = addSpaceTimeHotSpotsRecipe(graph, {
+graph.add(gpuSpaceTimeHotSpotsRecipe, {
+  id: 'space-time-hot-spots',
   timestamps, mask: eventMask, calendarParameters,
   slices: ${
     state.cube === 'months'
@@ -499,7 +500,8 @@ const recipe = addSpaceTimeHotSpotsRecipe(graph, {
   cellMask, parameters: hotSpotParameters,     // a GPUParameterBuffer the recipe fills from settings
   settings: hotSpotSettings,                    // also gives result.inference for the legend
   output: {cube, giZScores, trendZ, trendP, trendS, category, hotSliceCount, coldSliceCount}
-});`
+});
+const recipe = graph.getContribution('space-time-hot-spots', gpuSpaceTimeHotSpotsRecipe);`
 }
 const compiled = await graph.compileAsync();  // once
 // per change: write the settings (no rebuild), then encode
@@ -511,7 +513,7 @@ ${
 compiled.encode(commandEncoder, {parameters: undefined});`,
 
   about: {
-    what: "`GPUEmergingHotSpots` takes a space-time cube of counts (cells by time slices) and computes, for every bin, a Gi* z-score over its space-time neighborhood; then a Mann-Kendall trend test over each cell's Gi* series; adjusts the p-values for multiple testing over all valid bins, then assigns one of 17 categories (code 17 marks cells that cannot be decided). The cube comes from `GPUTemporalReduction` (equal-width time buckets) or from `addSpaceTimeHotSpotsRecipe` (absolute calendar months or five-day periods).",
+    what: "`GPUEmergingHotSpots` takes a space-time cube of counts (cells by time slices) and computes, for every bin, a Gi* z-score over its space-time neighborhood; then a Mann-Kendall trend test over each cell's Gi* series; adjusts the p-values for multiple testing over all valid bins, then assigns one of 17 categories (code 17 marks cells that cannot be decided). The cube comes from `GPUTemporalReduction` (equal-width time buckets) or from `gpuSpaceTimeHotSpotsRecipe` (absolute calendar months or five-day periods).",
     why: 'A map of one period tells you where observations are, not whether a place is a lasting refuge, a seasonal flush or a newly discovered patch. The categories separate a spot that lit up for one migration week from one that has drawn observers all year, which is the difference between a seasonal event and a core habitat. Because the data are community-science records, hot spots mean wildlife and observers together.',
     howToRead:
       'Warm colors are hot spots and cool colors are cold spots. The final slice picks the track: hot now (new, consecutive, intensifying, persistent, diminishing, sporadic, oscillating) or not hot now but hot before (historical). Cells with no significant pattern are transparent.'

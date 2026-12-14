@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LayerProps} from '@deck.gl/core';
-import type {Buffer, RenderPass} from '@luma.gl/core';
-import type {Model} from '@luma.gl/engine';
+import type {Buffer, RenderPass} from '@luma.gl/core/api';
+import type {Model, ModelDrawOptions} from '@luma.gl/engine';
 import {GEOMETRY_COMMON_WGSL, GeometryBaseLayer, type GeometryStyleProps} from './geometry-layers';
 
 /**
@@ -107,8 +107,12 @@ export class CellGridLayer extends GeometryBaseLayer<CellGridLayerProps> {
       this.props.indices ? 1 : 0
     ];
   }
-  protected drawInstances(model: Model, renderPass: RenderPass): void {
+  protected drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void {
     model.setInstanceCount(this.props.cellCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }

@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import type {Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {LabBuffers} from '../src/lab-buffers';
 import {addSceneComparison} from './scene-comparison';
 import {

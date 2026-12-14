@@ -466,7 +466,7 @@ export default defineScene<NycTaxiCrossfilterOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 
 const graph = new GPUCommandGraph(device, {id: 'taxi'});

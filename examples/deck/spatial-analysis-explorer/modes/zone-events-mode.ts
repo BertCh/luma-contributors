@@ -13,13 +13,13 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import {
   createTransientView,
   DrawCommandBuffer,
   GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUZoneEvents} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../graph-buffers';

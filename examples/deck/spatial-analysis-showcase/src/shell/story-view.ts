@@ -23,7 +23,7 @@ import {setCompareState} from '../engine/layers';
 import {prefersReducedMotion} from '../engine/motion';
 import {areValuesEqual, OptionsStore, type OptionChangeSource} from '../scenes/options-state';
 import {getChapter} from '../scenes/chapters';
-import {loadScene} from '../scenes/registry';
+import {getContributorLabel, loadScene} from '../scenes/registry';
 import type {BasemapSpec, FurnitureSpec, GroundPalette} from '../cartography/types';
 import type {
   AnyScene,
@@ -1082,7 +1082,12 @@ export class StoryView {
       {class: 'study-brief', 'aria-labelledby': 'study-brief-title'},
       h('h2', {id: 'study-brief-title'}, 'Study brief'),
       h('p', {}, scene.summary),
-      h('p', {}, h('strong', {}, 'Method · '), scene.contributors.join(', ')),
+      h(
+        'p',
+        {},
+        h('strong', {}, 'Method · '),
+        scene.contributors.map(getContributorLabel).join(', ')
+      ),
       h('div', {}, h('strong', {}, 'Data · '), briefDatasets)
     );
     const briefGeneration = this.mountGeneration;
@@ -1239,8 +1244,12 @@ export class StoryView {
             ? h('span', {class: 'chip chip-static', title: 'Scene-local prototype'}, name)
             : h(
                 'a',
-                {class: 'chip', href: getReferenceHash(name), title: `Reference: ${name}`},
-                name
+                {
+                  class: 'chip',
+                  href: getReferenceHash(name),
+                  title: `Reference: ${getContributorLabel(name)}`
+                },
+                getContributorLabel(name)
               )
         )
       ),

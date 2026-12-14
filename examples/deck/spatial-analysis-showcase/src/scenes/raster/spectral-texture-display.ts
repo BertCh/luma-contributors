@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device, Texture} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphTextureView} from '@luma.gl/graph/gpu-core';
+import {Buffer, type Device, Texture} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphTextureView as GraphTextureView} from '@luma.gl/graph/api';
 import {
   getGPURasterProfileParameterValues,
   makeGPURasterMetadata,

@@ -12,7 +12,7 @@ import {
   getGPURasterMaskPolygonsParameterValues,
   makeGPURasterBand
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {GPURasterThreshold} from '@luma.gl/graph/gpu-raster';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import {

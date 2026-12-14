@@ -22,6 +22,10 @@ for (const [path, load] of Object.entries(sceneModules)) {
 
 let scenesPromise: Promise<AnyScene[]> | null = null;
 
+export function getContributorLabel(name: string): string {
+  return name.replace(/^add([A-Z]\w+Recipe|ClockEncounters|RasterRegionGraphTiles)$/, 'gpu$1');
+}
+
 /** Ids of every scene file, without loading them. */
 export function getSceneIds(): string[] {
   return [...sceneLoaders.keys()];

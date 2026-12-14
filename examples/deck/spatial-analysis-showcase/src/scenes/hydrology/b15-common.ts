@@ -9,7 +9,7 @@ import {projectionEngine} from '@math.gl/geospatial/projection';
  * and the small WGSL display kernels that turn contributor outputs into drawable rasters.
  */
 
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 import type {LoadedDataset} from '../../data/catalog';
 import {getProjectedGrid} from '../../data/remote/sentinel';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';

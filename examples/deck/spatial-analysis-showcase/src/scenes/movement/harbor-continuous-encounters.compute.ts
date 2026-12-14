@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addClockEncounters,
+  gpuClockEncounters,
   getGPUTrajectoryClockParameterValues,
   GPUTrajectoryClosestApproach,
   GPUTrajectoryRestriction
@@ -208,7 +208,7 @@ export async function createHarborContinuousEncounters(
   graph.add(closestGraph);
   for (const [step, output] of sampledOutputs) {
     const clockView = output.clock.importToGraph(graph);
-    addClockEncounters(graph, {
+    graph.add(gpuClockEncounters, {
       id: `shared-${step}s-clock-sampled-encounters`,
       spatialContext: tracks.spatialContext,
       positions: positionsView,

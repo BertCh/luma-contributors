@@ -598,7 +598,7 @@ export default defineScene<QuakePlateBoundariesOptions>({
   GPUDistanceField, getGPUDistanceFieldParameterValues, makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUGroupAggregation} from '@luma.gl/graph/gpu-core';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 
 // Seeds: points along the PB2002 steps every 0.8 cells, family id as the seed id.
 distanceGraph.add(new GPUDistanceField({

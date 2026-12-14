@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getExternalImageSize, luma} from '@luma.gl/core';
+import {getExternalImageSize, luma} from '@luma.gl/core/api';
 import {WebGPUDevice, webgpuAdapter} from '@luma.gl/core/webgpu';
 import type {GPUPinholeIntrinsics} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {WalkaroundDisplay} from './display';

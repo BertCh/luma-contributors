@@ -24,10 +24,10 @@ import type {Layer} from '@deck.gl/core';
 import {
   DrawCommandBuffer,
   GPUCommandGraph,
-  GPUGather,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUDotDensityParameterValues,
   GPU_DOT_DENSITY_PARAMETER_LENGTH,

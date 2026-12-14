@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {validateCapacity, validateViewLength} from '@luma-contributors/analysis/analysis-core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUCostDistance,
   GPUCostDistancePath,

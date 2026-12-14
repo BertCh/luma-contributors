@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
   GPUBivariateClassification,
   GPUClassBreaks,
@@ -39,7 +39,7 @@ import {
   GPUCommandGraph,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {getClassCounts} from '../../cartography/breaks';
 import {
   getClassIndexOf,

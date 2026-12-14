@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LayerContext} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {evaluateZoomStops, type ZoomStops} from '../cartography/zoom';
 import {getSortedOrder} from './draw-order';
 import {

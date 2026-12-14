@@ -4,7 +4,7 @@
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
-  addTerrainStaticInundationRecipe,
+  gpuTerrainStaticInundationRecipe,
   GPU_RASTER_INUNDATION_RECORD_VALIDITY,
   GPURasterInundationRecord,
   GPUTerrainShallowWaterRunoff,
@@ -276,7 +276,8 @@ export async function runFloodStaticStage(
     iterationCount: stage.output('iteration-count', 'uint32'),
     iterationLimitReached: stage.output('iteration-limit', 'uint32')
   };
-  addTerrainStaticInundationRecipe(stage.graph, {
+  stage.graph.add(gpuTerrainStaticInundationRecipe, {
+    id: 'terrain-static-inundation',
     mode: 'hand',
     grid: FLOOD_GRID,
     elevation: makeGPURasterBand(stage.input('elevation', inputs.elevation, 'float32'), FLOOD_GRID),

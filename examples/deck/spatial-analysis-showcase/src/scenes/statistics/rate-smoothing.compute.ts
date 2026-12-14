@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {
-  addRateClusterMapRecipe,
+  gpuRateClusterMapRecipe,
   GPU_EMPIRICAL_BAYES_SUMMARY,
   GPU_GLOBAL_SPATIAL_STATISTIC_FIELD,
   GPU_GLOBAL_SPATIAL_STATISTICS_LAYOUT,
@@ -13,8 +13,8 @@ import {
   GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH,
   GPUGlobalSpatialStatistics,
   GPUSpatialEmpiricalBayesRates,
-  addExcessRiskRecipe,
-  addSpatialRateRecipe,
+  gpuExcessRiskRecipe,
+  gpuSpatialRateRecipe,
   type GPUContiguityCriterion,
   type GPURateClusterMapRecipeResult
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -22,7 +22,7 @@ import {
   type GPUInferenceAlternative,
   type GPUInferenceMetadata
 } from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassTableLayerProps, makeClassTable} from '../../cartography/class-table';
 import {US} from '../../cartography/gazetteer';
 import {NO_DATA_COLOR} from '../../cartography/hue-registry';
@@ -177,7 +177,7 @@ type Latest = {
 
 /**
  * Empirical-Bayes smoothing of county birth rates. One graph chains the contributors:
- * `addRateClusterMapRecipe` (`GPUEmpiricalBayesRates`, `GPUContiguityWeights`, row-standardised
+ * `gpuRateClusterMapRecipe` (`GPUEmpiricalBayesRates`, `GPUContiguityWeights`, row-standardised
  * weights, `GPULocalMoran` and `GPULocalPermutationTest`), then `GPUSpatialEmpiricalBayesRates` on
  * the recipe's own weights and four `GPUGlobalSpatialStatistics` nodes (Moran's I of each rate
  * variable). The compile-time options (weights criterion, analysed rate, gating, tail, FDR) select
@@ -409,7 +409,7 @@ export async function createRateSmoothing(
     const standardized = float('standardized', standardizedBuffer);
     const generationInputView = word('generation-input', generationInput, 1);
     const generationOutputView = word('generation-output', generationOutput, 2);
-    const recipe = addRateClusterMapRecipe(graph, {
+    graph.add(gpuRateClusterMapRecipe, {
       id: 'rates',
       events: eventsView,
       populations,
@@ -488,6 +488,7 @@ export async function createRateSmoothing(
         }
       }
     });
+    const recipe = graph.getContribution('rates', gpuRateClusterMapRecipe);
     const spatial = float('spatial', spatialBuffer);
     graph.add(
       new GPUSpatialEmpiricalBayesRates({
@@ -498,14 +499,14 @@ export async function createRateSmoothing(
         output: {smoothedRates: spatial}
       })
     );
-    addExcessRiskRecipe(graph, {
+    graph.add(gpuExcessRiskRecipe, {
       id: 'pooled-excess-risk',
       events: eventsView,
       populations,
       output: float('excess-risk', excessRiskBuffer)
     });
     for (const islandPolicy of ['undefined', 'own-rate'] as const) {
-      addSpatialRateRecipe(graph, {
+      graph.add(gpuSpatialRateRecipe, {
         id: `neighborhood-pooled-rate-${islandPolicy}`,
         events: eventsView,
         populations,

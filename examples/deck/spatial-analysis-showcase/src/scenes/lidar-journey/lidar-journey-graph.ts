@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 

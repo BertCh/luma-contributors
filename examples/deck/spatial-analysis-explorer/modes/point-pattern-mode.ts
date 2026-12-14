@@ -23,7 +23,7 @@
 
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer} from '@deck.gl/core';
-import {createTransientView, GPUCommandGraph, GPUReadbackRing} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, GPUReadbackRing} from '@luma.gl/graph/api';
 import {
   fitVariogramModel,
   evaluateVariogramModel,

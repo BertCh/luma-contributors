@@ -3,18 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getGPURasterFractionalCoverageParameterValues,
   GPU_RASTER_FRACTIONAL_COVERAGE_PARAMETER_LENGTH,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addDasymetricRedistributionRecipe,
-  addExposureByZoneRecipe,
-  addPopulationSupportAlignmentRecipe
+  gpuDasymetricRedistributionRecipe,
+  gpuExposureByZoneRecipe,
+  gpuPopulationSupportAlignmentRecipe
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {fetchBytes, fetchJson, getDataFileUrl} from '../../data/loaders';
 import type {GeoJsonCollection, GeoJsonGeometry} from '../../data/loaders';
 import {buildPolygonMesh} from '../../cartography/polygon-mesh';
@@ -256,13 +256,17 @@ export async function createChicagoPopulationSupport(
   const alignedTargetIds = importBuffer(targetIdsBuffer, 'uint32', SOURCE_COUNT);
   const alignmentStatusBuffer = resources.createBuffer('alignment-status', 4 * 4);
   const alignmentStatus = importBuffer(alignmentStatusBuffer, 'uint32x4', 1);
-  const alignment = addPopulationSupportAlignmentRecipe(graph, {
+  graph.add(gpuPopulationSupportAlignmentRecipe, {
     id: 'hyde-park-population-alignment',
     populations: populationGroups,
     sourceIds,
     targetIds: alignedTargetIds,
     output: {status: alignmentStatus}
   });
+  const alignment = graph.getContribution(
+    'hyde-park-population-alignment',
+    gpuPopulationSupportAlignmentRecipe
+  );
   const alignedGroupsBuffer = resources.createBuffer(
     'aligned-population-groups',
     SOURCE_COUNT * 2 * 4
@@ -311,7 +315,7 @@ export async function createChicagoPopulationSupport(
     format: 'float32' as const,
     storage: {kind: 'buffer' as const, values: ancillaryValues}
   };
-  const recipe = addDasymetricRedistributionRecipe(graph, {
+  graph.add(gpuDasymetricRedistributionRecipe, {
     id: 'hyde-park-redistribution',
     grid: GRID,
     source: {
@@ -341,6 +345,10 @@ export async function createChicagoPopulationSupport(
       sourceValidity: sourceValidityView
     }
   });
+  const recipe = graph.getContribution(
+    'hyde-park-redistribution',
+    gpuDasymetricRedistributionRecipe
+  );
   const treeScore = new Float32Array(TARGET_COUNT);
   const treeCover = new Float32Array(TARGET_COUNT);
   const treeCoverFine = fineFractions.slice(FINE_CELL_COUNT, FINE_CELL_COUNT * 2);
@@ -379,7 +387,7 @@ export async function createChicagoPopulationSupport(
   const exposureThresholdView = importBuffer(exposureThresholdBuffer, 'float32', 1);
   const exposureSummaryView = importBuffer(exposureOutputBuffer, 'float32', 4 * 5);
   const exposureStatusView = importBuffer(exposureStatusBuffer, 'uint32', 8);
-  const exposure = addExposureByZoneRecipe(graph, {
+  graph.add(gpuExposureByZoneRecipe, {
     id: 'hyde-park-low-tree-cover-exposure',
     grid: TARGET_GRID,
     hazard: {
@@ -397,6 +405,10 @@ export async function createChicagoPopulationSupport(
     zoneCount: 4,
     threshold: exposureThresholdView
   });
+  const exposure = graph.getContribution(
+    'hyde-park-low-tree-cover-exposure',
+    gpuExposureByZoneRecipe
+  );
   addKernelPass(graph, {
     id: 'tree-exposure-summary-export',
     invocationCount: 4,

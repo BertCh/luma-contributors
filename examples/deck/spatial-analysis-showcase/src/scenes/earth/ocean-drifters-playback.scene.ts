@@ -365,7 +365,7 @@ export default defineScene<OceanDriftersPlaybackOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryPlayhead, GPULineDensity,
   getGPUTrajectoryPlayheadParameterValues, getGPULineDensityParameterValues

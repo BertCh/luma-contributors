@@ -5,7 +5,7 @@
 /**
  * Encounters between trips, and how alike the encountering trips are. Encounters need every trip on
  * one clock, which raw taxi trips do not share (each has its own pickup and drop-off time).
- * `addClockEncounters` resamples every trip onto one shared clock (`GPUTrajectoryResample` with
+ * `gpuClockEncounters` resamples every trip onto one shared clock (`GPUTrajectoryResample` with
  * `spacing: 'clock'`: a trip is absent, NaN, outside its own span) and feeds
  * `GPUTrajectoryEncounters`, which lists the pairs within the distance in the same time bucket.
  * The distance and the clock step are per-frame buffer writes. `GPUTrackSimilarity` then scores each
@@ -16,13 +16,13 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CommandEncoder} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPU_TRACK_SIMILARITY_STATUS,
   GPUTrackSimilarity
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {addClockEncounters} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {gpuClockEncounters} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {getGPUTrajectoryClockParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../spatial-analysis-layers';
@@ -215,7 +215,7 @@ export const encountersMode: SpatialAnalysisModeDefinition = {
     const pairIdsView = pairView('pair-ids', pairIds, 'uint32');
     const pairPartnersView = pairView('pair-partners', pairPartners, 'uint32');
     const pairCountView = pairView('pair-count', pairCount, 'uint32', 1);
-    addClockEncounters(encountersGraph, {
+    encountersGraph.add(gpuClockEncounters, {
       spatialContext: trips.frame.spatialContext,
       id: 'encounters',
       positions: trackPositions,

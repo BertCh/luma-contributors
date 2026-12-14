@@ -3,13 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Viewport} from '@deck.gl/core';
-import type {Buffer, Device} from '@luma.gl/core';
+import type {Buffer, Device} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import {
-  GPUIndexPickingTarget,
-  GPURenderInputs,
-  type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {GPUIndexPickingTarget} from '@luma.gl/graph/gpu-scene';
+import {GPURenderInputs, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from './graph-buffers';
 import type {SpatialAnalysisResources} from './resources';
 

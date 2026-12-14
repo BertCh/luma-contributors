@@ -247,15 +247,19 @@ export default defineScene<ChicagoPopulationSupportOptions>({
               note: 'Returned GPU counts; source outlines are shown without source fills.'
             }
           ],
-  snippet: state => `const aligned = addPopulationSupportAlignmentRecipe(graph, {
+  snippet: state => `graph.add(gpuPopulationSupportAlignmentRecipe, {
+  id: 'population-support-alignment',
   populations: shuffledBlackAndOtherCounts,
   sourceIds: shuffledSixDigitTractIds,
   targetIds: geometryOrderTractIds
 });
-const result = addDasymetricRedistributionRecipe(graph, {
+const aligned = graph.getContribution('population-support-alignment', gpuPopulationSupportAlignmentRecipe);
+graph.add(gpuDasymetricRedistributionRecipe, {
+  id: 'dasymetric-redistribution',
   sourceTotals: sumAlignedGroups(aligned.outputs.populations),
   ancillary: ${state.support === 'built-up' ? 'worldCoverBuiltUpFraction' : 'uniformOneWeights'}
-});`,
+});
+const result = graph.getContribution('dasymetric-redistribution', gpuDasymetricRedistributionRecipe);`,
   about: {
     what: 'Aligns actual tract count groups, redistributes tract totals under explicit fine-support weights, then summarizes modeled counts against mapped tree cover.',
     why: 'The sequence separates observed source counts from assumptions used to represent them at 500 m support.',

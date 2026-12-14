@@ -4,7 +4,7 @@
 
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
@@ -20,11 +20,7 @@ import {
   GPUTrajectoryPlayhead
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {GraphSwap} from '../../engine/graph-swap';
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';

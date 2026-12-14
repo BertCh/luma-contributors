@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer, type Viewport} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
@@ -19,11 +19,7 @@ import {
   GPUTrajectoryPlayhead,
   GPUZoneEvents
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassCounts} from '../../cartography/breaks';
 import {
   getClassIndexOf,

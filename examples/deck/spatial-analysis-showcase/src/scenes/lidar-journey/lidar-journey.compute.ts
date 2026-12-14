@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {computeLidarJourneyCanopy} from './lidar-journey-canopy';
 import {LIDAR_JOURNEY_ID, type LidarJourneyInput} from './lidar-journey-input';
 import {computeLidarJourneyRoofs} from './lidar-journey-roofs';

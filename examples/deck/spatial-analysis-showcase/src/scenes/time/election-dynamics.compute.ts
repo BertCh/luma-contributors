@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUClassBreaksParameterLength,
   getGPUClassBreaksParameterValues,
@@ -24,7 +24,7 @@ import {
   GPUSpatialMarkov,
   GPUTransitionMatrix
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {
   SpatialAnalysisRasterLayer,

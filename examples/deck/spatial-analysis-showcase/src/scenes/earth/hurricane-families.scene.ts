@@ -350,7 +350,7 @@ export default defineScene<HurricaneFamiliesOptions>({
     {id: 'draw', label: 'Draw', detail: 'Routes and the linked family summary'}
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryResample, GPUTrackSimilarity, GPUSpatialKMeans
 } from '@luma-contributors/analysis/gpu-spatial-analysis';

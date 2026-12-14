@@ -370,7 +370,7 @@ export default defineScene<HurricaneLandfallOptions>({
     {id: 'draw', label: 'Draw', detail: 'One measure at a time: length, distance or crossings'}
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineDensity, GPUZoneEvents, getGPULineDensityParameterValues, GPU_ZONE_EVENT_TYPE} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
 import {

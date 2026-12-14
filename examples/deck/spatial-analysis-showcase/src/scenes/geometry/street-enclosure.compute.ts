@@ -3,11 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CommandEncoder} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addIsovistsRecipe,
-  addStreetProfilesRecipe
+  gpuIsovistsRecipe,
+  gpuStreetProfilesRecipe
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
@@ -91,7 +91,7 @@ export async function createStreetEnclosure(
     'float32',
     heightData.length
   );
-  const isovist = addIsovistsRecipe(graph, {
+  graph.add(gpuIsovistsRecipe, {
     id: 'street-enclosure-isovist',
     positions: observerView,
     segments: segmentsView,
@@ -99,10 +99,11 @@ export async function createStreetEnclosure(
     maximumDistance: MAXIMUM_DISTANCE,
     sampling: 'uniform'
   });
+  const isovist = graph.getContribution('street-enclosure-isovist', gpuIsovistsRecipe);
   // The source has incomplete story counts. Zero is only a placeholder to meet the recipe's
   // required height column; the profile's plan distances remain meaningful and height outputs are
   // deliberately omitted from the map and interpretation.
-  const profile = addStreetProfilesRecipe(graph, {
+  graph.add(gpuStreetProfilesRecipe, {
     id: 'street-enclosure-profile',
     positions: observerView,
     normals: normalView,
@@ -112,6 +113,7 @@ export async function createStreetEnclosure(
     maximumDistance: MAXIMUM_DISTANCE,
     sampleSpacing: 1
   });
+  const profile = graph.getContribution('street-enclosure-profile', gpuStreetProfilesRecipe);
   const profileSummaryBuffer = resources.createBuffer('profile-summary', 16);
   const profileSummaryView = importGraphBuffer(
     graph,

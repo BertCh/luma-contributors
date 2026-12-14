@@ -3,16 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  Deck,
   MapView,
   type MapViewState,
   type PickingInfo,
   type ViewStateChangeParameters
 } from '@deck.gl/core';
-import type {Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {ArrowDeck} from '../arrow-deck';
 import {OPEN_FREE_MAP_STYLE_URLS} from '../openfreemap';
 import {type DeckExampleDeviceOptions, getDeckExampleProps} from '../deck-example-device';
 import {
@@ -21,7 +21,7 @@ import {
   createStandaloneContainer
 } from './app-ui';
 import {createSpatialAnalysisDataCatalog} from './spatial-analysis-data';
-import {SpatialAnalysisDeckEffect} from './spatial-analysis-effect';
+import {SpatialAnalysisDeckEffect} from '../spatial-analysis-shared/analysis-effect';
 import type {
   SpatialAnalysisModeDefinition,
   SpatialAnalysisModeInstance,
@@ -73,11 +73,12 @@ declare global {
 /**
  * Creates the WebGPU spatial-analysis explorer: a MapLibre basemap under a Deck MapView whose effect
  * encodes the active mode's compiled `GPUCommandGraph`s into Deck's frame encoder.
+ * Use the returned `deck` for view updates and `finalize()` to release the entire explorer.
  */
 export function createSpatialAnalysisExplorerDeck(
   parent?: HTMLDivElement,
   options: SpatialAnalysisExplorerOptions = {}
-): ArrowDeck<MapView> {
+): {deck: Deck<MapView>; finalize: () => void} {
   const {modeId, forceSyntheticData, modes = SPATIAL_ANALYSIS_MODES, ...deviceOptions} = options;
   const searchParameters =
     typeof window === 'undefined'
@@ -114,14 +115,13 @@ export function createSpatialAnalysisExplorerDeck(
     rebuildCount: 0
   };
   let device: Device | null = null;
-  let effect: SpatialAnalysisDeckEffect | null = null;
+  const effect = new SpatialAnalysisDeckEffect(reportError);
   let activeDefinition: SpatialAnalysisModeDefinition | null = null;
   let activeAbortController: AbortController | null = null;
   let generation = 0;
   let draggingMode: SpatialAnalysisModeInstance | null = null;
   let finalized = false;
   let seenGraphs = new Set<CompiledGPUCommandGraph<never>>();
-  let deck: ArrowDeck<MapView>;
 
   const panel = createSpatialAnalysisPanel(
     container,
@@ -135,16 +135,16 @@ export function createSpatialAnalysisExplorerDeck(
 
   const footerTimer = setInterval(updateFooter, 500);
 
-  deck = new ArrowDeck<MapView>({
+  const deck = new Deck<MapView>({
     parent: container,
     ...getExplorerDeviceProps(deviceOptions),
     views: new MapView({id: 'map', repeat: false}),
     viewState,
     controller: CONTROLLER,
-    style: {background: 'transparent'},
+    style: {position: 'absolute', inset: '0', zIndex: '1', background: 'transparent'},
     _animate: true,
     layers: [],
-    effects: [],
+    effects: [effect],
     getTooltip: info => {
       const event = toPointerEvent(info);
       return state.instance?.getTooltip?.(event) ?? null;
@@ -177,41 +177,36 @@ export function createSpatialAnalysisExplorerDeck(
       deck.setProps({viewState});
       synchronizeBasemap(map, viewState);
     },
-    onLoad: ({device: loadedDevice}) => {
-      if (loadedDevice.type !== 'webgpu') {
-        reportError(new Error('The spatial-analysis explorer requires WebGPU'));
-        return;
-      }
-      device = loadedDevice;
-      const canvas = loadedDevice.getDefaultCanvasContext().canvas;
-      if (canvas instanceof HTMLCanvasElement) {
-        Object.assign(canvas.style, {
-          position: 'absolute',
-          inset: '0',
-          zIndex: '1',
-          background: 'transparent'
-        });
-      }
-      effect = new SpatialAnalysisDeckEffect(loadedDevice, reportError);
-      deck.setProps({effects: [effect]});
-      activateMode(initialDefinition.id);
-    },
+    // Let Deck finish setup even when the caller supplies an initialized device.
+    onDeviceInitialized: loadedDevice =>
+      queueMicrotask(() => {
+        if (finalized) return;
+        if (loadedDevice.type !== 'webgpu') {
+          reportError(new Error('The spatial-analysis explorer requires WebGPU'));
+          return;
+        }
+        device = loadedDevice;
+        activateMode(initialDefinition.id);
+      }),
     onAfterRender: () => {
-      if (
-        !state.ready &&
-        state.instance &&
-        effect &&
-        effect.stats.frameCount >= READY_FRAME_COUNT
-      ) {
+      if (!state.ready && state.instance && effect.stats.frameCount >= READY_FRAME_COUNT) {
         state.ready = true;
         document.body.dataset['spatialAnalysisReady'] = 'true';
       }
-    },
-    onFinalize: () => {
+    }
+  });
+
+  globalThis.spatialAnalysisExplorer = Object.assign(state, {
+    selectMode: (id: string) => activateMode(id)
+  });
+  return {
+    deck,
+    finalize() {
+      if (finalized) return;
       finalized = true;
       generation++;
       activeAbortController?.abort();
-      effect?.setMode(null);
+      effect.setMode(null);
       const instance = state.instance;
       state.instance = null;
       instance?.destroy();
@@ -222,16 +217,12 @@ export function createSpatialAnalysisExplorerDeck(
       if (ownsContainer) container.remove();
       if (globalThis.spatialAnalysisExplorer?.instance === instance)
         globalThis.spatialAnalysisExplorer = undefined;
+      deck.finalize();
     }
-  });
-
-  globalThis.spatialAnalysisExplorer = Object.assign(state, {
-    selectMode: (id: string) => activateMode(id)
-  });
-  return deck;
+  };
 
   function activateMode(id: string): void {
-    if (finalized || !device || !effect) return;
+    if (finalized || !device) return;
     const definition = modes.find(mode => mode.id === id);
     if (!definition) {
       reportError(new Error(`Unknown spatial-analysis mode "${id}"`));
@@ -272,7 +263,7 @@ export function createSpatialAnalysisExplorerDeck(
         data,
         controls,
         signal: abortController.signal,
-        getViewport: () => effect?.viewport ?? null,
+        getViewport: () => effect.viewport,
         updateLayers: () => {
           if (currentGeneration === generation && state.instance) {
             deck.setProps({layers: state.instance.getLayers()});
@@ -294,7 +285,7 @@ export function createSpatialAnalysisExplorerDeck(
         }
         state.instance = instance;
         for (const graph of instance.getCompiledGraphs()) seenGraphs.add(graph);
-        effect?.setMode(instance);
+        effect.setMode(instance);
         deck.setProps({layers: instance.getLayers()});
         panel.setStatus('');
         updateFooter();
@@ -335,12 +326,10 @@ export function createSpatialAnalysisExplorerDeck(
           `${state.rebuildCount} rebuild${state.rebuildCount === 1 ? '' : 's'} (compile-time changes only)`
       );
     }
-    if (effect) {
-      const {framesPerSecond, encodeMilliseconds, frameCount} = effect.stats;
-      lines.push(
-        `${frameCount} frames encoded · ${framesPerSecond.toFixed(0)} fps · ${encodeMilliseconds.toFixed(2)} ms CPU encode`
-      );
-    }
+    const {framesPerSecond, encodeMilliseconds, frameCount} = effect.stats;
+    lines.push(
+      `${frameCount} frames encoded · ${framesPerSecond.toFixed(0)} fps · ${encodeMilliseconds.toFixed(2)} ms CPU encode`
+    );
     lines.push(
       data.forceSynthetic
         ? 'Data: deterministic synthetic (?data=synthetic)'

@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type Device, type RenderPass} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {GPU_POINT_DENSITY_HEXAGON_WGSL} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 /**
@@ -590,7 +591,10 @@ abstract class SpatialAnalysisBaseLayer<PropsT extends CommonLayerProps> extends
     return model ? [model] : [];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
@@ -598,11 +602,11 @@ abstract class SpatialAnalysisBaseLayer<PropsT extends CommonLayerProps> extends
     if (drawCommands) {
       // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
       model.setInstanceCount(0);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
       drawCommands.draw(renderPass, drawCommandIndex);
     } else {
       model.setInstanceCount(instanceCount);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
     }
   }
 
@@ -774,11 +778,14 @@ export class SpatialAnalysisRasterLayer extends SpatialAnalysisBaseLayer<
       rowOrder: this.props.rowOrigin === 'north' ? 1 : 0
     });
   }
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
     model.setInstanceCount(1);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }

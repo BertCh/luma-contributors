@@ -11,7 +11,7 @@ import {
   GPUObjectBoxes3D
 } from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';
 import {GPUObjectRelations} from '../../../../modules/analysis/src/pointcloud-analysis/object-relations/index';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {validateCapacity} from '@luma-contributors/analysis/analysis-core';
 import type {GeometryFrame, ImageSize, Vector} from './room';
 import type {SceneBuffers} from './scene-buffers';

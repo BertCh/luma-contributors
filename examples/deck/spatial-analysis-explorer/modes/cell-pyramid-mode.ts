@@ -25,9 +25,9 @@ import {
   GPUCommandGraph,
   GPUReadbackRing,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {
   GPUCellLevelSelection,
   GPUCellPyramid,
@@ -35,7 +35,7 @@ import {
   GPU_CELL_DEFAULT_SUM_SCALE
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {importGraphBuffer} from '../graph-buffers';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import type {
   SpatialAnalysisModeDefinition,
   SpatialAnalysisModeInstance

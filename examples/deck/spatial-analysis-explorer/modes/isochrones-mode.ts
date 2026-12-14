@@ -4,7 +4,7 @@
 
 /**
  * Network isochrones over the New York street graph from up to six clickable facilities. One
- * compiled graph converts the directed edge list to CSR (`GPUCOOToCSR`) and runs two
+ * compiled graph converts the directed edge list to CSR (`createSortedEdgeOffsets`) and runs two
  * `GPUNetworkIsochrones` producers: a raster producer that allocates every node to its nearest
  * facility (`GPUNetworkServiceAreas` inside), splats edge-interpolated costs plus a walking buffer
  * to a viewport raster and contours it into filled bands (`GPUIsobands`), with the facility of
@@ -18,14 +18,14 @@
  */
 
 import {type Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import {
   createTransientView,
   DrawCommandBuffer,
   GPUCommandGraph,
-  GPUCOOToCSR,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '@luma-contributors/analysis/analysis-core';
 import {
   GPU_SPATIAL_JOIN_NO_FEATURE,
   GPUPointInPolygonJoin
@@ -145,7 +145,7 @@ export const isochronesMode: SpatialAnalysisModeDefinition = {
     'GPUCellSetOutline',
     'GPUSegmentRingAssembly',
     'GPUPointInPolygonJoin',
-    'GPUCOOToCSR'
+    'createSortedEdgeOffsets'
   ],
   description:
     'Walking-time polygons on the New York street graph, built on the GPU from up to six ' +
@@ -296,7 +296,7 @@ export const isochronesMode: SpatialAnalysisModeDefinition = {
       const csrNeighbors = createTransientView(graph, 'csr-neighbors', 'uint32', edgeCount);
       const csrWeights = createTransientView(graph, 'csr-weights', 'float32', edgeCount);
       graph.add(
-        new GPUCOOToCSR({
+        createSortedEdgeOffsets({
           id: 'isochrones-csr',
           rows: nodeCount,
           rowIndices: importGraphBuffer(graph, 'coo-rows', cooRows, 'uint32', edgeCount),

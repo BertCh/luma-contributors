@@ -11,7 +11,7 @@ import {
   type GPURasterFireSpreadEnsembleProps,
   type GPURasterFireSpreadSettings
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {PARALLEL_WORLDS_ID} from './parallel-worlds-data';
 

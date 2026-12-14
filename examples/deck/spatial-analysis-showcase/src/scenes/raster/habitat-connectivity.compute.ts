@@ -3,12 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import {
-  GPUElementwise,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUElementwise} from '@luma.gl/graph/gpu-primitives';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterConnectedComponents,
   GPURasterDenseComponents,
@@ -22,8 +19,8 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addLandscapeMetricsRecipe,
-  addPatchProximityRecipe
+  gpuLandscapeMetricsRecipe,
+  gpuPatchProximityRecipe
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {GraphSwap} from '../../engine/graph-swap';
@@ -298,7 +295,7 @@ async function createHabitatConnectivityInstance(
     })
   );
   const patchClassesView = word('patch-classes', buffers.patchClasses, PATCH_CAPACITY);
-  addLandscapeMetricsRecipe(graph, {
+  graph.add(gpuLandscapeMetricsRecipe, {
     id: 'landscape-metrics',
     patches: analysisLabelsView,
     patchClasses: patchClassesView,
@@ -314,7 +311,7 @@ async function createHabitatConnectivityInstance(
       landscapeCohesion: float('landscape-cohesion-output', buffers.landscapeCohesion, 1)
     }
   });
-  const proximity = addPatchProximityRecipe(graph, {
+  graph.add(gpuPatchProximityRecipe, {
     id: 'patch-proximity',
     patches: analysisLabelsView,
     patchClasses: patchClassesView,
@@ -338,6 +335,7 @@ async function createHabitatConnectivityInstance(
       )
     }
   });
+  const proximity = graph.getContribution('patch-proximity', gpuPatchProximityRecipe);
   const walkingModel = {
     kind: 'grass' as const,
     coefficients: [1, 0.05, 0.05, 0.05] as const,

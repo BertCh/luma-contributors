@@ -4,7 +4,7 @@
 
 /**
  * Isochrones over the New York road network. One compiled graph converts the directed edge list to
- * CSR on the GPU (`GPUCOOToCSR`) and runs `GPUNetworkReachability` from a clicked node. The source
+ * CSR on the GPU (`createSortedEdgeOffsets`) and runs `GPUNetworkReachability` from a clicked node. The source
  * node, the time budget and the edge travel times (walk vs drive) are buffer contents, so changing
  * any of them rewrites a buffer and re-encodes the same compiled graph.
  */
@@ -14,10 +14,10 @@ import type {Layer} from '@deck.gl/core';
 import {
   createTransientView,
   GPUCommandGraph,
-  GPUCOOToCSR,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUNetworkReachability,
   GPU_NETWORK_REACHABILITY_NONE
@@ -65,7 +65,7 @@ type View = 'bands' | 'continuous';
 export const reachabilityMode: SpatialAnalysisModeDefinition = {
   id: 'reachability',
   title: 'Reachability',
-  contributors: ['GPUNetworkReachability', 'GPUCOOToCSR'],
+  contributors: ['GPUNetworkReachability', 'createSortedEdgeOffsets'],
   description:
     'Travel-time isochrones on the New York street graph, computed on the GPU. Click the map to ' +
     'move the source; switch walk/drive and the time budget without recompiling.',
@@ -130,7 +130,7 @@ export const reachabilityMode: SpatialAnalysisModeDefinition = {
     const csrNeighbors = createTransientView(graph, 'csr-neighbors', 'uint32', edgeCount);
     const csrWeights = createTransientView(graph, 'csr-weights', 'float32', edgeCount);
     graph.add(
-      new GPUCOOToCSR({
+      createSortedEdgeOffsets({
         id: 'reachability-csr',
         rows: nodeCount,
         rowIndices: importGraphBuffer(graph, 'coo-rows', cooRows, 'uint32', edgeCount),

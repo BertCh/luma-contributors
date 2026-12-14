@@ -10,14 +10,9 @@
  * changes are buffer writes or a choice between compiled graphs. See {@link AnalysisModeCompute}.
  */
 
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  GPUElementwise,
-  GPUHistogram,
-  GPUReadbackRing,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUReadbackRing, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUElementwise, GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUNeighborSearchParameterValues,
   getGPUPermutationParameterValues,

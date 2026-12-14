@@ -20,7 +20,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUClassBreaks,
   getGPUClassBreaksParameterLength,
@@ -39,7 +39,7 @@ import {
   GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
   GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../graph-buffers';
 import {SpatialAnalysisRasterLayer, type SpatialAnalysisColor} from '../spatial-analysis-layers';
 import type {

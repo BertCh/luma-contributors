@@ -3,11 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {geodesicCircle} from '../../cartography/reference-geometry';
 import {makeClassTable} from '../../cartography/class-table';
 import {
-  addDriveTimeCatchmentRecipe,
+  gpuDriveTimeCatchmentRecipe,
   GPU_NETWORK_REACHABILITY_NONE,
   getGPUNetworkIsochronesParameterValues,
   GPUNetworkIsochrones,
@@ -18,7 +18,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addStraightLineCatchmentsRecipe,
+  gpuStraightLineCatchmentsRecipe,
   GPU_SPATIAL_JOIN_NO_FEATURE,
   GPUPointInPolygonJoin
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -26,8 +26,8 @@ import {
   DrawCommandBuffer,
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {fetchText, getDataFileUrl, parseCsv} from '../../data/loaders';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {
@@ -138,12 +138,12 @@ type BuiltGraphs = {
 /**
  * Drive-time and straight-line catchments of Chicago's public facilities. Two compiled graphs:
  *
- * - catchment: `addDriveTimeCatchmentRecipe` (snap the facilities to street edges, multi-source
+ * - catchment: `gpuDriveTimeCatchmentRecipe` (snap the facilities to street edges, multi-source
  *   `GPUNetworkServiceAreas`, raster `GPUNetworkIsochrones` bands, demand snapped and classified
  *   into drive-time bands and summarised per band), then a second `GPUNetworkIsochrones` producer
  *   that outlines the reached H3 or Quadbin cells into rings, and a `GPUPointInPolygonJoin` of the
  *   tract centroids against those rings;
- * - straight: `addStraightLineCatchmentsRecipe` (`GPUDistanceField` Voronoi zones and
+ * - straight: `gpuStraightLineCatchmentsRecipe` (`GPUDistanceField` Voronoi zones and
  *   `GPURasterZonalStatistics` of a population raster).
  *
  * The budget, bands, traffic, buffer, radius and moved facilities are buffer writes; the facility
@@ -619,7 +619,7 @@ export async function createIsochrones(
       const parameters = isochroneParameters.importToGraph(catchmentGraph);
       const nodeCostsView = view(nodeCostsBuffer, 'float32', nodeCount);
       const assignments = view(assignmentsBuffer, 'uint32', nodeCount);
-      addDriveTimeCatchmentRecipe(catchmentGraph, {
+      catchmentGraph.add(gpuDriveTimeCatchmentRecipe, {
         spatialContext: network.projection.spatialContext,
         id: 'catchment',
         topology: {
@@ -826,7 +826,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
     const straightGraph = new GPUCommandGraph<void>(device, {id: 'isochrones-straight'});
     {
       const view = importer(straightGraph);
-      addStraightLineCatchmentsRecipe(straightGraph, {
+      straightGraph.add(gpuStraightLineCatchmentsRecipe, {
         spatialContext: network.projection.spatialContext,
         id: 'straight',
         grid: straightGrid,

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
-  addRasterRegionGraphTiles,
+  gpuRasterRegionGraphTiles,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
@@ -524,7 +524,7 @@ displayValues[displayValuesOffset + ${displayOffset}u + (index / ${OWNED_CORE_SI
     ),
     values: topologyViews.float(`topology-region-graph-values-${tileIndex}`, tileValues[tileIndex]!)
   }));
-  addRasterRegionGraphTiles(graph, {
+  graph.add(gpuRasterRegionGraphTiles, {
     id: 'topology-region-adjacency-graph',
     grid: localMetadata,
     tiles: regionTiles,

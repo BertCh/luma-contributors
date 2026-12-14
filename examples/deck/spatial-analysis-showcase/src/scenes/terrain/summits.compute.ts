@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPU_TERRAIN_CRITICAL_POINT,
   GPU_TERRAIN_CRITICAL_POINT_CLASS_COUNT,

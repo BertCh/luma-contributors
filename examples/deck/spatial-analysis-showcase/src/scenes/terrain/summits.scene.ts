@@ -413,7 +413,7 @@ export default defineScene<SummitsOptions>({
 
   legends: getSummitsLegends,
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTerrainSummits, GPUTerrainPeakSnap, GPUTerrainCriticalPoints, GPUTerrainContours,
   getGPUTerrainSummitsParameterValues, getGPUTerrainPeakSnapParameterValues

@@ -216,7 +216,7 @@ export default defineScene<TransitFrequencyOptions>({
       : [])
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineDensity, getGPULineDensityParameterValues, GPUTrajectoryMetrics} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
 

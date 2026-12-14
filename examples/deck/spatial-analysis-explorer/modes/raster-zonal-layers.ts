@@ -7,14 +7,14 @@
  * polygons into a zone raster on the CPU, and a small kernel that replaces NaN for display.
  */
 
-import type {Binding} from '@luma.gl/core';
+import type {Binding} from '@luma.gl/core/api';
 import {Computation} from '@luma.gl/engine';
 import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {SpatialAnalysisPolygons} from '../spatial-analysis-data';
 
 const WORKGROUP_SIZE = 256;

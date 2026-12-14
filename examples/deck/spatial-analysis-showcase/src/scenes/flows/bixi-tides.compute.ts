@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/dataframe-analysis';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUFlowAggregation} from '@luma-contributors/analysis/gpu-network';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassIndexOf, getClassTableLayerProps} from '../../cartography/class-table';
 import {formatCount, formatSigned, liveText} from '../../cartography/live-text';
 import {FLOW_HALO, FLOW_INK, buildFlowArrows, formatClockHour} from './flows-style';

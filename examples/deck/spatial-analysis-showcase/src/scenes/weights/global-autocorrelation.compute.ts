@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
   getGPUSpatialCorrelogramParameterValues,
   GPU_SPATIAL_CORRELOGRAM_NO_BAND,
@@ -30,7 +30,7 @@ import {
   type GPUInferenceAlternative,
   type GPUParameterBuffer
 } from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassBreaks, getClassCounts, getExtent} from '../../cartography/breaks';
 import {getClassIndexOf, getClassTableLayerProps} from '../../cartography/class-table';
 import {CHICAGO, labelsFor} from '../../cartography/gazetteer';

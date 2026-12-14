@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   createGPUPointDensityGaussianKernel,
   createGPUPointDensityGaussianKernel1D,
   GPUPointDensity
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {CHICAGO, nearestPlaceLabel} from '../../cartography/gazetteer';
 import {hexToRgba, MAP_INK} from '../../cartography/hue-registry';
 import {

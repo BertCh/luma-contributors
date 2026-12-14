@@ -57,14 +57,9 @@
 import {getNeighborhoodSelectionBody} from '../../spatial-analysis-showcase/src/scenes/weights/neighborhood-display';
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  GPUHistogram,
-  GPUReadbackRing,
-  GPUReduction,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUReadbackRing, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUHistogram, GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUNeighborSearchParameterValues,
   getGPUPermutationParameterValues,

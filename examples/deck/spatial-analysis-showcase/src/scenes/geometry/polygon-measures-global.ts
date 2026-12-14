@@ -9,7 +9,7 @@ import {
   GPULonLatPolygonPreparation
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {getGPUAuthalicSphereRadius} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';
 import {addKernelPass} from '../../engine/mode-kernels';

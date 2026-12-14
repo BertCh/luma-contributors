@@ -11,7 +11,7 @@ import {
   GPUSimilarLocations,
   type GPUSimilarLocationsStandardization
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {hexToRgba, MAP_INK, NO_DATA_COLOR} from '../../cartography/hue-registry';
 import {formatCount, formatDistance, formatOrdinal, liveText} from '../../cartography/live-text';
 import type {ClassTable, LngLat, MapAnnotation} from '../../cartography/types';

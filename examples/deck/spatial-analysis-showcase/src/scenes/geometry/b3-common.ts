@@ -7,13 +7,13 @@ import {
   type GPUSpatialContext
 } from '@luma-contributors/analysis/analysis-core';
 import earcut from 'earcut';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import type {Layer} from '@deck.gl/core';
 import {
   DrawCommandBuffer,
   type CompiledGPUCommandGraph,
   type GPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import type {LoadedDataset} from '../../data/catalog';
 import {clampLatitude, projectWebMercatorMeters} from '../../engine/web-mercator';
 import {importGraphBuffer} from '../../engine/graph-buffers';

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import {FLOOD_JOURNEY_ID} from './flood-journey-data';

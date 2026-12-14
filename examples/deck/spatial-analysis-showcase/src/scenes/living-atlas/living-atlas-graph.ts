@@ -18,8 +18,8 @@ import {
   type GPUMapGeneralizationStatus,
   type GPUTemporalLabelPlacementStatus
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {Buffer, type CommandEncoder} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer, type CommandEncoder} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import {

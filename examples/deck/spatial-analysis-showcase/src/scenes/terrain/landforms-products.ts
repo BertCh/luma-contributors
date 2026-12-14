@@ -16,7 +16,7 @@
  * - Weiss: `GPUTerrainWeissLandforms`, and the agreement kernel that compares it with geomorphons.
  */
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUGeomorphonsParameterValues,
   getGPUTerrainCurvatureParameterValues,
@@ -29,7 +29,7 @@ import {
   GPUTerrainTopographicPosition,
   GPUTerrainWeissLandforms
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import type {SpatialAnalysisResources} from '../../engine/resources';

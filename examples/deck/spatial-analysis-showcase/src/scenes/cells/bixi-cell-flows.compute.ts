@@ -5,9 +5,9 @@
 import {latLngToCell, cellToLatLng} from 'h3-js';
 import {PathLayer, ScatterplotLayer} from '@deck.gl/layers';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {addCellFlowTopologyRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {gpuCellFlowTopologyRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GraphSwap} from '../../engine/graph-swap';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';
@@ -325,7 +325,7 @@ async function buildGraph(
       )
     }
   };
-  addCellFlowTopologyRecipe(graph, {
+  graph.add(gpuCellFlowTopologyRecipe, {
     id: `bixi-cell-flow-r${table.resolution}`,
     cells,
     origins,

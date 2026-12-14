@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer, PickingInfo, Viewport} from '@deck.gl/core';
-import type {CommandEncoder, Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CommandEncoder, Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {SpatialAnalysisControlSection} from './app-ui';
 import type {SpatialAnalysisDataCatalog} from './spatial-analysis-data';
 

@@ -340,7 +340,7 @@ export default defineScene<BlockRelationshipsOptions>({
       headline: 'Boundary overlap becomes pairwise evidence',
       textAlternative:
         'Warm linework highlights unique GPU shared-path runs between the three mapped footprints. A bar chart compares GPU-computed shared boundary lengths for each unordered building pair, and colored center markers show the GPU adjacency component labels.',
-      body: '`GPUSharedPaths` compares the selected source rings, including self-query pairs. The scene keeps each distinct cross-building line pair once, then feeds those actual GPU runs into `addBuildingAdjacencyRecipe` with GPU-derived axial orientations. The chart reports mapped contact length in metres; component labels use the recipe’s positive-length adjacency rule.',
+      body: '`GPUSharedPaths` compares the selected source rings, including self-query pairs. The scene keeps each distinct cross-building line pair once, then feeds those actual GPU runs into `gpuBuildingAdjacencyRecipe` with GPU-derived axial orientations. The chart reports mapped contact length in metres; component labels use the recipe’s positive-length adjacency rule.',
       evidence: '**{{blockAdjacency}}**',
       caveat:
         'Shared mapped boundary is a topological footprint relation. It is not evidence of a physical party wall, common ownership or direct access.',
@@ -365,7 +365,7 @@ export default defineScene<BlockRelationshipsOptions>({
       headline: 'Sampling and preprocessing define the support',
       textAlternative:
         'Three softly colored polygons show GPU boundary-sampled Voronoi cells inside a synthetic convex enclosure. The cells are computed from GPUBufferSurface output using the selected synthetic inset, boundary spacing and site budget, with the per-building area chart visible.',
-      body: '`GPUBufferSurface` preprocesses each footprint using the selected zero or hypothetical 0.4 m inset. The scene reads those resulting segments back and passes them to `addBuildingTessellationRecipe`, which samples boundaries and clips nearest-site cells to the displayed convex enclosure. Compare 4, 8 or 16 m spacing and the 16- or 128-site budget. Zero inset retains touching boundaries, so duplicate boundary sites can make the recipe incomplete.',
+      body: '`GPUBufferSurface` preprocesses each footprint using the selected zero or hypothetical 0.4 m inset. The scene reads those resulting segments back and passes them to `gpuBuildingTessellationReferenceRecipe`, which samples boundaries and clips nearest-site cells to the displayed convex enclosure. Compare 4, 8 or 16 m spacing and the 16- or 128-site budget. Zero inset retains touching boundaries, so duplicate boundary sites can make the recipe incomplete.',
       evidence: '**{{blockTessellation}}**',
       caveat:
         'These are modelled proximity cells, not parcel boundaries, catchments, access zones or property areas. Inset distance, boundary sampling, enclosure and planar projection are assumptions that shape the result.',
@@ -390,7 +390,7 @@ export default defineScene<BlockRelationshipsOptions>({
       headline: 'A visibility graph connects unobstructed probes',
       textAlternative:
         'Sixteen orange synthetic observer points sit outside three archived footprint obstacles inside a dashed analyst-defined enclosure. Teal GPU lines show the copied edge list up to its selected capacity; the chart reports the selected metric for each probe from the full dense visibility graph.',
-      body: '`addVisibilityGraphRecipe` classifies these analyst-placed probes against the filled building rings, traces sightlines through mapped obstacles, and derives graph metrics. Choose the maximum sightline distance and a compact or full copied edge capacity. Edge-list truncation changes only which lines are drawn; dense visibility, shortest paths and metrics still use every valid probe pair. Select degree, reachability, hop integration, choice or an extended integration metric for the per-probe chart.',
+      body: '`gpuVisibilityGraphRecipe` classifies these analyst-placed probes against the filled building rings, traces sightlines through mapped obstacles, and derives graph metrics. Choose the maximum sightline distance and a compact or full copied edge capacity. Edge-list truncation changes only which lines are drawn; dense visibility, shortest paths and metrics still use every valid probe pair. Select degree, reachability, hop integration, choice or an extended integration metric for the per-probe chart.',
       evidence: '**{{blockVisibility}}**',
       caveat:
         'The graph has no building heights, doors, street network, pedestrian rules or measured observer locations. Hop-based metrics count graph steps, not metres, and this is not an access or visibility study of people.',
@@ -450,11 +450,12 @@ export default defineScene<BlockRelationshipsOptions>({
   snippet: state =>
     `graph.add(new GPUBoundsFilter({bounds: footprintBounds, parameters: queryBounds, mode: 'intersects', output: boundsCandidates}));\n` +
     `graph.add(new GPUSharedPaths({left: buildingRings, right: buildingRings, intersectionCapacity: 256, output: sharedRuns}));\n` +
-    `// Keep each cross-building unordered line pair once before addBuildingAdjacencyRecipe.\n` +
-    `addBuildingAdjacencyRecipe(graph, {sharedPaths: sharedRuns, lineBuildingIds, orientations});\n` +
+    `// Keep each cross-building unordered line pair once before gpuBuildingAdjacencyRecipe.\n` +
+    `graph.add(gpuBuildingAdjacencyRecipe, {
+  id: 'building-adjacency', sharedPaths: sharedRuns, lineBuildingIds, orientations\n});\n` +
     `// Boundary sample spacing: ${state.sampleSpacing} m; synthetic inset: ${state.inset} m; site budget: ${state.sampleCapacity}.`,
   about: {
-    what: '`GPUBoundsFilter` selects footprint-envelope candidates, `GPUSharedPaths` finds common line runs, `addBuildingAdjacencyRecipe` measures those runs and components, `GPUBufferSurface` creates a synthetic inset for boundary-sampled cells, and `addVisibilityGraphRecipe` evaluates a small synthetic observer graph.',
+    what: '`GPUBoundsFilter` selects footprint-envelope candidates, `GPUSharedPaths` finds common line runs, `gpuBuildingAdjacencyRecipe` measures those runs and components, `GPUBufferSurface` creates a synthetic inset for boundary-sampled cells, and `gpuVisibilityGraphRecipe` evaluates a small synthetic observer graph.',
     why: 'Footprint proximity, shared mapped edges, sampled nearest-site partitions and unobstructed graph connections express different relationships. Comparing their GPU outputs makes their inputs and assumptions visible.',
     howToRead:
       'All three source features are retained from the archived Chicago building dataset and projected near their source extent into a local planar metre frame. GPU shared paths are reduced to unique unordered cross-building line pairs before adjacency analysis. Tessellation uses GPU-readback inset segments and the displayed convex enclosure. The dashed enclosure and observer coordinates are analyst-defined. Incomplete, overflowing or uncertain geometric outputs are withheld.'

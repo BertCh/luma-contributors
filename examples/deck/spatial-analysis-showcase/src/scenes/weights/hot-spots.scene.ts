@@ -187,10 +187,11 @@ graph.add(new GPULocalPermutationTest({
 }));`
       : '';
   if (isCells(state)) {
-    return `import {addHotSpotAnalysisRecipe, GPULocalMoran, getGPUNeighborSearchParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
+    return `import {gpuHotSpotAnalysisRecipe, GPULocalMoran, getGPUNeighborSearchParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // One call adds the whole chain: points -> ${state.family} cells -> counts per study cell -> great-circle neighbours -> Gi* ${state.inference === 'permutation' ? '-> permutation test' : ''}
-const hotSpots = addHotSpotAnalysisRecipe(graph, {
+graph.add(gpuHotSpotAnalysisRecipe, {
+  id: 'hot-spot-analysis',
   source: {
     kind: 'points', positions, mask,           // lon/lat degrees; the mask is a category and hour filter
     family: '${state.family}', resolution: ${state.family === 'quadbin' ? state.resolution : state.h3Resolution},
@@ -207,15 +208,17 @@ const hotSpots = addHotSpotAnalysisRecipe(graph, {
   parameters,                               // GPUParameterBuffer the recipe fills from settings
   selfWeight: ${state.selfWeight === 'include' ? 1 : 0},                         // 1 is Gi*, 0 is Gi
   multipleTesting: '${state.falseDiscoveryRate ? 'benjamini-hochberg' : 'none'}',
-  zScores, bins, pValues, weights${
+  scratch: {weights},
+  output: {zScores, bins, pValues${state.inference === 'permutation' && isGi ? ', permutation: {significant}' : ''}}${
     state.inference === 'permutation' && isGi
       ? `,
   permutation: {parameters: permutationParameters, maximumPermutations: 999,
-    alternative: '${state.alternative}', maximumNeighbors: ${state.maximumNeighbors}, significant,
+    alternative: '${state.alternative}', maximumNeighbors: ${state.maximumNeighbors},
     multipleTesting: '${state.falseDiscoveryRate ? 'benjamini-hochberg' : 'none'}'}   // the permutation's own correction`
       : ''
   }
 });
+const hotSpots = graph.getContribution('hot-spot-analysis', gpuHotSpotAnalysisRecipe);
 ${
   isGi
     ? ''
@@ -294,7 +297,7 @@ export default defineScene<HotSpotsOptions>({
         {
           value: 'nature-cells',
           label: 'Chicago nature observations in cells',
-          help: '43,557 observations of 2023 binned into Quadbin or H3 cells by addHotSpotAnalysisRecipe.'
+          help: '43,557 observations of 2023 binned into Quadbin or H3 cells by gpuHotSpotAnalysisRecipe.'
         },
         {value: 'us-counties', label: 'US counties (3,109)'},
         {value: 'chicago-tracts', label: 'Chicago tracts (791)'}
@@ -780,7 +783,7 @@ export default defineScene<HotSpotsOptions>({
   snippet: getSnippet,
 
   about: {
-    what: "`GPUHotSpotAnalysis` computes the Getis-Ord Gi* z-score of every place: is the sum of the values in its neighbourhood higher or lower than random placement would give? `GPULocalMoran` computes local Moran's I and its quadrant (cluster or outlier). `GPULocalPermutationTest` replaces the normal approximation by a conditional permutation, and `addHotSpotAnalysisRecipe` chains point binning, neighbour search, Gi* and the permutation test in one call.",
+    what: "`GPUHotSpotAnalysis` computes the Getis-Ord Gi* z-score of every place: is the sum of the values in its neighbourhood higher or lower than random placement would give? `GPULocalMoran` computes local Moran's I and its quadrant (cluster or outlier). `GPULocalPermutationTest` replaces the normal approximation by a conditional permutation, and `gpuHotSpotAnalysisRecipe` chains point binning, neighbour search, Gi* and the permutation test in one call.",
     why: 'Mapping raw counts or rates shows where people are, not where something is unusual. A local test says whether a concentration exceeds what chance could produce, and false-discovery control keeps thousands of simultaneous tests honest.',
     howToRead:
       'Red places are hot spots (high values with high neighbours), blue are cold spots, gray places are not significant. For local Moran, **High-High** and **Low-Low** are clusters of similar values; **High-Low** and **Low-High** are outliers. Darker means higher confidence.'

@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTemporalReductionParameterValues,
   GPUTemporalReduction
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {getGreatCircleDistanceMeters} from '../../cartography/reference-geometry';
 import {getClassIndexOf, getClassTableLayerProps} from '../../cartography/class-table';
 import {formatCount, formatPercent} from '../../cartography/live-text';

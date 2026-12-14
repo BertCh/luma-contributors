@@ -9,7 +9,7 @@
  * leaves the GPU. The stock raster layer maps scalars through colormaps and cannot unpack colors.
  */
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   STORAGE_LAYER_PROJECTION_WGSL,
   StorageModelLayer,

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUGroupConvexHull} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {GPUPointCloudPlaneSegmentation} from '@luma-contributors/analysis/pointcloud-analysis';
 import {LIDAR_NATIVE_METRES} from './lidar-journey-canopy';
 import {createLidarJourneyGraph} from './lidar-journey-graph';

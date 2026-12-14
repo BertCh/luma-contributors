@@ -5,7 +5,7 @@
 import {type Layer} from '@deck.gl/core';
 import {getGreatCircleDistanceMeters} from '../../cartography/reference-geometry';
 import {HURRICANE_CLASS} from '../../cartography/hue-registry';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUSpatialKMeans,
   GPU_SPATIAL_KMEANS_PARAMETER_LENGTH,
@@ -14,7 +14,7 @@ import {
   GPUTrajectoryResample
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {GraphSwap} from '../../engine/graph-swap';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';

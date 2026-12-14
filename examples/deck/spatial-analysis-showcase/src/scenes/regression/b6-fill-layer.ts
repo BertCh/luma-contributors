@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
 
@@ -223,7 +224,10 @@ export class PolygonFillLayer extends Layer<PolygonFillLayerProps> {
     return [(this.state as FillState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as FillState;
     const props = this.props;
     const data = new ArrayBuffer(STYLE_BYTE_LENGTH);
@@ -251,7 +255,7 @@ export class PolygonFillLayer extends Layer<PolygonFillLayerProps> {
       props.selectedRow !== undefined && props.selectedRow >= 0 ? props.selectedRow : 0xffffffff;
     styleBuffer.write(new Uint8Array(data));
     model.setInstanceCount(props.triangleCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

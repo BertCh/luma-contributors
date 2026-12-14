@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {WebGPUBuffer} from '@luma.gl/core/webgpu';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   getGPUSplatCameraParameterValues,
   GPU_SPLAT_VIEWSHED_STATUS_OCCLUDED,

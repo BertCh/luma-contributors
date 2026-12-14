@@ -245,7 +245,7 @@ export default defineScene<HabitatConnectivityOptions>({
       title: 'Use interior cells as cost sources',
       headline: 'Cost accumulates away from source interiors',
       textAlternative: 'A GPU raster shows accumulated modeled cost from interior source cells.',
-      body: '`GPURasterWalkingCost` propagates a least-cost surface from the **fixed one-cell core** produced by `addPatchProximityRecipe`; the gold overlay marks those exact source cells. It traverses the full bounded crop using the DEM and selected class-weight table. The square-radius interior view on the previous step is a separate sensitivity map, so its slider does not change these cost sources. The cost map and source overlay are drawn from GPU output buffers.',
+      body: '`GPURasterWalkingCost` propagates a least-cost surface from the **fixed one-cell core** produced by `gpuPatchProximityRecipe`; the gold overlay marks those exact source cells. It traverses the full bounded crop using the DEM and selected class-weight table. The square-radius interior view on the previous step is a separate sensitivity map, so its slider does not change these cost sources. The cost map and source overlay are drawn from GPU output buffers.',
       options: {layer: 'cost'},
       controls: ['layer'],
       readouts: ['patchSeparation', 'costStatus']

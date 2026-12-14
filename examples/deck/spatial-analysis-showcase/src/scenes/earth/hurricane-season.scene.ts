@@ -250,7 +250,7 @@ export default defineScene<HurricaneSeasonOptions>({
     {id: 'draw', label: 'Draw', detail: 'Classed heads, trails and seasonal summaries'}
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryPlayhead, getGPUTrajectoryPlayheadParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';

@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {formatNetworkPathReadout} from '../../../../spatial-analysis-shared/network-path-readout';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUNetworkLineGraphParameterValues,
   GPU_NETWORK_LINE_GRAPH_PARAMETER_LENGTH,
@@ -18,8 +18,8 @@ import {
   GPUCommandGraph,
   createTransientView,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';

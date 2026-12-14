@@ -19,7 +19,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUContiguityWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
 // Deep path until the main session adds the regionalization names to the entry barrel.
 import {

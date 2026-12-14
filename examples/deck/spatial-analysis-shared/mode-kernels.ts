@@ -8,14 +8,14 @@
  * name, a WGSL body that runs once per in-range `index`.
  */
 
-import type {Binding} from '@luma.gl/core';
+import type {Binding} from '@luma.gl/core/api';
 import {Computation} from '@luma.gl/engine';
 import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 
 const WORKGROUP_SIZE = 256;
 

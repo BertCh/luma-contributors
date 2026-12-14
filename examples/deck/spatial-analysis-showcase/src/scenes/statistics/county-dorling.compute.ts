@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {CommandEncoder, Buffer} from '@luma.gl/core';
+import type {CommandEncoder, Buffer} from '@luma.gl/core/api';
 import {GPUDorlingCartogram} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {createAnalysisFrameProjection} from '../../engine/analysis-frame';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';

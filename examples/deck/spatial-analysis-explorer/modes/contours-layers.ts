@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, RenderPass} from '@luma.gl/core';
+import type {LayerDrawOptions} from '@deck.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import type {Model} from '@luma.gl/engine';
 import {
   SpatialAnalysisRasterLayer,
@@ -143,7 +144,10 @@ struct BandVertexOutput {
     };
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as LayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
@@ -151,7 +155,7 @@ struct BandVertexOutput {
     if (!drawCommands) return;
     // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     drawCommands.draw(renderPass, drawCommandIndex);
   }
 }

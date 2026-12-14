@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer, type CommandEncoder} from '@luma.gl/core';
+import {Buffer, type CommandEncoder} from '@luma.gl/core/api';
 import type {LoadedDataset} from '../../data/catalog';
 import {
   GPUCrossVariogram,
@@ -12,8 +12,8 @@ import {
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createPolygonMeshBuffers} from '../../engine/polygon-buffers';
 import {buildPolygonMesh} from '../../cartography/polygon-mesh';
 import {SpatialAnalysisPolygonLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';

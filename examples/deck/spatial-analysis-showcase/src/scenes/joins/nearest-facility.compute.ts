@@ -4,7 +4,7 @@
 
 import {getWebMercatorMetersPerPixel} from '../../engine/web-mercator';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUNearestFeatureJoin,
   GPUNearestFeatureWeights,
@@ -15,7 +15,7 @@ import {
   createTransientView,
   GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {
   SpatialAnalysisPointLayer,

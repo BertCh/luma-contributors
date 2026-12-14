@@ -6,7 +6,7 @@ import {
   GPURasterWindow,
   type GPURasterWindowOutput
 } from '@luma-contributors/analysis/raster-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import type {NumericRasterData} from '@loaders.gl/core/loader-utils';
 

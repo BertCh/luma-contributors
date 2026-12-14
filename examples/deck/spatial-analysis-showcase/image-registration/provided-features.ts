@@ -12,10 +12,10 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {
   createTransientView,
-  GPUCompaction,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUCompaction} from '@luma.gl/graph/gpu-primitives';
 import {GPUSimilaritySearch} from '@luma.gl/graph/gpu-vector-search';
 import {IS_FINITE_VALUE_WGSL} from '../../../../modules/analysis/src/analysis-core/kernels/wgsl-common';
 import {createXFeatAffineNodes} from '../../../../modules/analysis/src/raster-analysis/image-feature-match/image-feature-match-affine';

@@ -9,6 +9,29 @@ An interactive WebGPU atlas of luma.gl's experimental spatial-analysis contribut
 The standalone showcase's `build:pages` script sets the Vite base to `/luma.gl/`. Local
 development uses `/`.
 
+## Great-circle midpoints with stock deck.gl layers
+
+[createRouteMidpoints](great-circle-pairs/analysis.ts) is a standalone integration example.
+Supply Deck's WebGPU device and two single-chunk `GPUVector<'float32x2'>` columns of
+longitude and latitude. Each row pairs an origin with a target. The layer draws the
+midpoint with four pixels of radius per 100 km, capped at 20 pixels. It hides ambiguous
+near-antipodal midpoints while preserving row indices for picking.
+
+```ts
+const routes = await createRouteMidpoints(device, {origins, targets});
+deck.setProps({layers: [routes.layer]});
+// After changing the coordinates, keeping the same number of rows
+await routes.update({origins, targets});
+deck.redraw('updated routes');
+// At teardown, release the layer before its GPU attributes.
+deck.finalize();
+routes.destroy();
+```
+
+The application owns the input vectors. Run the [browser test](../../../modules/analysis/test/gpu-spatial-analysis/geometry-measures/great-circle-deck.spec.ts)
+from the repository root with `yarn test-headless great-circle-deck.spec.ts`. It generates
+two routes, updates them twice, checks picking and verifies buffer ownership.
+
 ## Earth Simulator
 
 Start the showcase and choose **Earth Simulator** in the navigation. The page runs one adaptive

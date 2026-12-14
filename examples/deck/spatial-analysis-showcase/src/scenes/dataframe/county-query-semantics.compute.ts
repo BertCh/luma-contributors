@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUData, GPURecordBatch, GPUTable, GPUVector} from '@luma.gl/graph/api';
 import {GPUDataFrame, column, literal, not} from '@luma.gl/graph/gpu-dataframe';
-import type {GPUDataFrameQueryParameters} from '@luma.gl/graph/gpu-dataframe';
-import {GPURecordBatch, GPUTable} from '@luma.gl/graph/gpu-tables';
+import type {GPUDataFrameQuery, GPUDataFrameQueryParameters} from '@luma.gl/graph/gpu-dataframe';
 import type {PolygonMesh} from '../../cartography/polygon-mesh';
 import {createFeatureLocator, getPolygonLayout, buildPolygonMesh} from '../statistics/b5-geometry';
 import {loadPolygonLayout} from '../geometry/b3-common';
@@ -15,6 +13,7 @@ import {getLocalProjector, projectRingsToSegments} from '../../cartography/segme
 import {SpatialAnalysisPolygonLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {createPolygonMeshBuffers} from '../../engine/polygon-buffers';
 import {SpatialAnalysisResources, formatCount} from '../../engine/resources';
+import {getJoinSummaryWord} from './join-summary';
 import {SummaryReader} from '../../engine/summary-reader';
 import {LocalMetricProjection} from '../../engine/projection';
 import {fetchJson} from '../../data/loaders';
@@ -99,8 +98,8 @@ type SortVariant = {
   direction: 'ascending' | 'descending';
   nulls: 'first' | 'last';
   nans: 'first' | 'last';
-  global: ReturnType<ReturnType<GPUDataFrame<CountyColumns>['sortByGlobal']>['compile']>;
-  batches: ReturnType<ReturnType<GPUDataFrame<CountyColumns>['sortBy']>['compile']>;
+  global: ReturnType<ReturnType<GPUDataFrameQuery<CountyColumns>['sortByGlobal']>['compile']>;
+  batches: ReturnType<ReturnType<GPUDataFrameQuery<CountyColumns>['sortBy']>['compile']>;
 };
 type DiagnosticSortVariant = SortVariant & {globalPreview: Buffer};
 
@@ -119,7 +118,9 @@ function makeVector<Format extends 'uint32' | 'float32'>(
     type: 'data',
     name,
     format,
-    data: [new GPUData<Format>({buffer, format, length: rowCount, byteOffset, ownsBuffer: false})],
+    data: [
+      new GPUData<Format>({buffer, format, length: rowCount, byteOffset, bufferOwnership: 'borrow'})
+    ],
     ownsData: false
   });
 }
@@ -135,35 +136,35 @@ function makeCountyBatch(
       format: 'uint32',
       length: count,
       byteOffset: start * 4,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     }),
     stateFips: new GPUData<'uint32'>({
       buffer: buffers.stateFips,
       format: 'uint32',
       length: count,
       byteOffset: start * 4,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     }),
     share2016: new GPUData<'float32'>({
       buffer: buffers.share2016,
       format: 'float32',
       length: count,
       byteOffset: start * 4,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     }),
     share2020: new GPUData<'float32'>({
       buffer: buffers.share2020,
       format: 'float32',
       length: count,
       byteOffset: start * 4,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     }),
     share2024: new GPUData<'float32'>({
       buffer: buffers.share2024,
       format: 'float32',
       length: count,
       byteOffset: start * 4,
-      ownsBuffer: false
+      bufferOwnership: 'borrow'
     })
   };
   const fields = [
@@ -344,7 +345,7 @@ export async function createCountyQuerySemantics(
               format: 'uint32',
               length: (stateBatchStarts[index + 1] ?? rowCount) - start,
               byteOffset: start * 4,
-              ownsBuffer: false
+              bufferOwnership: 'borrow'
             })
         ),
         ownsData: false
@@ -360,7 +361,7 @@ export async function createCountyQuerySemantics(
               format: 'uint32',
               length: (stateBatchStarts[index + 1] ?? rowCount) - start,
               byteOffset: start * 4,
-              ownsBuffer: false
+              bufferOwnership: 'borrow'
             })
         ),
         ownsData: false
@@ -376,7 +377,7 @@ export async function createCountyQuerySemantics(
               format: 'uint32',
               length: (stateBatchStarts[index + 1] ?? rowCount) - start,
               byteOffset: start * 4,
-              ownsBuffer: false
+              bufferOwnership: 'borrow'
             })
         ),
         ownsData: false
@@ -413,7 +414,7 @@ export async function createCountyQuerySemantics(
               format: 'uint32',
               length: (stateBatchStarts[index + 1] ?? rowCount) - start,
               byteOffset: start * 4,
-              ownsBuffer: false
+              bufferOwnership: 'borrow'
             })
         ),
         ownsData: false
@@ -436,26 +437,33 @@ export async function createCountyQuerySemantics(
     Float32Array.from(observedShares)
   );
   const joinTypes = ['inner', 'left', 'semi', 'anti'] as const;
-  const joinQueries = joinTypes.map(joinType =>
-    frame[
-      joinType === 'inner'
-        ? 'innerJoin'
-        : joinType === 'left'
-          ? 'leftJoin'
-          : joinType === 'semi'
-            ? 'semiJoin'
-            : 'antiJoin'
-    ](observedFrame, {
-      leftOn: 'fips',
-      rightOn: 'fips',
-      capacity: rowCount,
-      indexCapacity: 8192,
-      maxProbeCount: 16
-    }).compile(
-      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: `county-${joinType}-join`})
-    )
-  );
+  const joinQueries = joinTypes.map(joinType => {
+    const plan = frame
+      .query()
+      [
+        joinType === 'inner'
+          ? 'innerJoin'
+          : joinType === 'left'
+            ? 'leftJoin'
+            : joinType === 'semi'
+              ? 'semiJoin'
+              : 'antiJoin'
+      ](observedFrame, {
+        leftOn: 'fips',
+        rightOn: 'fips',
+        capacity: rowCount,
+        indexCapacity: 8192,
+        maxProbeCount: 16
+      });
+    const graph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+      id: `county-${joinType}-join`
+    });
+    graph.add(plan, {id: 'join'});
+    const outputs = graph.getContribution('join', plan);
+    return {...outputs, compiled: graph.compile()};
+  });
   const lookupQuery = frame
+    .query()
     .lookup(observedFrame, {
       leftOn: 'fips',
       rightOn: 'fips',
@@ -466,9 +474,11 @@ export async function createCountyQuerySemantics(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-observed-lookup'})
     );
   const nullQuery = frame
+    .query()
     .aggregate({counties: 'count'})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-null-count'}));
   const validSharesQuery = frame
+    .query()
     .aggregate({
       valid2016: {count: 'share2016'},
       valid2020: {count: 'share2020'},
@@ -476,10 +486,12 @@ export async function createCountyQuerySemantics(
     })
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-shares'}));
   const nullFilterQuery = frame
+    .query()
     .filter(column('share2024').isNull())
     .aggregate({missing: 'count'})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-null-filter'}));
   const changeQuery = frame
+    .query()
     .withColumn(
       'gpuChange2020to2024',
       column('share2024').subtract(column('share2020')).multiply(literal(100))
@@ -488,6 +500,7 @@ export async function createCountyQuerySemantics(
     .aggregate({meanChange: {mean: 'gpuChange2020to2024'}, counties: 'count'})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-share-change'}));
   const groupQuery = frame
+    .query()
     .filter(column('share2024').isValid())
     .groupBy('stateFips', {groupCount: 57})
     .aggregate({counties: 'count', meanShare: {mean: 'share2024'}})
@@ -496,6 +509,7 @@ export async function createCountyQuerySemantics(
   // Source shares are fractions, not percentages. Retain the county-aligned validity sidecar so
   // complements, margins, null-aware NOT, and tie predicates use the original 3,109 rows.
   const expressionQuery = frame
+    .query()
     .withColumn('republicanShare2024', column('share2024').negate().add(literal(1)))
     .withColumn(
       'normalizedMargin2024',
@@ -512,12 +526,14 @@ export async function createCountyQuerySemantics(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-share-expressions'})
     );
   const notAboveHalfQuery = frame
+    .query()
     .filter(not(column('share2024').greaterThan(literal(0.5))))
     .aggregate({notAboveHalf: 'count'})
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-not-above-half'})
     );
   const notAboveHalfOrUnknownQuery = frame
+    .query()
     .filter(
       column('share2024')
         .isNull()
@@ -530,10 +546,12 @@ export async function createCountyQuerySemantics(
       })
     );
   const tieQuery = frame
+    .query()
     .filter(column('share2024').equal(literal(0.5)))
     .aggregate({ties: 'count'})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-share-ties'}));
   const nonTieQuery = frame
+    .query()
     .filter(column('share2024').notEqual(literal(0.5)))
     .aggregate({nonTies: 'count'})
     .compile(
@@ -556,16 +574,22 @@ export async function createCountyQuerySemantics(
         direction,
         nulls,
         nans: 'last',
-        global: frame.sortByGlobal('share2024', options).compile(
-          new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-            id: `county-global-${direction}-${nulls}`
-          })
-        ),
-        batches: stateFrame.sortBy('share2024', options).compile(
-          new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-            id: `county-state-batches-${direction}-${nulls}`
-          })
-        )
+        global: frame
+          .query()
+          .sortByGlobal('share2024', options)
+          .compile(
+            new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+              id: `county-global-${direction}-${nulls}`
+            })
+          ),
+        batches: stateFrame
+          .query()
+          .sortBy('share2024', options)
+          .compile(
+            new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+              id: `county-state-batches-${direction}-${nulls}`
+            })
+          )
       });
     }
   }
@@ -582,32 +606,39 @@ export async function createCountyQuerySemantics(
           `valid-nan-order-preview-${direction}-${nans}`,
           DISPLAY_ROWS * 2 * 4
         ),
-        global: diagnosticFrame.sortByGlobal('share2024', options).compile(
-          new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-            id: `county-global-valid-nan-${direction}-${nans}`
-          })
-        ),
-        batches: diagnosticStateFrame.sortBy('share2024', options).compile(
-          new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
-            id: `county-state-batches-valid-nan-${direction}-${nans}`
-          })
-        )
+        global: diagnosticFrame
+          .query()
+          .sortByGlobal('share2024', options)
+          .compile(
+            new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+              id: `county-global-valid-nan-${direction}-${nans}`
+            })
+          ),
+        batches: diagnosticStateFrame
+          .query()
+          .sortBy('share2024', options)
+          .compile(
+            new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+              id: `county-state-batches-valid-nan-${direction}-${nans}`
+            })
+          )
       });
     }
   }
   const diagnosticValidQuery = diagnosticFrame
+    .query()
     .aggregate({valid: {count: 'share2024'}})
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-nan-diagnostic'})
     );
   const diagnosticNullQuery = diagnosticFrame
+    .query()
     .filter(column('share2024').isNull())
     .aggregate({missing: 'count'})
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-null-nan-diagnostic'})
     );
   const allQueries = [
-    ...joinQueries,
     lookupQuery,
     nullQuery,
     validSharesQuery,
@@ -625,12 +656,13 @@ export async function createCountyQuerySemantics(
     summaryBuffers.push({buffer: getPhysicalBuffer(data), size});
   }
   joinQueries.forEach(query => {
-    query.requiredCounts.data.forEach(data => addSummary(data, 4));
-    query.overflows.data.forEach(data => addSummary(data, 4));
-    addSummary(query.indexStatistics.data[0], 24);
-    query.lookupStatistics.data.forEach(data => addSummary(data, 16));
-    addSummary(query.contractViolation.data[0], 4);
+    summaryBuffers.push(...query.requiredCounts.data.map(getJoinSummaryWord));
+    summaryBuffers.push(...query.overflows.data.map(getJoinSummaryWord));
+    summaryBuffers.push(getJoinSummaryWord(query.contractViolation));
   });
+  // The four joins and lookup use the same source rows, right keys and probe limits.
+  // Only the lookup exposes the shared key distribution and probe statistics.
+  addSummary(lookupQuery.indexStatistics.data[0], 24);
   addSummary(lookupQuery.lookupStatistics.data[0], 16);
   addSummary(nullQuery.table.gpuVectors['counties'].data[0], 4);
   addSummary(validSharesQuery.table.gpuVectors['valid2016'].data[0], 4);
@@ -692,45 +724,27 @@ export async function createCountyQuerySemantics(
           overflow ||= view.getUint32(offset, true) !== 0;
           offset += 4;
         }
-        const statsOffset = offset;
-        const duplicateKeys = view.getUint32(statsOffset + 4, true);
-        const indexOverflow = view.getUint32(statsOffset + 8, true);
-        offset += 24;
-        let probes = 0;
-        let maximumProbe = 0;
-        for (
-          let batchIndex = 0;
-          batchIndex < joinQueries[joinIndex].lookupStatistics.data.length;
-          batchIndex++
-        ) {
-          probes += view.getUint32(offset + 8, true);
-          maximumProbe = Math.max(maximumProbe, view.getUint32(offset + 12, true));
-          offset += 16;
-        }
         const contractViolation = view.getUint32(offset, true) !== 0;
         offset += 4;
-        allJoinOverflow ||=
-          overflow || indexOverflow !== 0 || contractViolation || duplicateKeys !== 0;
+        allJoinOverflow ||= overflow || contractViolation;
         joinDescriptions += `${joinTypes[joinIndex]} ${formatCount(rows)}${overflow ? ' overflow' : ''}; `;
-        if (ctx.options.join === joinTypes[joinIndex]) {
-          ctx.setReadout(
-            'joinDiagnostics',
-            `${formatCount(probes)} probes, max ${maximumProbe}; ${duplicateKeys} duplicate keys`
-          );
-        }
       }
+      const duplicateKeys = view.getUint32(offset + 4, true);
+      const indexOverflow = view.getUint32(offset + 8, true);
+      allJoinOverflow ||= indexOverflow !== 0 || duplicateKeys !== 0;
+      offset += 24;
       const lookupStart = offset;
       const lookupMatched = view.getUint32(lookupStart, true);
       const lookupMissing = view.getUint32(lookupStart + 4, true);
       const lookupProbes = view.getUint32(lookupStart + 8, true);
       const lookupMaximumProbe = view.getUint32(lookupStart + 12, true);
       offset += 16;
-      if (ctx.options.join === 'lookup') {
-        ctx.setReadout(
-          'joinDiagnostics',
-          `${formatCount(lookupProbes)} probes, max ${lookupMaximumProbe}; source-aligned output`
-        );
-      }
+      const diagnostic =
+        ctx.options.join === 'lookup' ? 'source-aligned output' : `${duplicateKeys} duplicate keys`;
+      ctx.setReadout(
+        'joinDiagnostics',
+        `${formatCount(lookupProbes)} probes, max ${lookupMaximumProbe}; ${diagnostic}`
+      );
       const countyRows = view.getUint32(offset, true);
       offset += 4;
       const valid2016Rows = view.getUint32(offset, true);
@@ -936,6 +950,7 @@ export async function createCountyQuerySemantics(
       const signature = JSON.stringify(ctx.options);
       latestSignature = signature;
       if (dirty || !encoded) {
+        for (const {compiled} of joinQueries) compiled.encode(commandEncoder, {parameters: {}});
         for (const query of allQueries) query.encode(commandEncoder, {});
         for (const variant of diagnosticSortVariants) {
           const globalIndices = variant.global.globalRowIndices.data[0];
@@ -1057,6 +1072,7 @@ export async function createCountyQuerySemantics(
     destroy() {
       destroyed = true;
       summaryReader.stop();
+      joinQueries.forEach(({compiled}) => compiled.destroy());
       allQueries.forEach(query => query.destroy());
       stateFrame.destroy();
       diagnosticStateFrame.destroy();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {expect, it, vi} from 'vitest';
 import {GPU_POSE_RECORD_LAYOUT} from '../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {GPU_OBJECT_BOX_RECORD_LAYOUT} from '../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';

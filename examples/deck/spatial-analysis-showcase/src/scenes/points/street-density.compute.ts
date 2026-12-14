@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import {
   getGPULineDensityParameterValues,
   GPU_LINE_DENSITY_PARAMETER_LENGTH,
@@ -11,7 +11,7 @@ import {
   GPULineLengthPerPolygon
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassBreaks, getClassCounts, getGoodnessOfVarianceFit} from '../../cartography/breaks';
 import {
   getClassIndexOf,

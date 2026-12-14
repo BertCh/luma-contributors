@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUCalendarBucketsParameterValues,
   getGPUTemporalReductionParameterValues,
@@ -12,7 +12,7 @@ import {
   GPUTemporalReduction
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
-  addSpaceTimeHotSpotsRecipe,
+  gpuSpaceTimeHotSpotsRecipe,
   getGPUNeighborSearchParameterValues,
   GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH,
   GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
@@ -27,8 +27,8 @@ import {
   type GPUInferenceMetadata,
   type GPUMultipleTestingMethod
 } from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {createPlaybackClock} from '../../engine/playback';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisRasterLayer} from '../../engine/layers';
@@ -155,7 +155,7 @@ type Variant = {
 
 /**
  * Emerging hot spot analysis of Chicago nature observations. One cube (cells x time slices) of event counts is
- * built on the GPU three ways: `addSpaceTimeHotSpotsRecipe` over absolute calendar months or five-day periods
+ * built on the GPU three ways: `gpuSpaceTimeHotSpotsRecipe` over absolute calendar months or five-day periods
  * of 2023, or `GPUTemporalReduction` over seven-day buckets. `GPUEmergingHotSpots` then runs space-time Gi*, a
  * multiple-testing correction over all valid bins, the Mann-Kendall trend and the 18-code classification (17
  * categories plus `UNDETERMINED`), with the neighborhood either a
@@ -406,8 +406,9 @@ export async function createEmergingHotSpots(
       };
       inference = applySettings(settings);
     } else {
-      const recipe = addSpaceTimeHotSpotsRecipe(graph, {
-        id: `${id}-recipe`,
+      const recipeId = `${id}-recipe`;
+      graph.add(gpuSpaceTimeHotSpotsRecipe, {
+        id: recipeId,
         timestamps: v('time-words', timeWordsBuffer, 'uint32x2', eventCount),
         mask: v('event-mask', eventMaskBuffer, 'uint32', eventCount),
         calendarParameters: calendarParameters.importToGraph(graph),
@@ -443,6 +444,7 @@ export async function createEmergingHotSpots(
           coldSliceCount: v('cold-slices', coldSlices, 'uint32', cellCount)
         }
       });
+      const recipe = graph.getContribution(recipeId, gpuSpaceTimeHotSpotsRecipe);
       applySettings = nextSettings => {
         recipe.setSettings(nextSettings);
         return recipe.inference;

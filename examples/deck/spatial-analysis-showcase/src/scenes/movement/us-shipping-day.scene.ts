@@ -612,7 +612,7 @@ export default defineScene<UsShippingOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryPlayhead, GPULineDensity, GPUZoneEvents,
   getGPUTrajectoryPlayheadParameterValues, getGPULineDensityParameterValues

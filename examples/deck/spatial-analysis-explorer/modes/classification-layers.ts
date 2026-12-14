@@ -10,13 +10,14 @@
  */
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {SpatialAnalysisRasterLayer} from '../spatial-analysis-layers';
 
@@ -283,12 +284,15 @@ export class PackedQuadbinCellLayer extends Layer<PackedQuadbinCellLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     const {inset = 0.03, opacity = 0.85, capacity} = this.props;
     styleBuffer.write(Float32Array.of(inset, opacity, 0, 0));
     model.setInstanceCount(capacity);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

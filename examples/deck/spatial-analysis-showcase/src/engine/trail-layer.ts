@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {LayerContext, UpdateParameters} from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import type {LayerContext, LayerDrawOptions, UpdateParameters} from '@deck.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   SpatialAnalysisBaseLayer,
   getSpatialAnalysisStyleWgsl,
@@ -418,7 +418,10 @@ export class SpatialAnalysisTrailLayer extends SpatialAnalysisBaseLayer<SpatialA
     return Math.max(0, Math.floor(vertexCount) - 1);
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
@@ -427,7 +430,7 @@ export class SpatialAnalysisTrailLayer extends SpatialAnalysisBaseLayer<SpatialA
     const instances = (this.props.headRadiusPixels ?? 0) > 0 ? rows * 2 : rows;
     if (instances <= 0) return;
     model.setInstanceCount(instances);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

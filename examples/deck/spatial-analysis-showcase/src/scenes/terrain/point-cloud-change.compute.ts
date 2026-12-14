@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import type {Layer} from '@deck.gl/core';
-import type {Binding, Buffer} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {Binding, Buffer} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
   GPUCommandGraph,
-  createGPUComputeCommandNode,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUPointCloudChange,
   GPUPointCloudFeatures,
@@ -396,7 +396,8 @@ export async function createPointCloudChange(
             }
           })
         );
-        const maskInvalidNormalsNode = createGPUComputeCommandNode<void>({
+        const maskInvalidNormalsNode = {
+          type: 'compute',
           id: 'icp-mask-invalid-target-normals',
           resources: [
             {buffer: targetFeatureStatusView, usage: 'storage-read'},
@@ -449,7 +450,7 @@ fn main(@builtin(global_invocation_id) invocation: vec3<u32>) {
               destroy: () => kernel.destroy()
             };
           }
-        });
+        } satisfies GPUCommandGraphComputeNode<void>;
         graph.add(maskInvalidNormalsNode);
       }
       icpResources = {

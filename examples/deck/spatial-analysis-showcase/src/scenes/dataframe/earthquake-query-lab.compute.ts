@@ -4,14 +4,13 @@
 
 import type {Layer} from '@deck.gl/core';
 
-import {Buffer} from '@luma.gl/core';
-import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUData, GPURecordBatch, GPUTable, GPUVector} from '@luma.gl/graph/api';
 import {GPUDataFrame, column, literal, parameter} from '@luma.gl/graph/gpu-dataframe';
-import {GPURecordBatch, GPUTable} from '@luma.gl/graph/gpu-tables';
 import type {GPUDataFrameQueryParameters} from '@luma.gl/graph/gpu-dataframe';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import {formatCount, SpatialAnalysisResources} from '../../engine/resources';
+import {getJoinSummaryWord} from './join-summary';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
 
@@ -59,7 +58,9 @@ function vectorFromBuffer<Format extends 'float32' | 'float32x2' | 'uint32'>(
     type: 'data',
     name,
     format,
-    data: [new GPUData<Format>({buffer, format, length: rowCount, byteOffset, ownsBuffer: false})],
+    data: [
+      new GPUData<Format>({buffer, format, length: rowCount, byteOffset, bufferOwnership: 'borrow'})
+    ],
     ownsData: false
   });
 }
@@ -131,35 +132,35 @@ export async function createEarthquakeQueryLab(
         format: 'float32x2',
         length: count,
         byteOffset: start * 8,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       }),
       magnitude: new GPUData<'float32'>({
         buffer: sourceBuffers.magnitude,
         format: 'float32',
         length: count,
         byteOffset: start * 4,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       }),
       depth: new GPUData<'float32'>({
         buffer: sourceBuffers.depth,
         format: 'float32',
         length: count,
         byteOffset: start * 4,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       }),
       year: new GPUData<'float32'>({
         buffer: sourceBuffers.year,
         format: 'float32',
         length: count,
         byteOffset: start * 4,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       }),
       eventType: new GPUData<'uint32'>({
         buffer: sourceBuffers.eventType,
         format: 'uint32',
         length: count,
         byteOffset: start * 4,
-        ownsBuffer: false
+        bufferOwnership: 'borrow'
       })
     };
     return new GPURecordBatch<EarthquakeColumns>({gpuData, fields, numRows: count, sourceInfo});
@@ -196,6 +197,7 @@ export async function createEarthquakeQueryLab(
   resources.track({destroy: () => typeDimension.destroy()});
 
   const predicate = selectedFrame
+    .query()
     .withColumn('yearsFromStart', column('year').subtract(parameter('startYear', MINIMUM_YEAR)))
     .filter(column('magnitude').greaterThanOrEqual(parameter('minimumMagnitude', 4)))
     .filter(
@@ -250,6 +252,7 @@ export async function createEarthquakeQueryLab(
     }))
   );
   const batchPredicate = yearFrame
+    .query()
     .withColumn('yearsFromStart', column('year').subtract(parameter('startYear', MINIMUM_YEAR)))
     .filter(column('magnitude').greaterThanOrEqual(parameter('minimumMagnitude', 4)))
     .filter(
@@ -280,6 +283,7 @@ export async function createEarthquakeQueryLab(
   );
   // Probe the complete archive so filtered-out rows are not counted as missing keys.
   const typeLookupQuery = selectedFrame
+    .query()
     .lookup(typeDimension, {leftOn: 'eventType', rightOn: 'typeCode'})
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'quake-query-type-lookup'})
@@ -294,11 +298,15 @@ export async function createEarthquakeQueryLab(
     ownership: 'borrowed'
   });
   resources.track({destroy: () => earthquakeTypes.destroy()});
-  const otherTypeQuery = frame
-    .antiJoin(earthquakeTypes, {leftOn: 'eventType', rightOn: 'typeCode'})
-    .compile(
-      new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'quake-query-other-types'})
-    );
+  const otherTypes = frame
+    .query()
+    .antiJoin(earthquakeTypes, {leftOn: 'eventType', rightOn: 'typeCode'});
+  const otherTypeGraph = new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {
+    id: 'quake-query-other-types'
+  });
+  otherTypeGraph.add(otherTypes, {id: 'join'});
+  const otherTypeOutputs = otherTypeGraph.getContribution('join', otherTypes);
+  const otherTypeQuery = otherTypeGraph.compile();
 
   const summaryData = summaryQuery.table.gpuVectors;
   const histogramData = histogramQuery.table.gpuVectors.count;
@@ -321,8 +329,8 @@ export async function createEarthquakeQueryLab(
         query.selectedCounts.data.map(data => ({buffer: physicalBuffer(data), size: 4}))
       ),
       {buffer: physicalBuffer(typeLookupQuery.lookupStatistics.data[0]), size: 16},
-      {buffer: physicalBuffer(otherTypeQuery.selectedCounts.data[0]), size: 4},
-      {buffer: physicalBuffer(otherTypeQuery.overflows.data[0]), size: 4}
+      getJoinSummaryWord(otherTypeOutputs.selectedCounts.data[0]),
+      getJoinSummaryWord(otherTypeOutputs.overflows.data[0])
     ],
     bytes => {
       if (readbackSignature !== latestQuerySignature) return;
@@ -429,7 +437,7 @@ export async function createEarthquakeQueryLab(
         for (const {query} of globalTopQueries) query.encode(commandEncoder, currentParameters);
         for (const {query} of batchTopQueries) query.encode(commandEncoder, currentParameters);
         typeLookupQuery.encode(commandEncoder, {});
-        otherTypeQuery.encode(commandEncoder, {});
+        otherTypeQuery.encode(commandEncoder, {parameters: {}});
         encodedOnce = true;
         queryDirty = false;
         if (!reader.isPending) readbackSignature = signature;

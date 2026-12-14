@@ -5,10 +5,10 @@
 import {LocalMetricProjection} from '../../engine/projection';
 import type {Layer} from '@deck.gl/core';
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {VALIDATION_FOLD_COLORS} from './health-regression.constants';
 import {
-  addSpatialRegressionRecipe,
+  gpuSpatialRegressionRecipe,
   getGPUNeighborSearchParameterValues,
   getGPUOrdinaryLeastSquaresModelResult,
   getGPUOrdinaryLeastSquaresParameterValues,
@@ -59,8 +59,8 @@ import {
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {
@@ -194,7 +194,7 @@ const VALIDATION_BLOCK_SIZE_METERS = 3000;
 
 /**
  * Regression of a PLACES health outcome on tract covariates for Chicago. The recipe graph
- * (`addSpatialRegressionRecipe`) runs `GPUOrdinaryLeastSquares`, `GPUSpatialRegressionDiagnostics`
+ * (`gpuSpatialRegressionRecipe`) runs `GPUOrdinaryLeastSquares`, `GPUSpatialRegressionDiagnostics`
  * and a residual `GPULocalMoran` on the study tracts; `GPUSpatialTwoStageLeastSquares` and
  * `GPUSpatialErrorGM` fit the lag and error alternatives on the same weights. Weights come from a
  * compiled `GPUContiguityWeights` (queen or rook, row-standardized by `GPUSpatialWeightsTransform`)
@@ -591,7 +591,7 @@ export async function createHealthRegression(
       view(graph, 'predictors', buffers.predictors, 'float32', rowCount * predictorCount);
     const responseView = (graph: GPUCommandGraph<void>) =>
       view(graph, 'response', responseBuffer, 'float32', rowCount);
-    const recipeResult = addSpatialRegressionRecipe(recipeGraph, {
+    recipeGraph.add(gpuSpatialRegressionRecipe, {
       id: 'health',
       predictors: predictorView(recipeGraph),
       response: responseView(recipeGraph),
@@ -661,6 +661,7 @@ export async function createHealthRegression(
         }
       }
     });
+    const recipeResult = recipeGraph.getContribution('health', gpuSpatialRegressionRecipe);
     recipeGraph.add(
       createRegressionResidualDisplayNode(recipeGraph, {
         id: 'ols-residual-display',

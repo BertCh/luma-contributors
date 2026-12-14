@@ -3,8 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 /**
- * Light and shadow in data space over the San Francisco elevation raster (the kepler.gl "Light &
- * Shadow" idea, computed on the GPU from the DEM instead of drawn by a lighting effect).
+ * Light and shadow in data space over the San Francisco elevation raster, computed on the GPU from the DEM.
  *
  * Four compiled graphs, all built once in `create`:
  * - `setup` (encoded once, on the first frame): `GPUTerrainDerivatives` (slope and aspect) and
@@ -22,11 +21,7 @@
  */
 
 import {scheduleReadback} from '../readback-scheduling';
-import {
-  GPUCommandGraph,
-  GPUReadbackRing,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, GPUReadbackRing, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getGPUReliefShadingParameterValues,
   getGPUSolarPositionParameterValues,

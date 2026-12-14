@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type Layer} from '@deck.gl/core';
-import {assert, type Buffer} from '@luma.gl/core';
+import {assert, type Buffer} from '@luma.gl/core/api';
 import {
   computeAdjacencyMatrixOrder,
   decodeGPUNetworkCoarseningSummaryWords,
@@ -14,7 +14,7 @@ import {
   GPUNetworkCoarsening
 } from '@luma-contributors/analysis/gpu-network';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getClassIndexOf,
   getClassLabel,

@@ -22,13 +22,9 @@ import {
   GPURasterZonalStatistics,
   type GPURasterMaskPolygonsStatus
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Device} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  GPUReduction,
-  GPUTranspose,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {GPUReduction, GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {GPURasterConnectedComponents, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';

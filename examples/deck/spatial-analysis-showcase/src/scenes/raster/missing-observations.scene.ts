@@ -487,7 +487,7 @@ export default defineScene<MissingObservationsOptions>({
     }
   ],
   about: {
-    what: '`GPURasterFillNoData` preserves original valid cells and estimates only missing locations from original donors. `addSurfacePreparationRecipe` composes that fill with an optional median rank filter and reports original-valid, filled, filtered and unresolved provenance. The grayscale morphology and reconstruction outputs operate on measured reflectance; the contour classifier reports per-cell marching-squares cases and bounded line geometry.',
+    what: '`GPURasterFillNoData` preserves original valid cells and estimates only missing locations from original donors. `gpuSurfacePreparationRecipe` composes that fill with an optional median rank filter and reports original-valid, filled, filtered and unresolved provenance. The grayscale morphology and reconstruction outputs operate on measured reflectance; the contour classifier reports per-cell marching-squares cases and bounded line geometry.',
     why: 'An interpolation can be evaluated where measurements were deliberately withheld, while real gaps require a different kind of evidence: donor support, unresolved cells and explicit uncertainty rather than invented error scores.',
     howToRead:
       'The selected cell marker links the map to the readouts and chart. The mask uses orange for withheld or source-missing cells; the interpolation footprint marks GPU-created values. The error map is defined only over July holdouts. The contour map keeps the NIR raster beneath its isolines.'

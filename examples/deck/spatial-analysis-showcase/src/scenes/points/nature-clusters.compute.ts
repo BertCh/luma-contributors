@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
-  addClusterAndOutlineRecipe,
+  gpuClusterAndOutlineRecipe,
   getGPUGeographicDistributionParameterValues,
   getGPUSpatialKMeansParameterValues,
   getGPUDBSCANParameterValues,
@@ -19,7 +19,7 @@ import {
   GPUDBSCAN
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassTableLayerProps} from '../../cartography/class-table';
 import {CHICAGO, findPlace, nearestPlace, nearestPlaceLabel} from '../../cartography/gazetteer';
 import {
@@ -448,7 +448,7 @@ export async function createNatureClusters(
         format: F,
         length: number
       ) => importGraphBuffer(graph, name, buffer, format, length);
-      addClusterAndOutlineRecipe(graph, {
+      graph.add(gpuClusterAndOutlineRecipe, {
         id: 'cluster-outline',
         points: {
           kind: 'points',

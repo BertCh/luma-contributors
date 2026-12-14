@@ -10,13 +10,14 @@
  */
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {getCompareState} from '../../engine/layers';
 import {clamp} from '@math.gl/core/matrix';
@@ -297,7 +298,10 @@ export class ColorRasterLayer extends Layer<ColorRasterLayerProps> {
     }
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as LayerState;
     if (!model || !styleBuffer) return;
     const {
@@ -338,7 +342,7 @@ export class ColorRasterLayer extends Layer<ColorRasterLayerProps> {
     floats[19] = NO_DATA_HATCH_PITCH_PIXELS;
     styleBuffer.write(new Uint8Array(data));
     model.setInstanceCount(1);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

@@ -113,7 +113,7 @@ export default defineScene<StreetEnclosureOptions>({
       headline: 'Ray intersections trace a local isovist',
       textAlternative:
         'Teal GPU-generated rays fan out from the marked observer and stop at a building boundary or the analysis range; east and north controls move the observer through clear map space.',
-      body: '`addIsovistsRecipe` casts evenly spaced rays from the observer until a building boundary or the **{{analysisRange}} range** stops each ray. The teal lines trace the visible boundary from this point. Move **Observer east offset** or **Observer north offset** below to test another clear point; the map marks the observer.',
+      body: '`gpuIsovistsRecipe` casts evenly spaced rays from the observer until a building boundary or the **{{analysisRange}} range** stops each ray. The teal lines trace the visible boundary from this point. Move **Observer east offset** or **Observer north offset** below to test another clear point; the map marks the observer.',
       evidence:
         'The GPU-generated rays terminate at the closest intersecting footprint segment or at the stated range.',
       caveat:
@@ -128,7 +128,7 @@ export default defineScene<StreetEnclosureOptions>({
       headline: 'A cross-street profile samples both sides',
       textAlternative:
         'An orange two-sided profile extends from the marked observer to the first building hit in each direction, and a GPU readout reports the combined plan width when both hits are present.',
-      body: '`addStreetProfilesRecipe` measures the first building hit on each side of a sample cross-section. The GPU readout **{{profileWidth}}** is the combined plan distance when both sides are observed; the orange line ends at the two first-hit points. Turn **Profile direction** below to rotate the section. Available story counts are incomplete, so no height-to-width ratio is inferred.',
+      body: '`gpuStreetProfilesRecipe` measures the first building hit on each side of a sample cross-section. The GPU readout **{{profileWidth}}** is the combined plan distance when both sides are observed; the orange line ends at the two first-hit points. Turn **Profile direction** below to rotate the section. Available story counts are incomplete, so no height-to-width ratio is inferred.',
       evidence:
         'The profile graph uses the same real boundary segments as the isovist and keeps a missing side as range-censored.',
       caveat:

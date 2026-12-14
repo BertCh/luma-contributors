@@ -1,8 +1,7 @@
-// luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defineConfig, mergeConfig, type Alias, type UserConfig} from 'vite';
@@ -29,13 +28,20 @@ export type ExampleViteConfigOptions = {
   config?: UserConfig;
 };
 
-/** Maps a package export target such as `./dist/graph/models/index.js` to its source path. */
+/** Resolves a source export or maps a build export to its source path. */
 function getSourcePath(packageDirectory: string, exportTarget: PackageExportTarget): string | null {
   const target =
     typeof exportTarget === 'string'
       ? exportTarget
       : (exportTarget.import ?? exportTarget.default ?? exportTarget.types);
-  if (!target?.startsWith('./dist/') || target.includes('*')) {
+  if (!target || target.includes('*')) {
+    return null;
+  }
+  if (target.startsWith('./src/')) {
+    const sourcePath = join(packageDirectory, target);
+    return statSync(sourcePath, {throwIfNoEntry: false})?.isFile() ? sourcePath : null;
+  }
+  if (!target.startsWith('./dist/')) {
     return null;
   }
   const sourceBase = join(packageDirectory, 'src', target.slice('./dist/'.length)).replace(
@@ -75,16 +81,18 @@ export function getModuleAliases(): Alias[] {
     if (!packageJson.name || !packageJson.exports) {
       continue;
     }
-    // Unlisted deep imports keep resolving to source, as they did with the former prefix aliases.
-    // The catalog deliberately retired its former public path and all descendants.
-    const retiredSubpaths =
-      packageJson.name === '@luma-contributors/analysis'
-        ? '(?!gpu-spatial-analysis/ontology(?:[/?#]|$))'
-        : '';
-    fallbackAliases.push({
-      find: new RegExp(`^${escapeRegExp(packageJson.name)}/${retiredSubpaths}(.+)$`),
-      replacement: `${join(packageDirectory, 'src')}/$1`
-    });
+    // Build packages still support legacy source aliases. React's manifest points to source.
+    if (packageJson.name !== '@luma-contributors/react') {
+      // The catalog deliberately retired its former public path and all descendants.
+      const retiredSubpaths =
+        packageJson.name === '@luma-contributors/analysis'
+          ? '(?!gpu-spatial-analysis/ontology(?:[/?#]|$))'
+          : '';
+      fallbackAliases.push({
+        find: new RegExp(`^${escapeRegExp(packageJson.name)}/${retiredSubpaths}(.+)$`),
+        replacement: `${join(packageDirectory, 'src')}/$1`
+      });
+    }
     for (const [exportKey, exportTarget] of Object.entries(packageJson.exports)) {
       const sourcePath = getSourcePath(packageDirectory, exportTarget);
       if (!sourcePath) {

@@ -15,7 +15,7 @@ import {
   GPURoseStatistic,
   GPU_ROSE_STATISTIC_SUMMARY_STRIDE
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getClassBreaks,
   getClassCounts,

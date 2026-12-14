@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addFacilityScenarioRecipe,
+  gpuFacilityScenarioRecipe,
   GPUNetworkCostMatrix,
   GPUNetworkFacilityOptimization,
   GPUNetworkRationalAccess,
@@ -351,7 +351,7 @@ export async function createRailSupportAllocation(
   for (const [index, outputs] of scenarioOutputs.entries()) {
     const selected =
       index === 0 ? pmedian.selected : index === 1 ? backup.selected : dispersion.selected;
-    addFacilityScenarioRecipe(graph, {
+    graph.add(gpuFacilityScenarioRecipe, {
       id: `facility-scenario-${index}`,
       costs: view(demandCostFacilityMajor, 'float32', facilityCount * demandCount),
       demand: view(demandBuffer, 'float32', demandCount),

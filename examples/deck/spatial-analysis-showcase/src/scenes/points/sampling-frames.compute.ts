@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {prepareSamplingTriangleFrame, getSamplingSourceRow} from './sampling-triangle-frame';
-import type {Buffer} from '@luma.gl/core';
-import {GPUReadbackRing} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUReadbackRing} from '@luma.gl/graph/api';
 import {
   GPUContinuousSpatialSample,
   GPUSpatialBalancedSample,
@@ -12,7 +12,7 @@ import {
   GPURandomPointsOnLine,
   GPUPolygonTriangulation
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';

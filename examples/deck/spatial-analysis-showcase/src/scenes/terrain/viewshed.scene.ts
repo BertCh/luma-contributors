@@ -564,7 +564,8 @@ export default defineScene<ViewshedOptions>({
 
   legends: getLegends,
 
-  snippet: state => `import {GPUCommandGraph, GPUHistogram} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {GPURasterExtremaPyramid} from '@luma-contributors/analysis/raster-analysis';
 import {
   GPUTerrainViewshed,

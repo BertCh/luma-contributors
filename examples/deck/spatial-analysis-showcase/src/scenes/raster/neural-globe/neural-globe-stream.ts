@@ -17,8 +17,8 @@ import {
   type GPURasterNeuralFieldModel,
   type GPURasterNeuralTileCodecLayout
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer, Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, submitGraph} from '../../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../../engine/resources';
 import {

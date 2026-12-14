@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 /**
- * The twelve named recipe builders (`addHotSpotAnalysisRecipe` and eleven more) on real New York
- * data, one recipe at a time. A recipe is a function that adds a whole chain of contributors to
+ * The twelve recipe definitions (`gpuHotSpotAnalysisRecipe` and eleven more) on real New York
+ * data, one recipe at a time. A recipe declares a whole chain of contributors in
  * one graph, so the panel lists that chain step by step next to the live outputs.
  *
  * Choosing a recipe is a compile-time choice: it builds and compiles that recipe's graph (the
@@ -15,7 +15,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import type {SpatialAnalysisControlHandle} from '../app-ui';
 import type {
   SpatialAnalysisFrame,
@@ -87,21 +87,21 @@ export const recipesMode: SpatialAnalysisModeDefinition = {
   id: 'recipes',
   title: 'Recipes',
   contributors: [
-    'addHotSpotAnalysisRecipe',
-    'addRateClusterMapRecipe',
-    'addPointsInPolygonsChoroplethRecipe',
-    'addSpaceTimeHotSpotsRecipe',
-    'addClusterAndOutlineRecipe',
-    'addSpatialRegressionRecipe',
-    'addDriveTimeCatchmentRecipe',
-    'addStraightLineCatchmentsRecipe',
-    'addChangeOfSupportRecipe',
-    'addFleetDwellRecipe',
-    'addFleetDwellZoneEventsRecipe',
-    'addPeriodComparisonRecipe'
+    'gpuHotSpotAnalysisRecipe',
+    'gpuRateClusterMapRecipe',
+    'gpuPointsInPolygonsChoroplethRecipe',
+    'gpuSpaceTimeHotSpotsRecipe',
+    'gpuClusterAndOutlineRecipe',
+    'gpuSpatialRegressionRecipe',
+    'gpuDriveTimeCatchmentRecipe',
+    'gpuStraightLineCatchmentsRecipe',
+    'gpuChangeOfSupportRecipe',
+    'gpuFleetDwellRecipe',
+    'gpuFleetDwellZoneEventsRecipe',
+    'gpuPeriodComparisonRecipe'
   ],
   description:
-    'Each recipe is one function that wires a whole contributor chain; the step list shows what it ' +
+    'Each recipe declares a contributor chain. The step list shows which stages it ' +
     'composes. Pick a recipe (compile-time), then drag its live parameters: they are buffer writes.',
   initialViewState: {longitude: -73.96, latitude: 40.73, zoom: 11.3},
 

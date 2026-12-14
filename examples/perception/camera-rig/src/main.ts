@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {luma} from '@luma.gl/core';
+import {luma} from '@luma.gl/core/api';
 import {WebGPUDevice, webgpuAdapter} from '@luma.gl/core/webgpu';
 import type {GPUCameraRigFrameSet} from '../../../../modules/analysis/src/raster-analysis/camera-rig-frames/index';
 import {GPU_MULTI_CAMERA_VISIBILITY} from '../../../../modules/analysis/src/pointcloud-analysis/multi-camera-association/index';

@@ -9,14 +9,14 @@ import {
   GPUInequality,
   GPUTimeWordsRelative
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {addStationStackRecipe} from '@luma-contributors/analysis/raster-analysis';
+import {gpuStationStackRecipe} from '@luma-contributors/analysis/raster-analysis';
 import {
   getGPUSpaceTimeKrigingParameterValues,
   GPUSpaceTimeKriging,
   GPUZonalStatistics
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {Device} from '@luma.gl/core';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {
@@ -76,8 +76,9 @@ export function declareSensorExposureJourney(
     ),
     'float32'
   );
-  const stationStack = addStationStackRecipe(graph, {
-    id: `${id}-stack`,
+  const stationStackId = `${id}-stack`;
+  graph.add(gpuStationStackRecipe, {
+    id: stationStackId,
     stationIds: borrow(
       resources.createBuffer(
         'station-ids',
@@ -105,6 +106,7 @@ export function declareSensorExposureJourney(
       status: {invalidCount: borrow(stationInvalidCount, 'uint32')}
     }
   });
+  const stationStack = graph.getContribution(stationStackId, gpuStationStackRecipe);
 
   const timeView = borrow(times, 'float32');
   const observationTimes = new GPUTimeWordsRelative({

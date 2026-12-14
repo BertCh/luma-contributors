@@ -7,8 +7,8 @@ import {
   GPUColumnProfile,
   GPU_COLUMN_PROFILE_STATISTIC
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {GPUSinusoidalProjection} from '@luma.gl/graph/geospatial';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUSinusoidalProjection} from '@luma.gl/graph/gpu-geospatial';
 import {GraphSwap} from '../../engine/graph-swap';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';

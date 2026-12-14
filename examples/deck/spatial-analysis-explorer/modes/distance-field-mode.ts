@@ -11,7 +11,7 @@ import {
   type GPUDistanceFieldMode
 } from '@luma-contributors/analysis/raster-analysis';
 import {importGraphBuffer} from '../graph-buffers';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   SpatialAnalysisPointLayer,
   SpatialAnalysisRasterLayer,

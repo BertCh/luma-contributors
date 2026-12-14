@@ -14,11 +14,7 @@ import {
   GPUGroupStatistics,
   GPUTimeWindowFilter
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {
   SpatialAnalysisPointLayer,

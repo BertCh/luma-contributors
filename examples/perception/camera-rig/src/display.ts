@@ -4,7 +4,7 @@
 
 import {Deck, OrthographicView, type Layer} from '@deck.gl/core';
 import {BitmapLayer, LineLayer, PathLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
-import {Texture, type Buffer} from '@luma.gl/core';
+import {Texture, type Buffer} from '@luma.gl/core/api';
 import {WebGPUBuffer, WebGPUTexture, type WebGPUDevice} from '@luma.gl/core/webgpu';
 import {
   BACKGROUND_LABEL,

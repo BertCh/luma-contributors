@@ -19,7 +19,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
 import {
   getGPUReliefShadingParameterValues,
   GPU_RELIEF_SHADING_PARAMETER_LENGTH,
@@ -30,8 +30,8 @@ import {
   GPUCommandGraph,
   GPUReadbackRing,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import {measureCompiledGraph} from '../../engine/vector-timing';

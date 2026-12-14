@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {GPUTrajectoryMetrics} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import type {RampName} from '../../engine/ramps';
 import {formatCount, SpatialAnalysisResources} from '../../engine/resources';

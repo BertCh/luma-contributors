@@ -16,15 +16,15 @@
 import {scheduleReadback} from '../readback-scheduling';
 import {formatNetworkPathReadout} from '../../spatial-analysis-shared/network-path-readout';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
   DrawCommandBuffer,
   GPUCommandGraph,
   createTransientView,
-  GPUCOOToCSR,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {createSortedEdgeOffsets} from '@luma-contributors/analysis/analysis-core';
 import {
   GPU_NETWORK_REACHABILITY_NONE,
   GPUNetworkAnalyticsColumns,
@@ -142,7 +142,7 @@ export const networkAnalysisMode: SpatialAnalysisModeDefinition = {
     // a strict `costs[u] < costs[v]` test, so nodes reached only across zero-weight edges would
     // get NONE predecessors and path extraction would report truncated routes.
     const weights = new Float32Array(edgeCount);
-    // CSR edge e is sorted edge e (GPUCOOToCSR copies row-sorted COO in order).
+    // CSR edge e is sorted edge e (createSortedEdgeOffsets copies row-sorted COO in order).
     const edgeSegmentData = new Float32Array(edgeCount * 4);
     for (let edge = 0; edge < edgeCount; edge++) {
       weights[edge] = Math.max(edges.lengths[edge], 0.5) / WALK_SPEED;
@@ -271,7 +271,7 @@ export const networkAnalysisMode: SpatialAnalysisModeDefinition = {
     // caller-owned CSR buffers, which also satisfies the analytics contributor's imported-CSR rule.
     const csrGraph = new GPUCommandGraph<void>(device, {id: 'network-csr'});
     csrGraph.add(
-      new GPUCOOToCSR({
+      createSortedEdgeOffsets({
         id: 'network-csr',
         rows: nodeCount,
         rowIndices: importGraphBuffer(csrGraph, 'coo-rows', cooRows, 'uint32', edgeCount),
@@ -1078,7 +1078,7 @@ function findNearestNode(nodePositions: Float32Array, [x, y]: readonly [number, 
   return nearest;
 }
 
-/** Directed edges sorted by source node, the row order `GPUCOOToCSR` requires. */
+/** Directed edges sorted by source node, the row order `createSortedEdgeOffsets` requires. */
 type SortedEdges = {sources: Uint32Array; targets: Uint32Array; lengths: Float32Array};
 
 /** Counting-sorts the directed edge list by source node. */

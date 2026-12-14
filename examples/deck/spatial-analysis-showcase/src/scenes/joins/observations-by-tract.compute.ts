@@ -3,21 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUClassBreaksParameterValues,
   getGPUColorScaleParameterValues,
   packGPUColor
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
-  addPointsInPolygonsChoroplethRecipe,
+  gpuPointsInPolygonsChoroplethRecipe,
   GPU_SPATIAL_JOIN_NO_FEATURE,
   GPUPointInPolygonJoin,
   GPUSpatialJoinPrepared,
   GPUZonalStatistics,
   type GPUZonalStatisticsExtentStatistic
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {
   SpatialAnalysisPointLayer,
@@ -429,7 +429,7 @@ export async function createObservationsByTract(
     const statistic = getRecipeStatistic(state);
     const graph = new GPUCommandGraph<void>(device, {id: `observations-recipe-${state.backend}`});
     const views = importPolygons(graph, 'tracts', polygons);
-    recipeResultInfo = addPointsInPolygonsChoroplethRecipe(graph, {
+    graph.add(gpuPointsInPolygonsChoroplethRecipe, {
       spatialContext: projection.spatialContext,
       id: 'tract-choropleth',
       backend: state.backend,
@@ -483,6 +483,10 @@ export async function createObservationsByTract(
         maximumPaletteCount: MAXIMUM_CLASSES
       }
     });
+    recipeResultInfo = graph.getContribution(
+      'tract-choropleth',
+      gpuPointsInPolygonsChoroplethRecipe
+    );
     built = {key, compiled: resources.track(await graph.compileAsync()), usedClasses: 0};
     recipeCache.set(key, built);
     return built;

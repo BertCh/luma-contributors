@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  Deck,
   FlyToInterpolator,
   MapView,
   WebMercatorViewport,
@@ -11,8 +12,8 @@ import {
   type PickingInfo,
   type Viewport
 } from '@deck.gl/core';
-import type {Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {getDeckExampleProps} from '../../../deck-example-device';
@@ -26,9 +27,11 @@ import type {
 } from '../cartography/types';
 import {getMetersPerPixel} from '../cartography/zoom';
 import type {TooltipContent} from '../scenes/scene';
-import {SpatialAnalysisDeckEffect, type SpatialAnalysisEffectStats} from './analysis-effect';
+import {
+  SpatialAnalysisDeckEffect,
+  type SpatialAnalysisEffectStats
+} from '../../../spatial-analysis-shared/analysis-effect';
 import {AnnotationOverlay} from './annotation-overlay';
-import {ArrowDeck} from './arrow-deck';
 import {
   BASEMAP_STYLE_URLS,
   EMPTY_STYLE,
@@ -198,9 +201,9 @@ export class DeckHost {
   private readonly deviceReady: Promise<Device>;
   private rejectDevice: (error: Error) => void = () => {};
   private resolveDevice: (device: Device) => void = () => {};
-  private deck!: ArrowDeck<MapView>;
+  private deck!: Deck<MapView>;
   private device: Device | null = null;
-  private effect: SpatialAnalysisDeckEffect | null = null;
+  private readonly effect = new SpatialAnalysisDeckEffect(error => this.reportError(error));
   private viewState: HostViewState;
   private instance: HostInstance | null = null;
   private abortController: AbortController | null = null;
@@ -208,7 +211,6 @@ export class DeckHost {
   private draggingInstance: HostInstance | null = null;
   private seenGraphs = new WeakSet<CompiledGPUCommandGraph<never>>();
   private theme: HostTheme;
-  private finalized = false;
   private destroyed = false;
   private started = false;
   private lastHover: {info: PickingInfo; event: unknown} | null = null;
@@ -289,16 +291,16 @@ export class DeckHost {
   }
 
   private createDeck(deviceProps: Awaited<ReturnType<typeof getHostDeviceProps>>): void {
-    this.deck = new ArrowDeck<MapView>({
+    this.deck = new Deck<MapView>({
       parent: this.element,
       ...deviceProps,
       views: new MapView({id: 'map', repeat: false}),
       viewState: this.viewState,
       controller: CONTROLLER,
-      style: {background: 'transparent'},
+      style: {position: 'absolute', inset: '0', zIndex: '1', background: 'transparent'},
       _animate: true,
       layers: [],
-      effects: [],
+      effects: [this.effect],
       onHover: (info, event) => {
         this.lastHover = {info, event};
         this.reportTooltip(info, event);
@@ -339,7 +341,8 @@ export class DeckHost {
         this.synchronizeBasemap();
         this.handleViewChange();
       },
-      onLoad: ({device}) => {
+      onDeviceInitialized: device => {
+        if (this.destroyed) return;
         if (device.type !== 'webgpu') {
           const error = new Error('The spatial-analysis showcase requires WebGPU');
           this.reportError(error);
@@ -347,17 +350,6 @@ export class DeckHost {
           return;
         }
         this.device = device;
-        const canvas = device.getDefaultCanvasContext().canvas;
-        if (canvas instanceof HTMLCanvasElement) {
-          Object.assign(canvas.style, {
-            position: 'absolute',
-            inset: '0',
-            zIndex: '1',
-            background: 'transparent'
-          });
-        }
-        this.effect = new SpatialAnalysisDeckEffect(device, error => this.reportError(error));
-        this.deck.setProps({effects: [this.effect]});
         this.resolveDevice(device);
       },
       onAfterRender: () => {
@@ -365,15 +357,11 @@ export class DeckHost {
         if (
           !this.state.ready &&
           this.instance &&
-          this.effect &&
           this.effect.stats.frameCount >= READY_FRAME_COUNT
         ) {
           this.state.ready = true;
           this.onStateChange?.();
         }
-      },
-      onFinalize: () => {
-        this.finalized = true;
       }
     });
   }
@@ -411,7 +399,7 @@ export class DeckHost {
 
   /** CPU-side frame statistics of the active scene. */
   get stats(): SpatialAnalysisEffectStats {
-    return this.effect?.stats ?? {frameCount: 0, framesPerSecond: 0, encodeMilliseconds: 0};
+    return this.effect.stats;
   }
 
   /** WebGPU device once Deck has created it. */
@@ -426,7 +414,7 @@ export class DeckHost {
 
   /** Latest Deck viewport. */
   get viewport(): Viewport | null {
-    return this.effect?.viewport ?? null;
+    return this.effect.viewport;
   }
 
   /**
@@ -462,7 +450,7 @@ export class DeckHost {
     } catch {
       return null;
     }
-    if (currentGeneration !== this.generation || this.finalized) return null;
+    if (currentGeneration !== this.generation || this.destroyed) return null;
     try {
       const instance = await activation.create({
         device,
@@ -503,13 +491,13 @@ export class DeckHost {
           }
         }
       });
-      if (currentGeneration !== this.generation || this.finalized) {
+      if (currentGeneration !== this.generation || this.destroyed) {
         instance.destroy();
         return null;
       }
       this.instance = instance;
       for (const graph of instance.getCompiledGraphs()) this.seenGraphs.add(graph);
-      this.effect?.setMode(instance);
+      this.effect.setMode(instance);
       this.deck.setProps({layers: [...this.retainedLoadingLayers, ...instance.getLayers()]});
       return instance;
     } catch (error) {
@@ -852,6 +840,7 @@ export class DeckHost {
 
   /** Releases the scene, Deck, the basemap and the device. */
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
     for (const type of ['pointerdown', 'pointermove', 'pointerup'] as const) {
       this.element.removeEventListener(type, this.trackModifiers, {capture: true});
@@ -874,7 +863,7 @@ export class DeckHost {
   private clearActive(): void {
     this.retainedLoadingLayers = [];
     const previous = this.instance;
-    this.effect?.setMode(null);
+    this.effect.setMode(null);
     this.instance = null;
     this.draggingInstance = null;
     this.deck?.setProps({layers: [], controller: CONTROLLER});

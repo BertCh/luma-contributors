@@ -12,7 +12,7 @@
  */
 
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {MAP_INK} from '../../cartography/hue-registry';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import type {SpatialAnalysisResources} from '../../engine/resources';

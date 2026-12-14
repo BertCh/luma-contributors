@@ -8,7 +8,7 @@ import {
   GPU_COLUMN_PROFILE_STATISTIC_COUNT,
   GPUColumnProfile
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';
 import {SpatialAnalysisResources} from '../../engine/resources';

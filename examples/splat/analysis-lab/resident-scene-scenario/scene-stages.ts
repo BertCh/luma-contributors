@@ -20,7 +20,7 @@ import {
   GPUSplatFrame,
   GPUSplatToDSM
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {LabBuffers} from '../src/lab-buffers';
 import {
   CELL_COUNT,

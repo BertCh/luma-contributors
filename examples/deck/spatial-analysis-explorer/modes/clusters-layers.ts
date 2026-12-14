@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {StorageModelLayer} from './coverage-layers';
 import {writeShapeStyle} from '../../spatial-analysis-shared/geometry-helpers';
 import {SHAPE_PALETTE_SIZE} from '../../spatial-analysis-shared/geometry-helpers';
@@ -158,7 +159,10 @@ export class ClusterCentroidLayer extends Layer<ClusterCentroidLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     const style = new Float32Array(STYLE_BYTE_LENGTH / 4);
     for (let index = 0; index < 8; index++) {
@@ -177,7 +181,7 @@ export class ClusterCentroidLayer extends Layer<ClusterCentroidLayerProps> {
     styleBuffer.write(style);
     // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     this.props.drawCommands.draw(renderPass, 0);
   }
 

@@ -599,7 +599,7 @@ export default defineScene<BurnSeverityOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterConnectedComponents, GPURasterDenseComponents
 } from '@luma.gl/graph/gpu-raster';

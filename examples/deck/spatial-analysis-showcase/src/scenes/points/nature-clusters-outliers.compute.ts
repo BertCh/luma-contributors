@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {
   getGPULocalOutlierFactorParameterValues,
   getGPUNeighborSearchParameterValues,
@@ -11,7 +11,7 @@ import {
   GPUNeighborSearch
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {formatCount} from '../../cartography/live-text';
 import {DENSE_POINT_RADIUS_STOPS} from '../../cartography/zoom';
 import {importGraphBuffer} from '../../engine/graph-buffers';

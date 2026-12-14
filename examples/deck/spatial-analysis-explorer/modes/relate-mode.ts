@@ -19,7 +19,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   formatGPUSpatialRelate,
   GPUSpatialJoinCandidates,
@@ -32,7 +32,7 @@ import {
   GPU_SPATIAL_RELATE_PATTERN_WORDS,
   packGPUSpatialRelatePattern
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {importGraphBuffer} from '../graph-buffers';
 import {GraphSwap} from '../graph-swap';
 import {SpatialAnalysisSegmentLayer} from '../spatial-analysis-layers';

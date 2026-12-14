@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Texture, type Device} from '@luma.gl/core';
+import {Texture, type Device} from '@luma.gl/core/api';
 import {GPUImageGeometryEstimate} from '@luma-contributors/analysis/raster-analysis';
 import {PerceptionScheduler} from '../../../../modules/analysis/src/analysis-core/perception-scheduler/index';
 import {

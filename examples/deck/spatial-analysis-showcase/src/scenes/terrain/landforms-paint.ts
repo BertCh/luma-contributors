@@ -10,9 +10,9 @@
  * pit codes can be enlarged by a few cells so single 6.6 m cells stay visible at low zoom.
  */
 
-import type {Buffer, Device} from '@luma.gl/core';
+import type {Buffer, Device} from '@luma.gl/core/api';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {ClassTable} from '../../cartography/types';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';

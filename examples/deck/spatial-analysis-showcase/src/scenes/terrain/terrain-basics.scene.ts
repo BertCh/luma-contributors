@@ -573,7 +573,7 @@ export default defineScene<BasicsOptions>({
 
   create: async ctx => (await import('./terrain-basics.compute')).createTerrainBasics(ctx),
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTerrainRGBDecode, GPUTerrainDerivatives, GPUTerrainRuggedness,
   getGPUTerrainDerivativesParameterValues, GPU_TERRAIN_DERIVATIVES_PARAMETER_LENGTH

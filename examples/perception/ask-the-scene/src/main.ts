@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import './style.css';
-import {luma, type Device} from '@luma.gl/core';
+import {luma, type Device} from '@luma.gl/core/api';
 import {webgpuAdapter, WebGPUDevice} from '@luma.gl/core/webgpu';
 import type {SpatialPerceptionToolCall} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {createInspector, showMolmoReference} from './inspector';

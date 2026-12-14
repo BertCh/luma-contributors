@@ -21,8 +21,8 @@ import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/anal
  *   projection: great-circle rays from the grid's Mercator cell size and top-left corner.
  */
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {Buffer} from '@luma.gl/core/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {LoadedDataset} from '../../data/catalog';

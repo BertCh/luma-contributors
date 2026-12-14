@@ -8,14 +8,14 @@
  * passes that prepare display rasters, a slope-based friction surface and path line segments.
  */
 
-import type {Binding} from '@luma.gl/core';
+import type {Binding} from '@luma.gl/core/api';
 import {Computation} from '@luma.gl/engine';
 import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {NAN_DECLARATIONS} from '../../spatial-analysis-shared/terrain-passes';
 export {addFillDepthPass} from '../../spatial-analysis-shared/terrain-passes';
 

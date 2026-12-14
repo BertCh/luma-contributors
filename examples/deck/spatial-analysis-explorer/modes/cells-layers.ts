@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {ALPHA_BLEND} from '../../spatial-analysis-shared/layer-constants';
 
@@ -244,7 +245,10 @@ export class CellBoundaryLayer extends Layer<CellBoundaryLayerProps> {
     return [(this.state as CellLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as CellLayerState;
     const words = new ArrayBuffer(STYLE_BYTE_LENGTH);
     const floats = new Float32Array(words);
@@ -279,7 +283,7 @@ export class CellBoundaryLayer extends Layer<CellBoundaryLayerProps> {
     );
     styleBuffer.write(new Uint8Array(words));
     model.setInstanceCount(this.props.instanceCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

@@ -9,7 +9,7 @@
 
 import {type Layer} from '@deck.gl/core';
 import {
-  addDriveTimeCatchmentRecipe,
+  gpuDriveTimeCatchmentRecipe,
   getGPUNetworkIsochronesParameterValues,
   GPU_NETWORK_ISOCHRONES_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-network';
@@ -18,9 +18,9 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addClusterAndOutlineRecipe,
-  addSpatialRegressionRecipe,
-  addStraightLineCatchmentsRecipe,
+  gpuClusterAndOutlineRecipe,
+  gpuSpatialRegressionRecipe,
+  gpuStraightLineCatchmentsRecipe,
   getGPUGeographicallyWeightedRegressionParameterValues,
   getGPUGeographicDistributionParameterValues,
   getGPUOrdinaryLeastSquaresParameterValues,
@@ -68,7 +68,7 @@ const CLUSTER_MAXIMUM_HULL_VERTICES = 48;
 const CLUSTER_HULL_CAPACITY = CLUSTER_MAXIMUM_COUNT * CLUSTER_MAXIMUM_HULL_VERTICES;
 
 /**
- * `addClusterAndOutlineRecipe`: DBSCAN of taxi pickups and drop-offs, per-cluster summaries, convex
+ * `gpuClusterAndOutlineRecipe`: DBSCAN of taxi pickups and drop-offs, per-cluster summaries, convex
  * hulls and their area. Epsilon and the minimum neighborhood size are per-frame parameters.
  */
 export const buildClusterAndOutlineScene: RecipeSceneBuilder = async host => {
@@ -102,7 +102,8 @@ export const buildClusterAndOutlineScene: RecipeSceneBuilder = async host => {
   const hullOverflow = kit.output('hull-overflow', 'uint32', 1);
   const areas = kit.output('areas', 'float32', CLUSTER_MAXIMUM_COUNT);
   const perimeters = kit.output('perimeters', 'float32', CLUSTER_MAXIMUM_COUNT);
-  const recipe = addClusterAndOutlineRecipe(kit.graph, {
+  kit.graph.add(gpuClusterAndOutlineRecipe, {
+    id: 'cluster-outline-recipe',
     points: {kind: 'points', positions: pointsInput.view},
     spatialContext: trips.frame.spatialContext,
     clusteringParameters: clustering.view,
@@ -122,6 +123,7 @@ export const buildClusterAndOutlineScene: RecipeSceneBuilder = async host => {
     },
     scratch: {counts: counts.view, hullCounts: hullCounts.view}
   });
+  const recipe = kit.graph.getContribution('cluster-outline-recipe', gpuClusterAndOutlineRecipe);
   // Display adapter: one drawable edge per hull slot (NaN past the cluster's last vertex).
   const hullEdges = kit.output('hull-edges', 'float32x4', CLUSTER_HULL_CAPACITY);
   const hullEdgeClusters = kit.output('hull-edge-clusters', 'uint32', CLUSTER_HULL_CAPACITY);
@@ -292,7 +294,7 @@ const REGRESSION_MAPS = [
 const TIMES_SQUARE: readonly [number, number] = [-73.9855, 40.758];
 
 /**
- * `addSpatialRegressionRecipe`: log points of interest around each cell regressed on log taxi-trip
+ * `gpuSpatialRegressionRecipe`: log points of interest around each cell regressed on log taxi-trip
  * vertices and distance to Times Square. OLS, spatial diagnostics (LM tests, residual Moran), a
  * residual local Moran map and geographically weighted fits. The ridge penalty, the Moran
  * significance level and the GWR bandwidth are per-frame parameters; the mapped output is a layer
@@ -465,7 +467,8 @@ export const buildSpatialRegressionScene: RecipeSceneBuilder = async host => {
     GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_SUMMARY_LENGTH
   );
   const localStatus = kit.output('local-status', 'uint32', rowCount);
-  const recipe = addSpatialRegressionRecipe(kit.graph, {
+  kit.graph.add(gpuSpatialRegressionRecipe, {
+    id: 'spatial-regression',
     predictors: predictorInput.view,
     response: responseInput.view,
     predictorCount,
@@ -504,6 +507,7 @@ export const buildSpatialRegressionScene: RecipeSceneBuilder = async host => {
       maximumBandwidthCount: REGRESSION_LADDER_CAPACITY
     }
   });
+  const recipe = kit.graph.getContribution('spatial-regression', gpuSpatialRegressionRecipe);
   const compiled = await kit.compileAsync();
   const rowOfCellBuffer = kit.resources.createBuffer('row-of-cell', rowOfCell);
 
@@ -752,7 +756,7 @@ const DRIVE_BAND_COLORS = [
 ] as const;
 
 /**
- * `addDriveTimeCatchmentRecipe`: three facilities and taxi pickups and drop-offs as demand are
+ * `gpuDriveTimeCatchmentRecipe`: three facilities and taxi pickups and drop-offs as demand are
  * snapped to the New York street graph, multi-source drive times are relaxed on the GPU and each
  * demand point lands in a drive-time band. Click the map to move the next facility; the time
  * budget scales the four band breaks. The recipe also builds the isochrone of the whole budget as
@@ -868,7 +872,8 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
   const ringOverflow = kit.output('ring-overflow', 'uint32', 1);
   const ringOpen = kit.output('ring-open', 'uint32', 1);
   const ringStyle = kit.resources.createBuffer('ring-style', Uint32Array.of(0, 1));
-  const recipe = addDriveTimeCatchmentRecipe(kit.graph, {
+  kit.graph.add(gpuDriveTimeCatchmentRecipe, {
+    id: 'drive-time-catchment',
     // Longitude/latitude: the isochrone cell outline needs it, and the recipe snaps great-circle
     // on longitude/latitude (meters).
     spatialContext: {coordinateSpace: 'longitude-latitude', datum: 'EPSG:4326', metric: 'none'},
@@ -930,6 +935,7 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
       }
     }
   });
+  const recipe = kit.graph.getContribution('drive-time-catchment', gpuDriveTimeCatchmentRecipe);
   const compiled = await kit.compileAsync();
   const segments = kit.resources.createBuffer('segments', roads.segments);
   const segmentNodes = kit.resources.createBuffer('segment-nodes', roads.segmentNodes);
@@ -1131,7 +1137,7 @@ const CATCHMENT_CAPACITY = 32;
 const CATCHMENT_CATEGORIES = ['hospital', 'fire_station', 'police', 'school', 'library', 'bank'];
 
 /**
- * `addStraightLineCatchmentsRecipe`: nearest-facility zones (raster Voronoi) of points of interest
+ * `gpuStraightLineCatchmentsRecipe`: nearest-facility zones (raster Voronoi) of points of interest
  * and the taxi-trip density each zone holds. The number of active facilities and the maximum
  * distance are per-frame; clicking the map adds a facility.
  */
@@ -1203,7 +1209,8 @@ export const buildStraightLineScene: RecipeSceneBuilder = async host => {
   const means = kit.output('means', 'float32', CATCHMENT_CAPACITY);
   const minimums = kit.output('minimums', 'float32', CATCHMENT_CAPACITY);
   const maximums = kit.output('maximums', 'float32', CATCHMENT_CAPACITY);
-  const recipe = addStraightLineCatchmentsRecipe(kit.graph, {
+  kit.graph.add(gpuStraightLineCatchmentsRecipe, {
+    id: 'straight-line-catchments',
     spatialContext: trips.frame.spatialContext,
     grid,
     parameters: distanceParameters.view,
@@ -1223,6 +1230,10 @@ export const buildStraightLineScene: RecipeSceneBuilder = async host => {
       }
     }
   });
+  const recipe = kit.graph.getContribution(
+    'straight-line-catchments',
+    gpuStraightLineCatchmentsRecipe
+  );
   const compiled = await kit.compileAsync();
 
   const rowBytes = CATCHMENT_CAPACITY * 4;

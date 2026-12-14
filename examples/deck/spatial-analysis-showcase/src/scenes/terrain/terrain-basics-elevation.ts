@@ -12,7 +12,7 @@
  */
 
 import {GPUTerrainRGBDecode, GPUTerrainSpikeRepair} from '@luma-contributors/analysis/gpu-terrain';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {GraphSwap} from '../../engine/graph-swap';
 import {addKernelPass} from '../../engine/mode-kernels';

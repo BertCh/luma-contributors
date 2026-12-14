@@ -23,10 +23,10 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   createTransientView,
-  GPUTranspose,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUTranspose} from '@luma.gl/graph/gpu-primitives';
 import {
   TYPOLOGY_COMPONENT_COUNT,
   TYPOLOGY_INDICATORS,

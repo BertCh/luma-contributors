@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTerrainDerivativesParameterValues,
   getGPUTerrainFlowParameterValues,
@@ -23,10 +23,10 @@ import {
 } from '@luma-contributors/analysis/gpu-terrain';
 import {
   GPUCommandGraph,
-  GPUHistogram,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {GraphSwap} from '../../engine/graph-swap';
 import {

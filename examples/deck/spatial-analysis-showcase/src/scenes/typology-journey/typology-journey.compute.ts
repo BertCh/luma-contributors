@@ -5,8 +5,8 @@
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
 import {getIndicatorGroupMeans} from '@luma-contributors/analysis/dataframe-analysis';
 import {getGPURedcapSSDParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import * as arrow from 'apache-arrow';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';

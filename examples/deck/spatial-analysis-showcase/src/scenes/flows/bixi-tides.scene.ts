@@ -99,7 +99,7 @@ function getLegends(
 }
 
 function getSnippet(state: BixiTidesOptions): string {
-  return `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  return `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUFlowAggregation} from '@luma-contributors/analysis/gpu-network';
 import {
   getGPUTimeWindowFilterParameterValues

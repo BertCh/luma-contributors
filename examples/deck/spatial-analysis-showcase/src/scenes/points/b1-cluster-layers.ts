@@ -5,7 +5,7 @@
 import type {LayerProps} from '@deck.gl/core';
 import type {AnalysisFrame} from '../../engine/analysis-frame';
 import {getAnalysisFrameWgsl} from '../../engine/layer-wgsl';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {StorageModelLayer} from './b1-storage-layer';
 import {writeShapeStyle} from '../../../../spatial-analysis-shared/geometry-helpers';
 import {SHAPE_PALETTE_SIZE} from '../../../../spatial-analysis-shared/geometry-helpers';

@@ -3,16 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readPackedBuffer, validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import type {Buffer, CommandBuffer, Device} from '@luma.gl/core';
+import type {Buffer, CommandBuffer, Device} from '@luma.gl/core/api';
+import {GPUBufferCapture} from '@luma.gl/graph/api/diagnostics';
 import {
-  GPUBufferCapture,
   type CompiledGPUCommandGraph,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphBufferHandle,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferHandle as GraphBufferHandle,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 
 /**
  * Imports an application-owned buffer into a command graph and returns a typed view of it, using

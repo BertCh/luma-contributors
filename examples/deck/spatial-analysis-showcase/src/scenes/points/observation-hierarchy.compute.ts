@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {ScatterplotLayer} from '@deck.gl/layers';
-import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUHDBSCAN, GPUOPTICS} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {CHICAGO, findPlace} from '../../cartography/gazetteer';
 import {formatCount, formatDistance} from '../../cartography/live-text';

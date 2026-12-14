@@ -178,15 +178,16 @@ function getSnippet(state: RateSmoothingOptions): string {
 `
       : '  // no permutation: GPULocalMoran gates analytically (two-sided)\n';
   return `import {
-  addExcessRiskRecipe,
-  addRateClusterMapRecipe,
-  addSpatialRateRecipe,
+  gpuExcessRiskRecipe,
+  gpuRateClusterMapRecipe,
+  gpuSpatialRateRecipe,
   GPUSpatialEmpiricalBayesRates
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // births and womenYears are float32 views; vertices, featureOffsets, polygonOffsets and
 // ringOffsets are the county polygons in GeoArrow layout (rows are counties, multipart or not).
-const rates = addRateClusterMapRecipe(graph, {
+graph.add(gpuRateClusterMapRecipe, {
+  id: 'rate-cluster-map',
   events: births, populations: womenYears,
   polygons: {kind: 'polygons', positions: vertices, featureOffsets, polygonOffsets, ringOffsets},
   criterion: '${state.criterion}',            // GPUContiguityWeights
@@ -194,8 +195,10 @@ const rates = addRateClusterMapRecipe(graph, {
   neighborCapacity, parameters, palette,     // parameters: GPUParameterBuffer
   settings: {significanceLevel: ${state.significance}, seed: ${state.seed}, permutationCount: ${state.permutations}},
   multipleTesting: '${state.falseDiscoveryRate ? 'benjamini-hochberg' : 'none'}',  // the recipe default is 'benjamini-hochberg'
-${permutation}  standardizedRates, smoothedRates, rawRates, summary
+${permutation}  output: {standardizedRates, smoothedRates},
+  scratch: {rawRates, summary}
 });
+const rates = graph.getContribution('rate-cluster-map', gpuRateClusterMapRecipe);
 
 // Spatial EB reuses the recipe's weights.
 graph.add(new GPUSpatialEmpiricalBayesRates({
@@ -203,13 +206,17 @@ graph.add(new GPUSpatialEmpiricalBayesRates({
   weights: rates.weights, output: {smoothedRates: spatialRates}
 }));
 
-const excessRisk = addExcessRiskRecipe(graph, {
+graph.add(gpuExcessRiskRecipe, {
+  id: 'excess-risk',
   events: births, populations: womenYears
 });
-const neighborhoodRate = addSpatialRateRecipe(graph, {
+const excessRisk = graph.getContribution('excess-risk', gpuExcessRiskRecipe);
+graph.add(gpuSpatialRateRecipe, {
+  id: 'spatial-rate',
   events: births, populations: womenYears, weights: rates.weights,
   scale: 1000, islandPolicy: '${state.islandPolicy}'
 });
+const neighborhoodRate = graph.getContribution('spatial-rate', gpuSpatialRateRecipe);
 
 // summary holds the pooled rate m and the prior variance a; the weight
 // w = a / (a + m / b) is not an output, so the map computes it from them.`;
@@ -657,7 +664,7 @@ export default defineScene<RateSmoothingOptions>({
   snippet: getSnippet,
 
   about: {
-    what: '`GPUEmpiricalBayesRates` computes the raw rate, the empirical-Bayes smoothed rate and the Assuncao-Reis standardised rate of every county from births and the women at risk. `GPUSpatialEmpiricalBayesRates` pools each county with its neighbours instead of the nation. `addExcessRiskRecipe` adds the dimensionless observed / expected ratio; `addSpatialRateRecipe` sums event counts and exposure over the binary neighborhood before dividing. `addRateClusterMapRecipe` chains the rates into queen contiguity, local Moran and a permutation test.',
+    what: '`GPUEmpiricalBayesRates` computes the raw rate, the empirical-Bayes smoothed rate and the Assuncao-Reis standardised rate of every county from births and the women at risk. `GPUSpatialEmpiricalBayesRates` pools each county with its neighbours instead of the nation. `gpuExcessRiskRecipe` adds the dimensionless observed / expected ratio; `gpuSpatialRateRecipe` sums event counts and exposure over the binary neighborhood before dividing. `gpuRateClusterMapRecipe` chains the rates into queen contiguity, local Moran and a permutation test.',
     why: 'A county with a handful of births can show almost any rate: one birth more or less visibly moves it. Smoothing and standardising separate signal from small-number noise before anyone ranks or maps the rates.',
     howToRead:
       'Darker is a higher rate; faded counties borrow most of their estimate from the prior. The same classes are used on rate maps, while observed / expected has a separate dimensionless scale centered on 1. The ratio is descriptive and not a significance test. Neighborhood rate is sum of births divided by sum of woman-years for the focal county plus its binary neighbors; islands are either NaN or use their own rate, with both results available for comparison. In the funnel chart, counties outside the dotted curves differ from the pooled rate by more than chance. On the cluster map, red counties are high-rate clusters and blue low-rate ones. Limits: births are counted by the mother\'s residence; women aged 15-44 is an estimate, and in college towns students inflate it and lower the rate, which smoothing cannot fix; and smoothed maps can still mislead (Gelman and Price, "All maps of parameter estimates are misleading"). Follows PySAL esda `Empirical_Bayes` (with the prior variance clamped at zero), `Spatial_Empirical_Bayes`, `assuncao_rate` and `Moran_Local_Rate`.'

@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {BLEND_PARAMETERS} from '../../spatial-analysis-shared/layer-constants';
 
@@ -157,7 +158,10 @@ export class NearestSnapLayer extends Layer<NearestSnapLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     const color = this.props.color ?? [255, 255, 255, 220];
     styleBuffer.write(
@@ -173,7 +177,7 @@ export class NearestSnapLayer extends Layer<NearestSnapLayerProps> {
       )
     );
     model.setInstanceCount(this.props.instanceCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {
@@ -356,7 +360,10 @@ export class NeighborLinkLayer extends Layer<NeighborLinkLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     const data = new ArrayBuffer(NEIGHBOR_STYLE_BYTE_LENGTH);
     const floats = new Float32Array(data);
@@ -369,7 +376,7 @@ export class NeighborLinkLayer extends Layer<NeighborLinkLayerProps> {
     floats[5] = this.props.maximumDistance ?? 100;
     styleBuffer.write(new Uint8Array(data));
     model.setInstanceCount(this.props.queryCount * this.props.stride);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {
@@ -549,7 +556,10 @@ export class WeightedLinkLayer extends Layer<WeightedLinkLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     const data = new ArrayBuffer(WEIGHT_STYLE_BYTE_LENGTH);
     const floats = new Float32Array(data);
@@ -560,7 +570,7 @@ export class WeightedLinkLayer extends Layer<WeightedLinkLayerProps> {
     words[3] = this.props.weightK;
     styleBuffer.write(new Uint8Array(data));
     model.setInstanceCount(this.props.queryCount * this.props.weightK);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

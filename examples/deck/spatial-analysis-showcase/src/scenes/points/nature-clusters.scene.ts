@@ -175,10 +175,10 @@ export default defineScene<NatureClusterOptions>({
       default: 'assembled',
       expert: true,
       disabledWhen: state => state.method !== 'dbscan',
-      help: 'Assembled: clustering, group geometry and hulls as separate contributors. Recipe: one addClusterAndOutlineRecipe call that also measures every hull area and perimeter (no weighted centres, ellipses, medoids or core flags).',
+      help: 'Assembled: clustering, group geometry and hulls as separate contributors. Recipe: one gpuClusterAndOutlineRecipe call that also measures every hull area and perimeter (no weighted centres, ellipses, medoids or core flags).',
       options: [
         {value: 'assembled', label: 'Assembled contributors'},
-        {value: 'recipe', label: 'One call: addClusterAndOutlineRecipe'}
+        {value: 'recipe', label: 'One call: gpuClusterAndOutlineRecipe'}
       ]
     },
     {
@@ -638,7 +638,8 @@ const slots = colourPartition(centres, k, previousSlots, 7);`;
       return `const projection = createAnalysisFrameProjection({kind: 'azimuthal-equidistant', origin});
 // Project source longitude/latitude with projection; draw outputs with analysisFrame: projection.frame.
 const graph = new GPUCommandGraph(device, {id: 'cluster-outline'});
-addClusterAndOutlineRecipe(graph, {
+graph.add(gpuClusterAndOutlineRecipe, {
+  id: 'cluster-and-outline',
   points: {kind: 'points', positions},
   spatialContext: projection.spatialContext,
   clusteringParameters: clusteringParameters.importToGraph(graph),  // bounds, epsilon, minimumSamples

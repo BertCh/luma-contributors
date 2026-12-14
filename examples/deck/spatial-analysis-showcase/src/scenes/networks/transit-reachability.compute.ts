@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPU_NETWORK_ISOCHRONES_PARAMETER_LENGTH,
   GPU_NETWORK_REACHABILITY_NONE,
@@ -16,8 +16,8 @@ import {
   DrawCommandBuffer,
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {buildPolygonMesh} from '../../cartography/polygon-mesh';
 import {geodesicCircle} from '../../cartography/reference-geometry';

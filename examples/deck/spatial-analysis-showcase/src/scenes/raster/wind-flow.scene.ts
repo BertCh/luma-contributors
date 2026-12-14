@@ -482,7 +482,7 @@ export default defineScene<WindFlowOptions>({
     }
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUParticleAdvection, GPULineIntegralConvolution, GPUStreamlines,
   getGPUParticleAdvectionParameterValues, getGPUParticleAdvectionUint32ParameterValues,

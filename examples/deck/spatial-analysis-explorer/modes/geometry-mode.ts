@@ -26,8 +26,8 @@
 
 import type {Layer} from '@deck.gl/core';
 
-import type {Buffer} from '@luma.gl/core';
-import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getGPUGreatCircleArcsParameterValues,
   getGPULineChunkParameterValues,

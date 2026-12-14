@@ -4,7 +4,7 @@
 
 import {GeoJsonLayer, PathLayer} from '@deck.gl/layers';
 import type {GeoJSON} from 'geojson';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
   GPUContiguityWeights,
   GPUFuzzyContiguity,
@@ -14,8 +14,8 @@ import {
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';

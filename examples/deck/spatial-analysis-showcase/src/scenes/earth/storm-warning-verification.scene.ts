@@ -327,7 +327,7 @@ export default defineScene<StormWarningVerificationOptions>({
       : [])
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialJoinPrepared, GPUSpatialPredicateJoin} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUTimeWindowFilter, getGPUTimeWindowFilterParameterValues

@@ -20,12 +20,12 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer, Texture, type CommandEncoder} from '@luma.gl/core';
+import {Buffer, Texture, type CommandEncoder} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphTextureView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphTextureView as GraphTextureView
+} from '@luma.gl/graph/api';
 import {
   getGPUTerrainDerivativesParameterValues,
   getGPUTerrainPeakSnapParameterValues,

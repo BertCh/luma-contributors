@@ -4,7 +4,7 @@
 
 import {getGlobalEnvelopeProbability} from './point-patterns-probability';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUPointPatternIndicesParameterValues,
   getGPURipleyDistanceFunctionsParameterValues,
@@ -38,7 +38,7 @@ import {
   createTransientView,
   GPUCommandGraph,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
 import {
   getClassIndexOf,
   getClassLabel,

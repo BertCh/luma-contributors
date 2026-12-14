@@ -5,7 +5,7 @@
 import {LocalMetricProjection} from '../../engine/projection';
 import type {Layer} from '@deck.gl/core';
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUHuffTradeAreasParameterValues,
   getGPUNeighborSearchParameterValues,
@@ -18,8 +18,8 @@ import {
   type GPUNeighborSearchKernel,
   type GPUNeighborSearchWeightType
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';

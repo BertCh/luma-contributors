@@ -4,7 +4,7 @@
 
 import {loadDatasetInfo} from '../data/catalog';
 import {CHAPTERS} from '../scenes/chapters';
-import {loadScenes} from '../scenes/registry';
+import {getContributorLabel, loadScenes} from '../scenes/registry';
 import type {AnyScene} from '../scenes/scene';
 import {ATLAS_ROUTES} from './atlas-routes';
 import {h} from './dom';
@@ -200,6 +200,7 @@ export async function renderHome(root: HTMLElement, focusChapter: string | null)
         chapterMetadata?.title ?? '',
         chapterMetadata?.summary ?? '',
         ...scene.contributors,
+        ...scene.contributors.map(getContributorLabel),
         ...dataTerms
       ]
         .join(' ')
@@ -305,7 +306,7 @@ function renderEntry(
       h(
         'span',
         {class: 'atlas-entry-context'},
-        `${datasets.join(' · ') || 'Dataset details in story'} · ${scene.contributors.join(', ')}`
+        `${datasets.join(' · ') || 'Dataset details in story'} · ${scene.contributors.map(getContributorLabel).join(', ')}`
       )
     ),
     h(

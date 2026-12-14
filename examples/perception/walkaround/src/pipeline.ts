@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_AVAILABILITY,
@@ -10,12 +11,11 @@ import {
   packGPUPinholeRecord,
   type GPUPinholeIntrinsics
 } from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
-import {getExternalImageSize, Texture, type Device} from '@luma.gl/core';
+import {getExternalImageSize, Texture, type Device} from '@luma.gl/core/api';
 import {
-  createGPUCopyCommandNode,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUCostDistance,
   GPUCostDistancePath,
@@ -560,25 +560,24 @@ export class WalkaroundPipeline {
           IMAGE_WGSL + SCENE_WGSL
         );
         const packed = graph.view(columns.replayColor);
-        graph.add(
-          createGPUCopyCommandNode<undefined>({
-            id: 'copy-replay-rgba',
-            resources: [
-              {buffer: packed, usage: 'copy-source'},
-              {texture, usage: 'copy-destination'}
-            ],
-            compile: () => ({
-              encode: ({commandEncoder, getBuffer, getTexture}) =>
-                commandEncoder.copyBufferToTexture({
-                  sourceBuffer: getBuffer(packed),
-                  destinationTexture: getTexture(texture),
-                  bytesPerRow: REPLAY_ROW_WORDS * 4,
-                  rowsPerImage: IMAGE.height,
-                  size: [IMAGE.width, IMAGE.height, 1]
-                })
-            })
+        graph.add({
+          type: 'copy',
+          id: 'copy-replay-rgba',
+          resources: [
+            {buffer: packed, usage: 'copy-source'},
+            {texture, usage: 'copy-destination'}
+          ],
+          compile: () => ({
+            encode: ({commandEncoder, getBuffer, getTexture}) =>
+              commandEncoder.copyBufferToTexture({
+                sourceBuffer: getBuffer(packed),
+                destinationTexture: getTexture(texture),
+                bytesPerRow: REPLAY_ROW_WORDS * 4,
+                rowsPerImage: IMAGE.height,
+                size: [IMAGE.width, IMAGE.height, 1]
+              })
           })
-        );
+        } satisfies GPUCommandGraphCopyNode<undefined>);
       }
       // MoGe's existing producer applies its own mean and standard deviation to encoded RGB.
       graph.add(

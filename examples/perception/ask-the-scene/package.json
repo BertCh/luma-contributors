@@ -11,13 +11,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch",
-    "@deck.gl/layers": "10.0.0-alpha.3",
-    "@loaders.gl/core": "5.0.3",
-    "@loaders.gl/images": "5.0.3",
+    "@deck.gl/core": "10.0.0-alpha.4",
+    "@deck.gl/layers": "10.0.0-alpha.4",
+    "@loaders.gl/core": "5.0.7",
+    "@loaders.gl/images": "5.0.7",
     "@luma-contributors/analysis": "workspace:*",
-    "@luma.gl/core": "10.0.0",
-    "@luma.gl/graph": "10.0.0"
+    "@luma.gl/core": "10.0.4",
+    "@luma.gl/engine": "10.0.4",
+    "@luma.gl/graph": "10.0.4",
+    "@luma.gl/shaders": "10.0.4",
+    "apache-arrow": "^21.2.0"
   },
   "devDependencies": {
     "@vitest/browser-playwright": "5.0.2",

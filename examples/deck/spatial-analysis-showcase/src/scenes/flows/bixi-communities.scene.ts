@@ -26,7 +26,7 @@ const CREDIT = joinCredits(
 const cartouche = (title: string) => ({title: {title}});
 
 function getSnippet(state: BixiCommunitiesOptions): string {
-  return `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  return `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUGraphAlgorithmsData, GPUGraphAlgorithmsTopology, GPUGraphAlgorithmsLabelPropagation,
   GPUGraphAlgorithmsModularityOptimization, GPUGraphAlgorithmsModularity

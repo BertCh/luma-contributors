@@ -8,15 +8,15 @@
  * writing several contributor outputs into one buffer, and a class-legend renderer.
  */
 
-import {Buffer, type Binding} from '@luma.gl/core';
+import {Buffer, type Binding} from '@luma.gl/core/api';
 import {Computation} from '@luma.gl/engine';
 import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {escapeHtml, formatCompact, getPackedColorCss} from './classification-layers';
 
 const WORKGROUP_SIZE = 256;

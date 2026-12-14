@@ -19,7 +19,8 @@ import {
   GPUTerrainDerivatives,
   GPUTerrainFlowField
 } from '@luma-contributors/analysis/gpu-terrain';
-import {GPUCommandGraph, GPUHistogram, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';

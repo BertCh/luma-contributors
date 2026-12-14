@@ -8,12 +8,8 @@
  * builder imports the buffers the scene owns, so the scene decides when they are written and read.
  */
 
-import type {Buffer} from '@luma.gl/core';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {

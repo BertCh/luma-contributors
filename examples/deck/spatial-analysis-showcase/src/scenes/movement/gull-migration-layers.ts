@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {BLEND_PARAMETERS} from '../../../../spatial-analysis-shared/layer-constants';
 
 /** A 0-255 RGBA color. */
@@ -137,7 +138,10 @@ export class GullKeptVertexLayer extends Layer<GullKeptVertexLayerProps> {
     return [(this.state as LayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as LayerState;
     const [red, green, blue, alpha = 255] = this.props.color ?? [255, 150, 40, 255];
     styleBuffer.write(
@@ -154,7 +158,7 @@ export class GullKeptVertexLayer extends Layer<GullKeptVertexLayerProps> {
     );
     // Prime the pipeline bindings, then replay the contributor-owned indirect record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     this.props.drawCommands.draw(renderPass, 0);
   }
 

@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {BLEND_PARAMETERS} from '../../spatial-analysis-shared/layer-constants';
 
 const STYLE_BYTE_LENGTH = 48;
@@ -120,12 +121,15 @@ export class BundledPathLayer extends Layer<BundledPathLayerProps> {
     return [(this.state as BundledPathLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as BundledPathLayerState;
     this.writeStyle(styleBuffer);
     // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     this.props.drawCommands.draw(renderPass, 0);
   }
 

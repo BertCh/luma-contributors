@@ -290,7 +290,8 @@ export default defineScene<RailResilienceOptions>({
     {id: 'impact', label: 'Access comparison', kind: 'chart'}
   ],
   snippet: state =>
-    `addNetworkDisruptionRecipe(graph, { search: { topology, startNodes, targetNodes, ... }, edgeMask, opportunityWeights, parameters }); // ${state.corridor}: ${state.event}`,
+    `graph.add(gpuNetworkDisruptionRecipe, {
+  id: 'network-disruption', search: { topology, startNodes, targetNodes, ... }, edgeMask, opportunityWeights, parameters }); // ${state.corridor}: ${state.event}`,
   about: {
     what: 'A paired GPU shortest-path and cumulative-accessibility analysis of Dutch rail stations.',
     why: 'Network planners can compare a corridor closure or severe delay with the same origin, timetable costs and access-time budget.',

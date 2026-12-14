@@ -381,18 +381,19 @@ export default defineScene<IsochronesOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {addStraightLineCatchmentsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
+import {gpuStraightLineCatchmentsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   getGPUDistanceFieldParameterValues, makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addDriveTimeCatchmentRecipe,
+  gpuDriveTimeCatchmentRecipe,
   getGPUNetworkIsochronesParameterValues
 } from '@luma-contributors/analysis/gpu-network';
 
 const graph = new GPUCommandGraph(device, {id: 'catchments'});
-const catchment = addDriveTimeCatchmentRecipe(graph, {
+graph.add(gpuDriveTimeCatchmentRecipe, {
+  id: 'drive-time-catchment',
   spatialContext: network.projection.spatialContext,
   topology: {offsets, neighbors, weights, nodePositions},  // CSR in seconds, planar meters
   facilities, demand, demandValues: population,            // float32x2 points
@@ -404,6 +405,7 @@ const catchment = addDriveTimeCatchmentRecipe(graph, {
   },
   output: {assignments, nodeCosts, demandBands, bands: {keys, rowCount, sum, status: {count, overflow}}}
 });
+const catchment = graph.getContribution('drive-time-catchment', gpuDriveTimeCatchmentRecipe);
 // Closed rings of the reached ${state.cellChoice.startsWith('h3') ? 'H3' : 'Quadbin'} cells (resolution ${state.cellChoice.split('-')[1]}):
 graph.add(new GPUNetworkIsochrones({
   spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'},
@@ -417,8 +419,9 @@ breaks.write(Float32Array.of(120, 240, 360, 480, 0, 0));
 
 // As the crow flies, for comparison:
 const straight = new GPUCommandGraph(device, {id: 'straight'});
-addStraightLineCatchmentsRecipe(straight, {
-        spatialContext: network.projection.spatialContext,
+straight.add(gpuStraightLineCatchmentsRecipe, {
+  id: 'straight-line-catchments',
+  spatialContext: network.projection.spatialContext,
   grid, parameters, facilities: {kind: 'points', positions: facilityPositions}, facilityCount, values: populationRaster,
   mode: '${state.distanceMode}', sumOrder: '${state.sumOrder}', output: {allocation, distances, statistics}
 });
@@ -428,7 +431,7 @@ parameters.write(getGPUDistanceFieldParameterValues({maximumDistance: ${state.st
 await graph.compileAsync(); await straight.compileAsync();  // once; moving a facility is one buffer write`,
 
   about: {
-    what: '`addDriveTimeCatchmentRecipe` chains `GPUNetworkSnapping` (each facility and each demand point snaps to its nearest street edge), `GPUNetworkServiceAreas` (a multi-source search that gives every intersection its cost and its nearest facility) and `GPUNetworkIsochrones` (edge-interpolated costs splatted onto a raster and contoured into bands by `GPUIsobands`). A second `GPUNetworkIsochrones` producer outlines the reached H3 or Quadbin cells into rings. `addStraightLineCatchmentsRecipe` gives the as-the-crow-flies answer.',
+    what: '`gpuDriveTimeCatchmentRecipe` chains `GPUNetworkSnapping` (each facility and each demand point snaps to its nearest street edge), `GPUNetworkServiceAreas` (a multi-source search that gives every intersection its cost and its nearest facility) and `GPUNetworkIsochrones` (edge-interpolated costs splatted onto a raster and contoured into bands by `GPUIsobands`). A second `GPUNetworkIsochrones` producer outlines the reached H3 or Quadbin cells into rings. `gpuStraightLineCatchmentsRecipe` gives the as-the-crow-flies answer.',
     why: 'Coverage questions are often expressed in minutes rather than metres. Isochrones show a modelled network-time surface, service areas show who covers whom, and straight-line zones show how much a simple buffer can mislead.',
     howToRead:
       'Stronger bands are closer to a facility. Points are census tract centroids coloured by fixed band; hollow plum rings are beyond eight minutes. Rings outline the cell approximation and the dashed frame marks the road-data edge.'

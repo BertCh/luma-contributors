@@ -9,7 +9,7 @@ import {
   GPU_COLUMN_PROFILE_STATISTIC_COUNT,
   GPUVariableStandardization
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';

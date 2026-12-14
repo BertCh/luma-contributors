@@ -4,7 +4,7 @@
 
 import {Deck, OrbitView, type OrbitViewState} from '@deck.gl/core';
 import {LineLayer, PointCloudLayer, TextLayer} from '@deck.gl/layers';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import {getBoxAxes, type SceneBox} from './object-scene';
 import type {SceneRun} from './pipeline';
 import type {Vector} from './room';

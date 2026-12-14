@@ -4,7 +4,7 @@
 
 /**
  * Site suitability on the San Francisco terrain grid (512 x 512 cells, 256 x 256 synthetic), in
- * the style of kepler.gl or Studio map algebra, entirely on the GPU.
+ * the style of raster map algebra, entirely on the GPU.
  *
  * Three criteria rasters (slope from `GPUTerrainDerivatives`, elevation, and distance to the
  * nearest bike parking from `GPUDistanceField`, computed once by a "prepare" graph) are each
@@ -23,12 +23,8 @@
 
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
-import {
-  GPUCommandGraph,
-  GPUReadbackRing,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUReadbackRing, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getGPUDistanceFieldParameterValues,
   getGPURasterArithmeticParameterValues,

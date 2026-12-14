@@ -10,7 +10,7 @@ import {
   packGPUPinholeRecord,
   pixelEdgeToCentre
 } from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {SceneBuffers} from './scene-buffers';
 
 export type Vector = [number, number, number];

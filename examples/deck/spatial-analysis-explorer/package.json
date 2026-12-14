@@ -10,14 +10,14 @@
     "check:smoke": "node scripts/check-explorer.mjs"
   },
   "dependencies": {
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch",
+    "@deck.gl/core": "10.0.0-alpha.4",
     "@luma-contributors/analysis": "workspace:*",
-    "@luma.gl/core": "10.0.0",
-    "@luma.gl/engine": "10.0.0",
-    "@luma.gl/graph": "10.0.0",
-    "@luma.gl/shaders": "10.0.0",
-    "@math.gl/core": "5.0.5",
-    "@math.gl/geospatial": "5.0.5",
+    "@luma.gl/core": "10.0.4",
+    "@luma.gl/engine": "10.0.4",
+    "@luma.gl/graph": "10.0.4",
+    "@luma.gl/shaders": "10.0.4",
+    "@math.gl/core": "5.0.6",
+    "@math.gl/geospatial": "5.0.6",
     "apache-arrow": "^21.2.0",
     "maplibre-gl": "^5.20.0"
   },

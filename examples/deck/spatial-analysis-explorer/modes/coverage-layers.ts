@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {STORAGE_MODEL_STYLE_BYTE_LENGTH} from '../../spatial-analysis-shared/geometry-helpers';
 import {STORAGE_MODEL_BLEND} from '../../spatial-analysis-shared/layer-constants';
@@ -208,11 +209,14 @@ export abstract class StorageModelLayer<PropsT extends LayerProps> extends Layer
     return [(this.state as StorageLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as StorageLayerState;
     this.writeStyle(styleBuffer);
     model.setInstanceCount(this.getInstanceCount());
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

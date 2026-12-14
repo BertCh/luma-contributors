@@ -18,7 +18,7 @@ import {
   type SpatialPerceptionAnswer,
   type SpatialPerceptionToolCall
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {CompiledGPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_PINHOLE_RECORD_LAYOUT,
   packGPUPinholeRecord,

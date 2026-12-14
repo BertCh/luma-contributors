@@ -6,12 +6,10 @@ import type {Layer} from '@deck.gl/core';
 import {
   GPUCommandGraph,
   DrawCommandBuffer,
-  GPUCompaction,
   createTransientView,
-  GPUElementwise,
-  GPUGather,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+} from '@luma.gl/graph/api';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {
   GPUPointCloudFeatures,
   GPUPointCloudGround,
@@ -26,6 +24,7 @@ import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
+import {addOccupiedVoxelDraw} from './point-cloud-voxel-parts';
 import type {LidarGroundOptions} from './lidar-ground.scene';
 import {
   createGroundSeedCoverageNode,
@@ -130,11 +129,6 @@ export async function createLidarGround(
   const thresholdCompleteBuffer = resources.createBuffer('threshold-complete', 4);
   const representativeBuffer = resources.createBuffer('voxel-representatives', VOXEL_COUNT * 4);
   const voxelCountsBuffer = resources.createBuffer('voxel-counts', VOXEL_COUNT * 4);
-  const voxelFlagOnesBuffer = resources.createBuffer(
-    'voxel-flag-ones',
-    new Uint32Array(VOXEL_COUNT).fill(1)
-  );
-  const occupiedVoxelFlagsBuffer = resources.createBuffer('occupied-voxel-flags', VOXEL_COUNT * 4);
   const voxelPositionsBuffer = resources.createBuffer('voxel-positions', VOXEL_COUNT * 12);
   const compactIndicesBuffer = resources.createBuffer('compact-indices', VOXEL_COUNT * 4);
   const compactPositionBuffer = resources.createBuffer('compact-positions', VOXEL_COUNT * 8);
@@ -268,20 +262,6 @@ export async function createLidarGround(
     graph,
     'voxel-counts',
     voxelCountsBuffer,
-    'uint32',
-    VOXEL_COUNT
-  );
-  const voxelFlagOnes = importGraphBuffer(
-    graph,
-    'voxel-flag-ones',
-    voxelFlagOnesBuffer,
-    'uint32',
-    VOXEL_COUNT
-  );
-  const occupiedVoxelFlags = importGraphBuffer(
-    graph,
-    'occupied-voxel-flags',
-    occupiedVoxelFlagsBuffer,
     'uint32',
     VOXEL_COUNT
   );
@@ -493,24 +473,13 @@ export async function createLidarGround(
       output: voxelPositions
     })
   );
-  graph.add(
-    new GPUElementwise({
-      id: 'lidar-ground-voxel-occupancy-flags',
-      input: voxelCounts,
-      inputB: voxelFlagOnes,
-      output: occupiedVoxelFlags,
-      operation: 'min'
-    })
-  );
-  graph.add(
-    new GPUCompaction({
-      id: 'lidar-ground-compact-voxels',
-      input: representatives,
-      flags: occupiedVoxelFlags,
-      output: compactIndices,
-      count: drawInstanceCount
-    })
-  );
+  addOccupiedVoxelDraw(graph, {
+    id: 'lidar-ground-voxels',
+    counts: voxelCounts,
+    representatives,
+    indices: compactIndices,
+    drawCount: drawInstanceCount
+  });
   graph.add(
     new GPUGather({
       id: 'lidar-ground-gather-voxel-positions',

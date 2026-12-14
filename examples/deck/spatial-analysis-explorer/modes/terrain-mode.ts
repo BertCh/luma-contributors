@@ -21,8 +21,8 @@ import {
   GPUCommandGraph,
   GPUReadbackRing,
   type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
-import type {Buffer} from '@luma.gl/core';
+} from '@luma.gl/graph/api';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUTerrainDerivativesParameterValues,
   getGPUTerrainViewshedParameterValues,

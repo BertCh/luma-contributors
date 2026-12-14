@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import type {AnalysisFrame} from '../../engine/analysis-frame';
 import {getAnalysisFrameWgsl} from '../../engine/layer-wgsl';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
@@ -138,18 +139,21 @@ fn getMovementClipPosition(position: vec2<f32>) -> vec4<f32> {
     super._drawLayer({...options, shaderModuleProps});
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as LayerState;
     this.writeStyle(styleBuffer);
     const drawCommands = this.getDrawCommands();
     if (drawCommands) {
       // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
       model.setInstanceCount(0);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
       drawCommands.draw(renderPass, this.getDrawCommandIndex());
     } else {
       model.setInstanceCount(this.getInstanceCount());
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
     }
   }
 

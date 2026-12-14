@@ -4,8 +4,8 @@
 
 import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterBoxBlur,
   GPURasterConvolution,

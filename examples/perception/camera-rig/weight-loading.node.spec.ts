@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {ImageGeometryWeightLayout} from '@luma-contributors/analysis/raster-analysis';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {loadWeights} from '../walkaround/src/weights';

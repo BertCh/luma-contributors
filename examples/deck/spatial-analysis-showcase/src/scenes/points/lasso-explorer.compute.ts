@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {WebMercatorViewport, type Layer, type Viewport} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPURegionStatisticsSummaryLength,
   GPUPickRegionMask,
@@ -16,11 +16,11 @@ import {
 import {
   DrawCommandBuffer,
   GPUCommandGraph,
-  GPUGridIndex,
   type CompiledGPUCommandGraph,
-  type GPUGridIndexView,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGridIndex} from '@luma.gl/graph/gpu-geospatial';
+import type {GPURegionStatisticsGridIndex} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {CHICAGO, nearestPlaceLabel} from '../../cartography/gazetteer';
 import {getPolygonLabelPoint} from '../../cartography/anchors';
 import {hexToRgba, MAP_INK} from '../../cartography/hue-registry';
@@ -311,7 +311,9 @@ export async function createLassoExplorer(
     submitGraph(device, resources.track(await indexGraph.compileAsync()));
   }
 
-  function importGridIndexView(graph: GPUCommandGraph<void>): GPUGridIndexView {
+  function importGridIndexView(
+    graph: GPUCommandGraph<void>
+  ): GPURegionStatisticsGridIndex['index'] {
     return {
       gridSize: GRID_SIZE,
       bounds,
@@ -319,7 +321,7 @@ export async function createLassoExplorer(
       objectIds: importGraphBuffer(graph, 'object-ids', objectIds, 'uint32', pointCount),
       count: importGraphBuffer(graph, 'index-count', indexCount, 'uint32', 1),
       overflow: importGraphBuffer(graph, 'index-overflow', indexOverflow, 'uint32', 1)
-    } as GPUGridIndexView;
+    } as GPURegionStatisticsGridIndex['index'];
   }
 
   // Community-area lassos, context outlines and the per-area facts of the tooltip.

@@ -19,8 +19,8 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@luma.gl/core', async importOriginal => ({
-  ...(await importOriginal<typeof import('@luma.gl/core')>()),
+vi.mock('@luma.gl/core/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('@luma.gl/core/api')>()),
   luma: {createDevice: async () => new mocks.WebGPUDevice()}
 }));
 vi.mock('@luma.gl/core/webgpu', () => ({WebGPUDevice: mocks.WebGPUDevice, webgpuAdapter: {}}));

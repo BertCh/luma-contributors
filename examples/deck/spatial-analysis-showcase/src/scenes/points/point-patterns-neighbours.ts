@@ -6,13 +6,10 @@ import {GPUNeighborSearch} from '@luma-contributors/analysis/gpu-spatial-analysi
 import {type GPUSpatialContext} from '@luma-contributors/analysis/analysis-core';
 import {
   createTransientView,
-  GPUReduction,
-  GPURunLengthEncode,
-  GPUScan,
-  GPUSort,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction, GPURunLengthEncode, GPUScan, GPUSort} from '@luma.gl/graph/gpu-primitives';
 import {addKernelPass} from '../../engine/mode-kernels';
 
 /** The exact maximum radius count and its lowest input row. */

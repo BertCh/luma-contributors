@@ -16,7 +16,7 @@ import {
   type PolygonLayout
 } from './b3-common';
 import {type Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUMapColoringParameterValues,
   getGPUShapeDescriptorsParameterValues,
@@ -32,7 +32,7 @@ import {
   GPUShapeDescriptors
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {GraphSwap} from '../../engine/graph-swap';

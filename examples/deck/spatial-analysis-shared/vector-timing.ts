@@ -14,8 +14,8 @@
  * amortized share of one queue round trip, so it is an upper bound).
  */
 
-import type {Buffer, Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer, Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 
 /** How {@link measureCompiledGraph} obtained its number. */
 export type CompiledGraphTimingMethod = 'gpu-timestamps' | 'wall-clock';

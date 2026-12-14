@@ -17,7 +17,7 @@
  */
 
 import {type Layer} from '@deck.gl/core';
-import type {Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core/api';
 import type {LoadedDataset} from '../../data/catalog';
 import {fetchGeoJson, type GeoJsonCollection} from '../../data/loaders';
 import {getInputPolygons, type PolygonRings} from '../../cartography/picking';

@@ -599,7 +599,7 @@ export default defineScene<HorizonOptions>({
     }
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPointHorizonProfile,
   GPUPointHorizonVisibility,

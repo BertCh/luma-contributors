@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
-import {addTrackQualityRecipe} from '@luma-contributors/analysis/gpu-network';
+import {Buffer} from '@luma.gl/core/api';
+import {gpuTrackQualityRecipe} from '@luma-contributors/analysis/gpu-network';
 import {
   GPUTrajectoryKalman,
   GPUTrajectoryRestriction,
   prepareGPUTrajectoryObservations
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {createGraphBufferImporter} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
@@ -294,11 +294,12 @@ export async function createHarborTrackQuality(
     timestamps: trajectory.times,
     spatialContext: trajectory.spatialContext
   };
-  const recipe = addTrackQualityRecipe(graph, {
+  graph.add(gpuTrackQualityRecipe, {
     id: 'harbor-raw-quality',
     trajectory: metricTrajectory,
     thresholds: thresholdsBuffer.importToGraph(graph)
   });
+  const recipe = graph.getContribution('harbor-raw-quality', gpuTrackQualityRecipe);
   graph.add(
     new GPUTrajectoryKalman({
       id: 'harbor-kalman-filter-smoother',

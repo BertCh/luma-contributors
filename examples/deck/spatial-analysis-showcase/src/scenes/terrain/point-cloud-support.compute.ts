@@ -3,15 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  GPUCompaction,
-  GPUElementwise,
-  GPUGather,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
 import {
   GPUPointCloudOctree,
   GPUPointCloudRadiusFilter,
@@ -29,7 +23,7 @@ import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
 import type {BarChartData} from '../chart-types';
 import type {PointCloudSupportOptions} from './point-cloud-support.scene';
-import {addPointCloudSupportVoxelPart} from './point-cloud-voxel-parts';
+import {addOccupiedVoxelDraw, addPointCloudSupportVoxelPart} from './point-cloud-voxel-parts';
 
 const TARGET_ROWS = 2000;
 const VOXEL_SIZE_METERS = 6;
@@ -164,8 +158,6 @@ export async function createPointCloudSupport(
     voxelCount * 4
   );
   const directOutputBuffer = resources.createBuffer('voxel-direct-output', voxelCount * 12);
-  const voxelOnesBuffer = resources.createBuffer('voxel-ones', new Uint32Array(voxelCount).fill(1));
-  const occupiedFlagsBuffer = resources.createBuffer('voxel-occupied-flags', voxelCount * 4);
   const compactVoxelIndicesBuffer = resources.createBuffer('voxel-compact-indices', voxelCount * 4);
   const compactVoxelPositionsBuffer = resources.createBuffer(
     'voxel-compact-positions',
@@ -223,7 +215,6 @@ export async function createPointCloudSupport(
       octreeNodeCapacity * 8
     );
     const octreeStatus = importView('octree-status', octreeStatusBuffer, 'uint32', 4);
-    const voxelOnes = importView('voxel-ones', voxelOnesBuffer, 'uint32', voxelCount);
     const mergedCounts = importView(
       'voxel-merged-counts',
       mergedCountsBuffer,
@@ -266,7 +257,6 @@ export async function createPointCloudSupport(
       'float32x3',
       voxelCount
     );
-    const flags = importView('voxel-occupied-flags', occupiedFlagsBuffer, 'uint32', voxelCount);
     const compactVoxelIndices = importView(
       'voxel-compact-indices',
       compactVoxelIndicesBuffer,
@@ -412,24 +402,13 @@ export async function createPointCloudSupport(
         output: directOutput
       })
     );
-    graph.add(
-      new GPUElementwise({
-        id: 'support-voxel-valid-flags',
-        input: mergedCounts,
-        inputB: voxelOnes,
-        output: flags,
-        operation: 'min'
-      })
-    );
-    graph.add(
-      new GPUCompaction({
-        id: 'support-voxel-compact',
-        input: mergedRepresentatives,
-        flags,
-        output: compactVoxelIndices,
-        count: drawCount
-      })
-    );
+    addOccupiedVoxelDraw(graph, {
+      id: 'support-voxel',
+      counts: mergedCounts,
+      representatives: mergedRepresentatives,
+      indices: compactVoxelIndices,
+      drawCount
+    });
     graph.add(
       new GPUGather({
         id: 'support-voxel-gather-position',

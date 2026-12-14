@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
-  addHotSpotAnalysisRecipe,
+  gpuHotSpotAnalysisRecipe,
   GPULocalFrameProjection,
   getGPUNeighborSearchParameterValues,
   getGPUPermutationParameterValues,
@@ -25,7 +25,7 @@ import {
   type GPUInferenceAlternative,
   type GPUSpatialContext
 } from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   CLASSIFICATION_METHOD_INFO,
   getClassBreaks,
@@ -259,7 +259,7 @@ type HotWorld = {
 
 /**
  * Hot spots on the GPU: Getis-Ord Gi* hot and cold spots and local Moran clusters of nature observations
- * aggregated into cells (`addHotSpotAnalysisRecipe`) and of county or tract health measures
+ * aggregated into cells (`gpuHotSpotAnalysisRecipe`) and of county or tract health measures
  * (`GPUHotSpotAnalysis`, `GPULocalMoran`), each confirmed by `GPULocalPermutationTest` on request.
  * Every compile-time variant is compiled on first use and cached; the radius, the seed, the
  * permutation count and the significance level are buffer writes.
@@ -955,7 +955,7 @@ export async function createHotSpots(
     });
 
   // ---------------------------------------------------------------------------------------
-  // Nature cells: addHotSpotAnalysisRecipe
+  // Nature cells: gpuHotSpotAnalysisRecipe
   // ---------------------------------------------------------------------------------------
   const buildCellsWorld = (tracts: Geography): HotWorld => {
     const observations = ctx.datasets.get('chicago-nature');
@@ -1096,7 +1096,7 @@ export async function createHotSpots(
       };
       const centers = view('centers-degrees', centersDegrees, 'float32x2', rows);
       const usePermutation = o.statistic === 'gi-star' && o.inference === 'permutation';
-      const recipeResult = addHotSpotAnalysisRecipe(graph, {
+      graph.add(gpuHotSpotAnalysisRecipe, {
         id: 'hot-spot',
         source: {
           kind: 'points',
@@ -1191,6 +1191,7 @@ export async function createHotSpots(
             }
           : undefined
       });
+      const recipeResult = graph.getContribution('hot-spot', gpuHotSpotAnalysisRecipe);
       // Keep readouts and metre-sized cell glyphs in the tract AEQD analysis frame.
       graph.add(
         resources.track(

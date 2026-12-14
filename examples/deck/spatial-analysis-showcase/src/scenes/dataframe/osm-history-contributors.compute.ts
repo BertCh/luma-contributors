@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer, type SpatialAnalysisColor} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import type {RampName} from '../../engine/ramps';

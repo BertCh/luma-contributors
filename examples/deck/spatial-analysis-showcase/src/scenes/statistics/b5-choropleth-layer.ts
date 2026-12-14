@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
 import {BLEND_PARAMETERS} from '../../../../spatial-analysis-shared/layer-constants';
@@ -178,11 +179,14 @@ export class ChoroplethFillLayer extends Layer<ChoroplethFillLayerProps> {
     return [(this.state as {model: Model}).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as {model: Model; styleBuffer: Buffer};
     this.writeStyle(styleBuffer);
     model.setInstanceCount(1);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

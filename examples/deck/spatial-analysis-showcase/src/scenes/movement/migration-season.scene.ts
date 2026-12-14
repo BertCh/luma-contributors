@@ -202,7 +202,7 @@ export default defineScene<MigrationSeasonOptions>({
     }
   ],
 
-  snippet: state => `import {GPUCommandGraph, DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph, DrawCommandBuffer} from '@luma.gl/graph/api';
 import {
   GPUTimeWindowFilter, getGPUTimeWindowFilterParameterValues
 } from '@luma-contributors/analysis/dataframe-analysis';

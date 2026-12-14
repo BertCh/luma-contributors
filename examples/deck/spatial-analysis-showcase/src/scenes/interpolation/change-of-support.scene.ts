@@ -280,7 +280,7 @@ export default defineScene<ChangeOfSupportOptions>({
     {
       id: 'contributors',
       label: 'Recipe chain',
-      help: 'The contributors addChangeOfSupportRecipe added to this graph, in order.'
+      help: 'The contributors gpuChangeOfSupportRecipe added to this graph, in order.'
     },
     {
       id: 'conservation',
@@ -345,12 +345,12 @@ export default defineScene<ChangeOfSupportOptions>({
     ];
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   getGPUPolygonRasterizationParameterValues, makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addChangeOfSupportRecipe, GPUGridGenerator, GPUPycnophylacticInterpolation
+  gpuChangeOfSupportRecipe, GPUGridGenerator, GPUPycnophylacticInterpolation
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'change-of-support'});
@@ -370,7 +370,8 @@ const grid = makeGPURasterMetadata({
 });
 rasterParameters.write(getGPUPolygonRasterizationParameterValues(grid));   // per-frame origin and cell size
 // Zone systems are polygon ports {kind: 'polygons', positions, featureOffsets, polygonOffsets, ringOffsets}.
-const result = addChangeOfSupportRecipe(graph, {
+graph.add(gpuChangeOfSupportRecipe, {
+  id: 'change-of-support',
   spatialContext: projection.spatialContext,
   grid, parameters: rasterParameters.importToGraph(graph),
   source: {...tractPolygons, crossingCapacity: 1 << 18},
@@ -386,6 +387,7 @@ const result = addChangeOfSupportRecipe(graph, {
   categories: {sourceCategories, categoryCount: 5},
   output: {extensiveValues, intensiveValues, categoryShares: shares}
 });
+const result = graph.getContribution('change-of-support', gpuChangeOfSupportRecipe);
 graph.add(new GPUPycnophylacticInterpolation({
   spatialContext: projection.spatialContext,
   grid, zones: sourceZones, zoneCount: 791, totals,
@@ -396,7 +398,7 @@ compiled.encode(commandEncoder, {parameters: undefined});
 // rule: extensive = rows of extensiveValues; rate = extensive[0] / extensive[1] * scale`,
 
   about: {
-    what: '`addChangeOfSupportRecipe` rasterizes a source and a target zone system onto one raster, lets `GPUArealInterpolation` count (or weight) how much of each source lies in each target, and transfers values through `GPUSpatialLag` over those area-share weights. Extensive transfer splits a source total by area: `w = a_st / A_s`. Intensive transfer takes an area-weighted mean: `w = a_st / B_t`. `GPUPycnophylacticInterpolation` builds Tobler’s smooth surface that keeps every tract total.',
+    what: '`gpuChangeOfSupportRecipe` rasterizes a source and a target zone system onto one raster, lets `GPUArealInterpolation` count (or weight) how much of each source lies in each target, and transfers values through `GPUSpatialLag` over those area-share weights. Extensive transfer splits a source total by area: `w = a_st / A_s`. Intensive transfer takes an area-weighted mean: `w = a_st / B_t`. `GPUPycnophylacticInterpolation` builds Tobler’s smooth surface that keeps every tract total.',
     why: 'Data arrive in the zones someone else drew: tracts, ZIP codes, school districts. Plans, models and grids need other zones. Moving a number across mismatched boundaries is the modifiable areal unit problem in practice, and the method (count versus rate, uniform versus dasymetric) decides the answer. It matches tobler’s area_interpolate and pycno in Python.',
     howToRead:
       'Each target zone shows the transferred value in the legend units. A hexagon over several tracts is an area-share blend; thick outlines are the targets and thin lines the tracts. The Totals readout tells you whether the transfer conserved mass, and the Resolution readout bounds the error at the zone boundaries.'
@@ -426,7 +428,7 @@ compiled.encode(commandEncoder, {parameters: undefined});
       textAlternative:
         'Hexagons display population allocated from intersecting census tracts by shared area.',
       title: 'Counts are split by area share',
-      body: 'A count is **extensive**: it adds up. `GPUArealInterpolation` rasterizes tracts and hexagons onto one fine grid and counts the cells where tract *s* and hexagon *t* overlap, `aₛₜ`. The share of tract *s* that lands in hexagon *t* is `wₜₛ = aₛₜ / Aₛ`, so a hexagon holds `Σₛ wₜₛ xₛ` residents and every tract’s people are divided, never duplicated.\n\nThe **Totals, tracts → targets** readout checks it: tracts in, hexagons out, within a rounding fraction of a percent. Slide the **Grid cell width** (a per-frame parameter) and try **Grid offset**: the same data on a shifted grid gives different cell values, the modifiable areal unit problem. This is the recipe `addChangeOfSupportRecipe` assembles from a rasterizer, `GPUArealInterpolation` and `GPUSpatialLag`; it matches `tobler.area_interpolate` with extensive variables.',
+      body: 'A count is **extensive**: it adds up. `GPUArealInterpolation` rasterizes tracts and hexagons onto one fine grid and counts the cells where tract *s* and hexagon *t* overlap, `aₛₜ`. The share of tract *s* that lands in hexagon *t* is `wₜₛ = aₛₜ / Aₛ`, so a hexagon holds `Σₛ wₜₛ xₛ` residents and every tract’s people are divided, never duplicated.\n\nThe **Totals, tracts → targets** readout checks it: tracts in, hexagons out, within a rounding fraction of a percent. Slide the **Grid cell width** (a per-frame parameter) and try **Grid offset**: the same data on a shifted grid gives different cell values, the modifiable areal unit problem. This is the recipe `gpuChangeOfSupportRecipe` assembles from a rasterizer, `GPUArealInterpolation` and `GPUSpatialLag`; it matches `tobler.area_interpolate` with extensive variables.',
       camera: {longitude: -87.78, latitude: 41.84, zoom: 10.1, transitionMs: 1500},
       options: {view: 'target', cellWidth: 1200},
       controls: ['cellWidth', 'gridShift'],

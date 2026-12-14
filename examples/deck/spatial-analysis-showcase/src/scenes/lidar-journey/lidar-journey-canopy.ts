@@ -15,11 +15,11 @@ import {
   getRasterMetadataFromPointCloudGrid
 } from '@luma-contributors/analysis/pointcloud-analysis';
 import {
-  addPointCloudTreeCrownsRecipe,
+  gpuPointCloudTreeCrownsRecipe,
   getGPUPointCloudTreeCrownsParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {Device} from '@luma.gl/core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {createTransientView} from '@luma.gl/graph/api';
 import {createSupportedGroundClassesNode} from '../terrain/point-cloud-ground-support';
 import {createLidarJourneyGraph} from './lidar-journey-graph';
 import {
@@ -227,7 +227,7 @@ metricRows[metricRowsOffset + index] = select(0xffffffffu, cellRows[cellRowsOffs
     const converged = destination('crown-converged', 'uint32');
     const iterationLimitReached = destination('crown-iteration-limit-reached', 'uint32');
     const crownsComplete = destination('crowns-complete', 'uint32');
-    addPointCloudTreeCrownsRecipe(graph, {
+    graph.add(gpuPointCloudTreeCrownsRecipe, {
       id: 'lidar-journey-tree-crowns',
       positions: canopyPositionView,
       classifications: supportedClasses.view,

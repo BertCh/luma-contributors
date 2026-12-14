@@ -7,8 +7,8 @@ import {
   GPUMeanRadiantTemperature
 } from '@luma-contributors/analysis/gpu-terrain';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGraphBufferImporter,
   submitGraph

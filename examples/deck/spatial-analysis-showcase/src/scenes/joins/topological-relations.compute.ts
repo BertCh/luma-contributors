@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   formatGPUSpatialRelate,
   GPUSpatialJoinPrepared,
@@ -12,7 +12,7 @@ import {
   type GPUSpatialJoinGeometry,
   type GPUSpatialPredicate
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisSegmentLayer, type SpatialAnalysisColormap} from '../../engine/layers';
 import type {RampName} from '../../engine/ramps';

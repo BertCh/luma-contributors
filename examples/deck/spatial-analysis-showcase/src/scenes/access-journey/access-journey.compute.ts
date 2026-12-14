@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Buffer, Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
-  addDriveTimeCatchmentRecipe,
+  gpuDriveTimeCatchmentRecipe,
   GPUNetworkCostMatrix,
   GPUTerrainEdgeCosts,
   type GPUTerrainEdgeCostsProps
 } from '@luma-contributors/analysis/gpu-network';
 import {
-  addNetworkLocationAllocationAdapter,
+  gpuNetworkLocationAllocationAdapter,
   getGPULineSegmentizeParameterValues,
   GPU_LOCATION_ALLOCATION_STATUS_LAYOUT
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -227,7 +227,7 @@ function addAllocationStage(
     'uint32',
     GPU_LOCATION_ALLOCATION_STATUS_LAYOUT.length
   );
-  addNetworkLocationAllocationAdapter(graph, {
+  graph.add(gpuNetworkLocationAllocationAdapter, {
     id: `access-${cutoff}-allocation`,
     matrix,
     facilityAxis: 'rows',
@@ -378,7 +378,7 @@ function addCatchmentStage(
   const overflow = output(`${cutoff}-band-overflow`, 'uint32', 1);
   const rowCount = output(`${cutoff}-covered-count`, 'uint32', 1);
   const sum = output(`${cutoff}-covered-demand`, 'float32', 1);
-  addDriveTimeCatchmentRecipe(graph, {
+  graph.add(gpuDriveTimeCatchmentRecipe, {
     id: `access-${cutoff}-catchment`,
     topology: {...topology, nodePositions},
     spatialContext: ACCESS_SPATIAL_CONTEXT,

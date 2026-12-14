@@ -22,7 +22,8 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph, GPUHistogram, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUHistogram} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPUNeighborSearchParameterValues,
   getGPUPermutationParameterValues,

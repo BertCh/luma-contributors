@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer, Viewport} from '@deck.gl/core';
-import type {Device} from '@luma.gl/core';
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {LoadedDataset} from '../data/catalog';
 import type {RampName} from '../engine/ramps';
 import type {SceneFrame, ScenePointerEvent, ViewState} from '../engine/types';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 import type {ChartData} from './chart-types';
 import type {
   BasemapSpec,

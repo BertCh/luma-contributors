@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraphSubmissionPacer} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraphSubmissionPacer} from '@luma.gl/graph/api/diagnostics';
 import type {GPUCameraRigFrameSet} from '../../../../modules/analysis/src/raster-analysis/camera-rig-frames/index';
 
 export type DepthSource = Readonly<{

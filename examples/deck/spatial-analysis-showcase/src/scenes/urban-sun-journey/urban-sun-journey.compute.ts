@@ -4,16 +4,16 @@
 
 import {readPackedBuffer, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
-  addUrbanSunJourneyRecipe,
-  addUrbanSurfaceRecipe,
+  gpuUrbanSunJourneyRecipe,
+  gpuUrbanSurfaceRecipe,
   type UrbanSunStep
 } from '@luma-contributors/analysis/gpu-terrain';
 import {
   getGPUPolygonRasterizationParameterValues,
   GPURasterZonalStatistics
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {
@@ -87,8 +87,9 @@ export async function runUrbanSunJourney(device: Device, options: UrbanSunJourne
     const surfaceValidity = destination('surface-validity', 'uint32');
     const complete = destination('surface-complete', 'uint32', 1);
     const candidateOverflow = destination('surface-candidate-overflow', 'uint32', 1);
-    const surface = addUrbanSurfaceRecipe(graph, {
-      id: `${id}-surface`,
+    const surfaceId = `${id}-surface`;
+    graph.add(gpuUrbanSurfaceRecipe, {
+      id: surfaceId,
       grid,
       elevation: {
         id: 'bare-earth',
@@ -119,6 +120,7 @@ export async function runUrbanSunJourney(device: Device, options: UrbanSunJourne
         status: {complete: complete.view, candidateOverflow: candidateOverflow.view}
       }
     });
+    const surface = graph.getContribution(surfaceId, gpuUrbanSurfaceRecipe);
 
     const firstSunVisibility = destination('first-sun-visibility', 'float32');
     const skyViewFactor = destination('sky-view-factor', 'float32');
@@ -127,7 +129,8 @@ export async function runUrbanSunJourney(device: Device, options: UrbanSunJourne
     const shadowHours = destination('shadow-hours', 'float32');
     const insolation = destination('insolation', 'float32');
     const validity = destination('solar-validity', 'uint32');
-    const journey = addUrbanSunJourneyRecipe(graph, {
+    graph.add(gpuUrbanSunJourneyRecipe, {
+      id: 'urban-sun-journey',
       steps,
       diffuseIrradiance,
       surface: {grid: surface.grid, band: surface.outputs.band, status: surface.outputs.status},
@@ -141,6 +144,7 @@ export async function runUrbanSunJourney(device: Device, options: UrbanSunJourne
         validity: validity.view
       }
     });
+    const journey = graph.getContribution('urban-sun-journey', gpuUrbanSunJourneyRecipe);
 
     const roofCount = URBAN_SUN_ROOFS.length;
     const roofZones = upload('roof-zones', 'uint32', getUrbanSunRoofZones());

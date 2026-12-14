@@ -4,7 +4,7 @@
 
 import type {Layer} from '@deck.gl/core';
 import {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
-import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/api';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
 import type {RampName} from '../../engine/ramps';
 import {

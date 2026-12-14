@@ -32,8 +32,8 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSpatialWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   getGPUCompositeScoreParameterValues,

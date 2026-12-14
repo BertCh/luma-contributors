@@ -12,15 +12,15 @@ import {
   GPUNeighborSearch,
   GPUSegregation,
   GPUSpatialWeightsTransform,
-  addSegregationCounterfactualRecipe,
+  gpuSegregationCounterfactualRecipe,
   type GPUSpatialWeights,
   type GPUSpatialWeightsKernel
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {getClassTableLayerProps} from '../../cartography/class-table';
 import {NO_DATA_COLOR} from '../../cartography/hue-registry';
 import {formatCount, formatOrdinal, formatPercent, liveText} from '../../cartography/live-text';
@@ -652,13 +652,15 @@ const CLIP: f32 = ${RELATIVE_CLIP.toFixed(1)};`,
       4 * 4
     );
     const versionBuffer = resources.createBuffer(`counterfactual-${method}-version`, 4);
-    const recipe = addSegregationCounterfactualRecipe(graph, {
-      id: `segregation-counterfactual-${method}`,
+    const recipeId = `segregation-counterfactual-${method}`;
+    graph.add(gpuSegregationCounterfactualRecipe, {
+      id: recipeId,
       baseline: importGraphBuffer(graph, 'baseline', counterfactualBaseline, 'float32x2', n),
       final: importGraphBuffer(graph, 'final', counterfactualFinal, 'float32x2', n),
       supportId: 'Chicago ACS 2018-2022 census tracts; same 791 tract support in every scenario',
       method
     });
+    const recipe = graph.getContribution(recipeId, gpuSegregationCounterfactualRecipe);
     addKernelPass(graph, {
       id: `segregation-counterfactual-copy-${method}`,
       invocationCount: 4,

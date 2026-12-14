@@ -4,13 +4,13 @@
 
 import type {Layer} from '@deck.gl/core';
 import {
-  addClockEncounters,
+  gpuClockEncounters,
   getGPUTrajectoryClockParameterValues,
   GPUTrackSimilarity,
   GPUTrajectoryMetrics,
   GPUTrajectoryResample
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
@@ -79,7 +79,7 @@ type PairSnapshot = {
 };
 
 /**
- * Vessel encounters: one graph puts every AIS track on a shared clock (`addClockEncounters`), lists
+ * Vessel encounters: one graph puts every AIS track on a shared clock (`gpuClockEncounters`), lists
  * the pairs that come within a distance of each other (`GPUTrajectoryEncounters`) and scores how
  * alike each pair's whole routes are (`GPUTrackSimilarity` over arc-length resampled routes). A
  * second similarity instance scores the clicked vessel against every other route. Moored vessels
@@ -305,7 +305,7 @@ export async function createVesselEncounters(
     PAIR_CAPACITY
   );
   const pairCountView = importGraphBuffer(encounterGraph, 'pair-count', pairCount, 'uint32', 1);
-  addClockEncounters(encounterGraph, {
+  encounterGraph.add(gpuClockEncounters, {
     spatialContext: vessels.spatialContext,
     id: 'encounters',
     positions: maskedPositionsView,

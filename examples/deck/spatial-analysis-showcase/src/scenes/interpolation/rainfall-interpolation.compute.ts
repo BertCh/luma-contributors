@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer, Viewport} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   evaluateVariogramModel,
   fitVariogramModel,
@@ -29,8 +29,8 @@ import {
   type GPUFocalStatisticsShape,
   GPUSpatialCrossValidation
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {addInterpolationDiagnosticsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {gpuInterpolationDiagnosticsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {fetchText, getDataFileUrl, parseCsv} from '../../data/loaders';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
@@ -663,7 +663,7 @@ export async function createRainfallInterpolation(
   const leaveOneOutGraph = new GPUCommandGraph<void>(device, {
     id: 'rainfall-conditional-leave-one-out'
   });
-  const leaveOneOutRecipe = addInterpolationDiagnosticsRecipe(leaveOneOutGraph, {
+  leaveOneOutGraph.add(gpuInterpolationDiagnosticsRecipe, {
     id: 'rainfall-leave-one-out',
     kriging: {
       spatialContext: projection.spatialContext,
@@ -748,6 +748,10 @@ export async function createRainfallInterpolation(
       )
     }
   });
+  const leaveOneOutRecipe = leaveOneOutGraph.getContribution(
+    'rainfall-leave-one-out',
+    gpuInterpolationDiagnosticsRecipe
+  );
   const leaveOneOutKrigingStatus = leaveOneOutRecipe.status.stages[0].status;
   const leaveOneOutSummaryStatus = leaveOneOutRecipe.status.stages[1].status;
   addKernelPass(leaveOneOutGraph, {

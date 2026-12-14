@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type Device, type RenderPass} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {maskWGSLComments} from '@luma.gl/shaders/wgsl';
 import type {ClassTable} from '../cartography/types';
 import {evaluateZoomStops, type ZoomStops} from '../cartography/zoom';
@@ -931,7 +932,10 @@ export abstract class SpatialAnalysisBaseLayer<
     });
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
@@ -939,11 +943,11 @@ export abstract class SpatialAnalysisBaseLayer<
     if (drawCommands) {
       // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
       model.setInstanceCount(0);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
       drawCommands.draw(renderPass, drawCommandIndex);
     } else {
       model.setInstanceCount(instanceCount);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
     }
   }
 
@@ -1213,13 +1217,16 @@ export class SpatialAnalysisPolygonLayer extends SpatialAnalysisBaseLayer<
       frame: this.getStyleFrame()
     });
   }
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer || this.props.vertexCount <= 0) return;
     this.writeLayerStyle(styleBuffer);
     model.setVertexCount(this.props.vertexCount);
     model.setInstanceCount(1);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }
 
@@ -1318,11 +1325,14 @@ export class SpatialAnalysisRasterLayer extends SpatialAnalysisBaseLayer<
       frame: this.getStyleFrame()
     });
   }
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as SpatialAnalysisLayerState;
     if (!model || !styleBuffer) return;
     this.writeLayerStyle(styleBuffer);
     model.setInstanceCount(1);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }

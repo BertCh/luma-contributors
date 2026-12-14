@@ -11,7 +11,7 @@ import {
   type GPUImageObjectDetectionOutput,
   type GPUTinyCLIPEncoderOutput
 } from '@luma-contributors/analysis/raster-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPU_CAMERA_GEOMETRY_WGSL} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {PHOTO_RGB_BILINEAR_WGSL} from './photo-resampling';
 import {getTensor, type PhotoWeights} from './photo-weights';

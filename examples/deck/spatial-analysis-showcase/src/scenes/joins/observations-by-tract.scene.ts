@@ -231,7 +231,7 @@ export default defineScene<ObservationsByTractOptions>({
       group: 'Display',
       apply: 'compile',
       default: 'ramp',
-      help: 'Continuous colours the statistic with the shared ramp over the GPU min and max. Classed runs addPointsInPolygonsChoroplethRecipe: class breaks and class colours are computed on the GPU.',
+      help: 'Continuous colours the statistic with the shared ramp over the GPU min and max. Classed runs gpuPointsInPolygonsChoroplethRecipe: class breaks and class colours are computed on the GPU.',
       options: [
         {value: 'ramp', label: 'Continuous ramp'},
         {value: 'classes', label: 'Classed (choropleth recipe)'}
@@ -482,11 +482,11 @@ export default defineScene<ObservationsByTractOptions>({
     ];
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPointInPolygonJoin,
   GPUSpatialJoinPrepared,
-  GPUZonalStatistics${state.display === 'classes' ? ',\n  addPointsInPolygonsChoroplethRecipe' : ''}
+  GPUZonalStatistics${state.display === 'classes' ? ',\n  gpuPointsInPolygonsChoroplethRecipe' : ''}
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'observations-by-tract'});
@@ -511,15 +511,17 @@ graph.add(prepared);                          // retains geometry; preparation r
 );
 ${
   state.display === 'classes'
-    ? `addPointsInPolygonsChoroplethRecipe(graph, {
-    spatialContext: projection.spatialContext,
+    ? `graph.add(gpuPointsInPolygonsChoroplethRecipe, {
+  id: 'points-in-polygons-choropleth',
+  spatialContext: projection.spatialContext,
   backend: '${state.backend}',
   points: {kind: 'points', positions}, ${state.statistic === 'count' || state.statistic === 'density' ? '' : 'values, '}statistic: '${state.statistic === 'density' ? 'count' : state.statistic}',
   polygons: {kind: 'polygons', positions: tractPositions, featureOffsets, polygonOffsets, ringOffsets, candidateCapacity},
   color: {
     classBreaksParameters, maximumClassCount: 7, methods: ['${state.classMethod}', /* ... */],
-    colorScaleParameters, palette, maximumPaletteCount: 7, colors
-  }
+    colorScaleParameters, palette, maximumPaletteCount: 7
+  },
+  output: {color: {colors}}
 });`
     : `graph.add(
   new GPUZonalStatistics({spatialContext: projection.spatialContext,
@@ -538,7 +540,7 @@ valuesBuffer.write(values);                   // parameter writes only
 compiled.encode(commandEncoder, {parameters: undefined});`,
 
   about: {
-    what: '`GPUPointInPolygonJoin` finds, for every observation, the census tract that contains it. A BVH over the tract bounds yields candidates and exact point-in-polygon predicates decide them. `GPUZonalStatistics` then reduces counts, sums, means, extremes and densities per tract, and `addPointsInPolygonsChoroplethRecipe` chains the same join into class breaks and class colours.',
+    what: '`GPUPointInPolygonJoin` finds, for every observation, the census tract that contains it. A BVH over the tract bounds yields candidates and exact point-in-polygon predicates decide them. `GPUZonalStatistics` then reduces counts, sums, means, extremes and densities per tract, and `gpuPointsInPolygonsChoroplethRecipe` chains the same join into class breaks and class colours.',
     why: 'Observations arrive as points but parks, programmes and neighbourhoods are compared by area. A fast point-in-polygon join turns 43,557 observations into tract rows that line up with census population, income and health data, so the question becomes "how much, per square kilometre?" rather than "how many?".',
     howToRead:
       'Brighter tracts have a higher value of the chosen statistic; the legend range is the real min and max from the GPU. Gray tracts have no data (for example a mean of no observations). Raw counts follow where observers go, not where wildlife is: normalise by area and read shares next to their counts before you compare tracts.'
@@ -596,7 +598,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       controls: ['classMethod', 'classCount', 'backend'],
       readouts: ['classBreaks', 'classesUsed'],
       title: 'One recipe from points to classed colours',
-      body: '**`addPointsInPolygonsChoroplethRecipe`** chains the join into `GPUClassBreaks` and `GPUColorScale`, so even the class edges and the per-tract colours are computed on the GPU. Choose a **Classification method** (quantile, equal interval or natural breaks) and **Classes**, and watch the same data tell three stories; the real edges appear in the **Class breaks** readout. Observation counts are very skewed, so equal interval puts nearly every tract in the lowest class while quantile spreads them out.\n\n**Recipe back end** switches between the zonal reduction and a join followed by a dense `GPUGroupStatistics`. Both give the same counts. The class count and method are parameter writes; the back end is compile-time.',
+      body: '**`gpuPointsInPolygonsChoroplethRecipe`** chains the join into `GPUClassBreaks` and `GPUColorScale`, so even the class edges and the per-tract colours are computed on the GPU. Choose a **Classification method** (quantile, equal interval or natural breaks) and **Classes**, and watch the same data tell three stories; the real edges appear in the **Class breaks** readout. Observation counts are very skewed, so equal interval puts nearly every tract in the lowest class while quantile spreads them out.\n\n**Recipe back end** switches between the zonal reduction and a join followed by a dense `GPUGroupStatistics`. Both give the same counts. The class count and method are parameter writes; the back end is compile-time.',
       options: {
         statistic: 'count',
         display: 'classes',

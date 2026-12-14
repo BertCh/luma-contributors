@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import type {PolygonMesh} from '../cartography/polygon-mesh';
 import type {SpatialAnalysisResources} from './resources';
 

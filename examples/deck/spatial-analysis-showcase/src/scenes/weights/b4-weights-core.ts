@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
 import {
   getGPUNeighborSearchParameterValues,
   GPUContiguityWeights,
@@ -14,7 +14,7 @@ import {
   type GPUSpatialWeightsInformation,
   type GPUSpatialWeightsKernel
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import type {Geography} from './b4-geography';

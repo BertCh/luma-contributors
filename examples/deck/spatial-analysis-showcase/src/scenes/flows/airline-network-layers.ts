@@ -5,15 +5,16 @@
 import {clamp} from '@math.gl/core/matrix';
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {getCompareState} from '../../engine/layers';
 import type {PaletteColor} from '../../engine/ramps';
 import {BETWEEN_GROUPS_INDEX, EGO_ROUTE_ALPHA} from './airline-network-palette';
@@ -412,12 +413,15 @@ export class CategoryArcLayer extends Layer<CategoryArcLayerProps> {
     return [(this.state as RouteLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as RouteLayerState;
     writeRouteStyle(styleBuffer, this.props, this.props.pathOffsetCount, this.context);
     // Bind the pipeline and bindings with an empty draw, then replay the GPU-written record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     this.props.drawCommands.draw(renderPass, 0);
   }
 
@@ -497,14 +501,17 @@ export class CategoryPathLayer extends Layer<CategoryPathLayerProps> {
     return [(this.state as RouteLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as RouteLayerState;
     // The bundle shader reuses `pathOffsetCount` as the control points per path.
     writeRouteStyle(styleBuffer, this.props, this.props.pointsPerPath, this.context);
     // Deck can reset model draw state between passes. Keep the path count authoritative here,
     // rather than relying on initializeState or updateState having run immediately before draw.
     model.setInstanceCount(this.props.pathCount * (this.props.pointsPerPath - 1));
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {LoadedDataset, LoadedRaster} from '../../data/catalog';
 import {UNAVAILABLE_REPAIR_CLASS} from '../../data/remote/recipes/sentinel-cloud-repair';
 import {importGraphBuffer} from '../../engine/graph-buffers';

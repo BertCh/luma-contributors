@@ -4,7 +4,7 @@
 
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {GPU_RASTER_BFAST_MONITOR_NO_BREAK} from '@luma-contributors/analysis/raster-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 type Floats = GraphDataView<'float32'>;
 type Words = GraphDataView<'uint32'>;

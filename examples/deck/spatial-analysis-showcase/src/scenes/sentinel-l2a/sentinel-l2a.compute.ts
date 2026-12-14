@@ -10,7 +10,7 @@ import {
   GPUComputationRecorder
 } from '@luma-contributors/analysis/computation-record';
 import {
-  addRasterStackAlignmentRecipe,
+  gpuRasterStackAlignmentRecipe,
   describeRasterWindow,
   getGPURasterMosaicParameterValues,
   GPURasterBandCalibration,
@@ -18,8 +18,8 @@ import {
   GPURasterMosaic,
   GPURasterNBR
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterNDVI, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {addCogWindowToGraph} from '../../data/remote/cog-resident';
 import {createGraphBufferImporter, submitGraph} from '../../engine/graph-buffers';
@@ -98,7 +98,9 @@ export async function runSentinelL2A(
   const resources = new SpatialAnalysisResources(device, SENTINEL_L2A_ID);
   try {
     const recorder = new GPUComputationRecorder();
-    const graph = recorder.recordKernels(new SentinelL2AStageGraph(device, {id: SENTINEL_L2A_ID}));
+    const graph = resources.track(
+      recorder.recordKernels(new SentinelL2AStageGraph(device, {id: SENTINEL_L2A_ID}))
+    );
     const importBuffer = createGraphBufferImporter(graph);
     function output<ValueFormat extends Format>(
       id: string,
@@ -224,36 +226,35 @@ export async function runSentinelL2A(
         invalidCount: output(`${id}-${name}-alignment-invalid-count`, 'uint32', 1)
       }));
       const alignmentId = `${id}-align`;
-      const alignment = resources.track(
-        graph.addStage(alignmentId, () =>
-          addRasterStackAlignmentRecipe(graph, {
-            id: alignmentId,
-            destinationGrid: grid,
-            pixelBounds,
-            bands: [
-              ...calibrated.map(({sourceGrid, band}) => ({
-                sourceGrid,
-                input: band,
-                kind: 'continuous' as const,
-                method: 'bilinear' as const
-              })),
-              {
-                sourceGrid: classification.grid,
-                input: classification.band,
-                kind: 'categorical',
-                method: 'nearest'
-              }
-            ],
-            output: {
-              bands: aligned.map(({values, validity, invalidCount}) => ({
-                values: values.view,
-                validity: validity.view,
-                status: {invalidCount: invalidCount.view}
-              }))
+      graph.addStage(alignmentId, () =>
+        graph.add(gpuRasterStackAlignmentRecipe, {
+          id: alignmentId,
+          destinationGrid: grid,
+          pixelBounds,
+          bands: [
+            ...calibrated.map(({sourceGrid, band}) => ({
+              sourceGrid,
+              input: band,
+              kind: 'continuous' as const,
+              method: 'bilinear' as const
+            })),
+            {
+              sourceGrid: classification.grid,
+              input: classification.band,
+              kind: 'categorical',
+              method: 'nearest'
             }
-          })
-        )
+          ],
+          output: {
+            bands: aligned.map(({values, validity, invalidCount}) => ({
+              values: values.view,
+              validity: validity.view,
+              status: {invalidCount: invalidCount.view}
+            }))
+          }
+        })
       );
+      const alignment = graph.getContribution(alignmentId, gpuRasterStackAlignmentRecipe);
       const [red, nearInfrared, shortwaveInfrared2] = alignment.outputs.bands;
       const vegetation = output(`${id}-ndvi-values`, 'float32');
       const vegetationValidity = output(`${id}-ndvi-validity`, 'uint32');

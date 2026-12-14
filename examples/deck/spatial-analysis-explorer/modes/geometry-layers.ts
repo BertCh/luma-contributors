@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
-import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import {Buffer, type RenderPass} from '@luma.gl/core/api';
+import {Model, type ModelDrawOptions} from '@luma.gl/engine';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {SEGMENT_FRAGMENT_WGSL} from '../../spatial-analysis-shared/layer-constants';
 
 /**
@@ -357,7 +358,11 @@ export abstract class GeometryBaseLayer<
   protected getExtraWords(): readonly number[] {
     return [0, 0, 0, 0];
   }
-  protected abstract drawInstances(model: Model, renderPass: RenderPass): void;
+  protected abstract drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void;
 
   override initializeState({device}: LayerContext): void {
     if (device.type !== 'webgpu') throw new Error(`${this.id} requires WebGPU`);
@@ -398,7 +403,10 @@ export abstract class GeometryBaseLayer<
     return model ? [model] : [];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as GeometryLayerState;
     if (!model || !styleBuffer) return;
     const data = new ArrayBuffer(STYLE_BYTE_LENGTH);
@@ -417,7 +425,7 @@ export abstract class GeometryBaseLayer<
     floats.set(this.getExtraFloats(), 16);
     words.set(this.getExtraWords(), 20);
     styleBuffer.write(new Uint8Array(data));
-    this.drawInstances(model, renderPass);
+    this.drawInstances(model, renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {
@@ -472,10 +480,14 @@ export class PathOutputLayer extends GeometryBaseLayer<PathOutputLayerProps> {
   protected override getPathOffsetCount(): number {
     return this.props.pathOffsetCount;
   }
-  protected drawInstances(model: Model, renderPass: RenderPass): void {
+  protected drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void {
     // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
     model.setInstanceCount(0);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
     this.props.drawCommands.draw(renderPass, 0);
   }
 }
@@ -513,9 +525,13 @@ export class PairSegmentLayer extends GeometryBaseLayer<PairSegmentLayerProps> {
   protected override getDirectionScale(): number {
     return this.props.directionScale ?? 0;
   }
-  protected drawInstances(model: Model, renderPass: RenderPass): void {
+  protected drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void {
     model.setInstanceCount(this.props.instanceCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }
 
@@ -556,8 +572,12 @@ export class PolygonFanLayer extends GeometryBaseLayer<PolygonFanLayerProps> {
   protected getValueSource(): number {
     return 2;
   }
-  protected drawInstances(model: Model, renderPass: RenderPass): void {
+  protected drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void {
     model.setInstanceCount(this.props.instanceCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }

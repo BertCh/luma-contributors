@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Buffer} from '@luma.gl/core/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
-  addLocalVariabilityRecipe,
+  gpuLocalVariabilityRecipe,
   getGPUNeighborSearchParameterValues,
   getGPUPermutationParameterValues,
   getGPUSpatialAutocorrelationParameterValues,
@@ -670,7 +670,7 @@ export async function createMeuseNeighborhood(
     })
   );
 
-  const recipe = addLocalVariabilityRecipe(graph, {
+  graph.add(gpuLocalVariabilityRecipe, {
     id: 'meuse-local-dispersion-and-moran',
     weights,
     values: valuesView,
@@ -723,6 +723,10 @@ export async function createMeuseNeighborhood(
       )
     }
   });
+  const recipe = graph.getContribution(
+    'meuse-local-dispersion-and-moran',
+    gpuLocalVariabilityRecipe
+  );
   const loshPView = importGraphBuffer(
     graph,
     'losh-fixed-residual-pseudo-p',

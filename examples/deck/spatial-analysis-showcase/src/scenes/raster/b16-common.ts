@@ -13,9 +13,9 @@
  * (no resampling, so the results match the CPU references exactly); only the display rotates.
  */
 
-import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {Buffer} from '@luma.gl/core/api';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import type {LoadedDataset} from '../../data/catalog';
 import {getProjectedGrid} from '../../data/remote/sentinel';
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';

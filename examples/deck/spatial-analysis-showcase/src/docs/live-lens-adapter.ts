@@ -43,7 +43,7 @@ async function createRenderTeX(): Promise<
 /** Creates the page's one WebGPU analysis device when the reader asks for a live run. */
 async function createAnalysisDevice(props: {requiredLimits?: Record<string, number>}) {
   const [{luma}, {webgpuAdapter}] = await Promise.all([
-    import('@luma.gl/core'),
+    import('@luma.gl/core/api'),
     import('@luma.gl/core/webgpu')
   ]);
   return luma.createDevice({

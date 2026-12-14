@@ -562,10 +562,11 @@ graph.add(new GPUColorScale({
   output: {colors}                        // packed rgba8, read by the layer
 }));`;
     }
-    return `import {addPeriodComparisonRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+    return `import {gpuPeriodComparisonRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Two periods = two masks over the same observation rows.
-const recipe = addPeriodComparisonRecipe(graph, {
+graph.add(gpuPeriodComparisonRecipe, {
+  id: 'period-comparison',
   family: 'quadbin', resolution: ${state.compareResolution},
   tableCapacity: 1 << 14, unionCapacity: 1 << 15,
   before: {positions${state.compareMeasure === 'sum' ? ', values: researchGrade' : ''}, mask: firstHalf},
@@ -576,11 +577,12 @@ const recipe = addPeriodComparisonRecipe(graph, {
   classBreaksParameters,   // custom edges [-4b, -b, b, 4b], or standard-deviation
   maximumClassCount: 5, methods: ['custom', 'standard-deviation'],
   palette, colorScaleParameters, maximumPaletteCount: 5
-});`;
+});
+const recipe = graph.getContribution('period-comparison', gpuPeriodComparisonRecipe);`;
   },
 
   about: {
-    what: '`GPUCellPyramid` aggregates the points once at the finest Quadbin resolution and rolls the table up level by level; `GPUCellLevelSelection` picks the level for the current zoom on the GPU. `GPUCellRollup` rolls a table up exactly to any coarser resolution. The `addCellTableColumnsNode` adapter turns a table into a value column, which `GPUClassBreaks` and `GPUColorScale` classify and color. `addPeriodComparisonRecipe` aggregates two periods and `GPUCellTableCompare` outer-joins them into delta, ratio, percent change and a z-score.',
+    what: '`GPUCellPyramid` aggregates the points once at the finest Quadbin resolution and rolls the table up level by level; `GPUCellLevelSelection` picks the level for the current zoom on the GPU. `GPUCellRollup` rolls a table up exactly to any coarser resolution. The `addCellTableColumnsNode` adapter turns a table into a value column, which `GPUClassBreaks` and `GPUColorScale` classify and color. `gpuPeriodComparisonRecipe` aggregates two periods and `GPUCellTableCompare` outer-joins them into delta, ratio, percent change and a z-score.',
     why: 'Zoomable maps normally re-aggregate on every zoom, or fetch pre-built tiles. A GPU pyramid keeps every level resident, so zooming is a one-word write. Change maps answer the planner\'s question "where did it get worse" without reducing two maps to two choropleths by eye.',
     howToRead:
       'Pyramid and roll-up: brighter cells hold more observations per km2 (log scale). Class map: each color is a class of cells, by research-grade observations or observations. Comparison: red cells have more observations in the later period, blue fewer, gray no meaningful change; switch to the z-score to see which changes exceed what Poisson noise would produce.'
@@ -658,7 +660,7 @@ const recipe = addPeriodComparisonRecipe(graph, {
       headline: 'Second-half gains vary across Chicago cells',
       textAlternative:
         'A diverging cell map compares January through June with July through December; red cells gained observations, blue cells lost them and gray cells changed little.',
-      body: 'Chicago has one year of data here (2023), so the default comparison is **January to June against July to December**. The selected periods contain **{{periods}}**. **`addPeriodComparisonRecipe`** keys each period into its own cell table (`GPUCellAggregation`), outer-joins them with **`GPUCellTableCompare`** and classifies the change around zero.\n\nRed cells gained observations in the later selected period, blue lost them, gray changed less than the **No-change band**. Move **Earlier period (months)** and **Later period (months)** to compare other seasons. The current totals are **{{compareTotals}}**. The spring surge around the City Nature Challenge (late April) can shift the comparison depending on which period contains it, so lakefront and park cells can go either way. Look for the cells that go against the citywide trend.',
+      body: 'Chicago has one year of data here (2023), so the default comparison is **January to June against July to December**. The selected periods contain **{{periods}}**. **`gpuPeriodComparisonRecipe`** keys each period into its own cell table (`GPUCellAggregation`), outer-joins them with **`GPUCellTableCompare`** and classifies the change around zero.\n\nRed cells gained observations in the later selected period, blue lost them, gray changed less than the **No-change band**. Move **Earlier period (months)** and **Later period (months)** to compare other seasons. The current totals are **{{compareTotals}}**. The spring surge around the City Nature Challenge (late April) can shift the comparison depending on which period contains it, so lakefront and park cells can go either way. Look for the cells that go against the citywide trend.',
       options: {view: 'compare', changeColumn: 'classes', stableBand: 8},
       camera: {...CHICAGO_CITY_VIEW, transitionMs: 1400},
       highlight: {readout: 'compareTotals'},

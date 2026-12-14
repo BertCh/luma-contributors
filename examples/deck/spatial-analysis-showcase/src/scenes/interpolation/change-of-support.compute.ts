@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUPolygonRasterizationParameterValues,
   GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH,
@@ -11,7 +11,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
-  addChangeOfSupportRecipe,
+  gpuChangeOfSupportRecipe,
   getGPUGridGeneratorParameterValues,
   getGPUGridVerticesPerCell,
   GPU_GRID_GENERATOR_PARAMETER_LENGTH,
@@ -23,8 +23,8 @@ import {
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisRasterLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {addKernelPass} from '../../engine/mode-kernels';
@@ -139,7 +139,7 @@ type ReadResult = {
 
 /**
  * Moves Chicago census-tract values to hexagons, squares, triangles or community areas with the
- * `addChangeOfSupportRecipe` chain (rasterize both systems, area-share weights, extensive and
+ * `gpuChangeOfSupportRecipe` chain (rasterize both systems, area-share weights, extensive and
  * intensive transfer through `GPUSpatialLag`), optionally weighted by an ancillary raster
  * (dasymetric), and builds a smooth mass-preserving surface with `GPUPycnophylacticInterpolation`.
  *
@@ -595,7 +595,7 @@ export async function createChangeOfSupport(
       'uint32',
       targetCount + 1
     );
-    const recipe = addChangeOfSupportRecipe(graph, {
+    graph.add(gpuChangeOfSupportRecipe, {
       spatialContext: projection.spatialContext,
       id: 'cos',
       grid: rasterGrid,
@@ -713,6 +713,7 @@ export async function createChangeOfSupport(
         }
       }
     });
+    const recipe = graph.getContribution('cos', gpuChangeOfSupportRecipe);
     let outline: Variant['outline'] = null;
     if (grids && gridVerticesView) {
       // Draw only cells that overlap some tract: a kernel turns the ring vertices into segments.

@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer, LayerProps} from '@deck.gl/core';
-import type {Buffer, CommandEncoder, RenderPass} from '@luma.gl/core';
-import type {Model} from '@luma.gl/engine';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder, RenderPass} from '@luma.gl/core/api';
+import type {Model, ModelDrawOptions} from '@luma.gl/engine';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUHilbertKeys,
   GPU_HILBERT_MAXIMUM_ORDER
@@ -88,9 +88,13 @@ export class TriangleListLayer extends GeometryBaseLayer<TriangleListLayerProps>
   protected getValueSource(): number {
     return 0;
   }
-  protected drawInstances(model: Model, renderPass: RenderPass): void {
+  protected drawInstances(
+    model: Model,
+    renderPass: RenderPass,
+    modelDrawOptions?: ModelDrawOptions
+  ): void {
     model.setInstanceCount(this.props.triangleCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 }
 

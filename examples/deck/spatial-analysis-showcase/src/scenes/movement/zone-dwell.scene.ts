@@ -442,11 +442,12 @@ export default defineScene<ZoneDwellOptions>({
   },
 
   snippet: state => {
-    const stopped = `import {addFleetDwellRecipe, getGPUTrajectoryMetricsParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
+    const stopped = `import {gpuFleetDwellRecipe, getGPUTrajectoryMetricsParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 const stopsGraph = new GPUCommandGraph(device, {id: 'zone-stops'});
-addFleetDwellRecipe(stopsGraph, {
-      spatialContext: vessels.spatialContext,
+stopsGraph.add(gpuFleetDwellRecipe, {
+  id: 'fleet-dwell',
+  spatialContext: vessels.spatialContext,
   trajectories: {kind: 'trajectories', positions, timestamps, trackOffsets},
   parameters: stopParameters.importToGraph(stopsGraph),     // speed threshold + minimum duration
   stopCapacity: 4096,
@@ -463,12 +464,13 @@ stopParameters.write(getGPUTrajectoryMetricsParameterValues({
   stopSpeedThreshold: ${((state.stopSpeedKnots * 1852) / 3600).toFixed(2)},        // m/s (${state.stopSpeedKnots} kn)
   stopMinimumDuration: ${state.stopMinutes * 60}                     // s
 }));`;
-    const events = `import {addFleetDwellZoneEventsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+    const events = `import {gpuFleetDwellZoneEventsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // zones: one polygon feature per zone (holes and extra parts share its index); the edges come from the rings
 const eventsGraph = new GPUCommandGraph(device, {id: 'zone-events'});
-addFleetDwellZoneEventsRecipe(eventsGraph, {
-      spatialContext: vessels.spatialContext,
+eventsGraph.add(gpuFleetDwellZoneEventsRecipe, {
+  id: 'fleet-dwell-zone-events',
+  spatialContext: vessels.spatialContext,
   trajectories: {kind: 'trajectories', positions, timestamps, trackOffsets},   // planar meters, float32 seconds
   zones: {kind: 'polygons', positions: zonePositions, featureOffsets, polygonOffsets, ringOffsets},
   candidateCapacity: ${1 << 20}, trackEventCapacity: ${state.eventsPerVessel},
@@ -488,7 +490,7 @@ const eventsCompiled = await eventsGraph.compileAsync();  // once`;
   about: {
     what: `Previously: *Which vessels meet, and do they share a route?* ${NEXT_STORY_LINE}
 
-\`GPUZoneEvents\` finds every moment a track crosses a zone edge, interpolating the crossing time and position on the segment, gives each crossing its enter or exit by parity, and writes one visit per (vessel, zone) with its dwell. \`addFleetDwellZoneEventsRecipe\` rolls the visits up to one row per zone with \`GPUGroupStatistics\`. \`addFleetDwellRecipe\` does the same from stops instead: \`GPUTrajectoryMetrics\` stops, \`GPUPointInPolygonJoin\` to the zones, then the statistic. Both graphs are compiled once and stay live.`,
+\`GPUZoneEvents\` finds every moment a track crosses a zone edge, interpolating the crossing time and position on the segment, gives each crossing its enter or exit by parity, and writes one visit per (vessel, zone) with its dwell. \`gpuFleetDwellZoneEventsRecipe\` rolls the visits up to one row per zone with \`GPUGroupStatistics\`. \`gpuFleetDwellRecipe\` does the same from stops instead: \`GPUTrajectoryMetrics\` stops, \`GPUPointInPolygonJoin\` to the zones, then the statistic. Both graphs are compiled once and stay live.`,
     why: 'Port authorities, pilots and planners ask how busy each anchorage, channel and terminal is, where vessels wait and where traffic funnels. The answer depends on how time is counted (any time inside, or time stopped) and on how big each zone is, so the story shows totals, rates and both definitions on one map.',
     howToRead:
       'Darker zones hold more of the mapped statistic, in classes that the map, the legend and the ranking share. Outline style tells the kind of zone: solid for an official anchorage, lighter for a maintained channel, dashed for a hand-drawn approximation. Where zones overlap a vessel counts in each, and the smaller zone is drawn on top. Pieces of one anchorage are added up and share a colour.'

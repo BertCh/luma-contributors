@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Texture} from '@luma.gl/core';
+import {Texture} from '@luma.gl/core/api';
 import {load} from '@loaders.gl/core';
 import {ImageLoader} from '@loaders.gl/images/image';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   createFillNode,
@@ -444,7 +444,7 @@ export async function addPhotoInput(
   } finally {
     first.destroy();
   }
-  const geometry: GPUImageGeometryEstimateOutput = {
+  const geometry = {
     pointMap: buffers.view('photo-point-map', 'float32x3', pixelCount),
     normals: buffers.view('photo-normal-map', 'float32x3', pixelCount),
     depth: buffers.view('photo-depth', 'float32', pixelCount),
@@ -459,7 +459,7 @@ export async function addPhotoInput(
       'iterationLimitReached',
       'iterationCount'
     )
-  };
+  } satisfies GPUImageGeometryEstimateOutput;
   buffers.graph.add(
     new GPUImageGeometryEstimate({
       id: 'estimate-photo-geometry',

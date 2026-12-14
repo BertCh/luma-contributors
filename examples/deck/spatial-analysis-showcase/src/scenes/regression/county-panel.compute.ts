@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUSpatialErrorMaximumLikelihood,
   GPUSpatialLagImpacts,
@@ -14,7 +14,7 @@ import {
   GPUSpatialPanelRegression,
   GPUInstrumentalVariablesCovariance
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {createAnalysisFrameProjection} from '../../engine/analysis-frame';
 import {createPolygonMeshBuffers} from '../../engine/polygon-buffers';

@@ -295,7 +295,7 @@ import {
   GPUPointCloudGround, GPUPointCloudHeight, GPUPointCloudFeatures,
   GPUPointCloudSurfaces, GPUPointCloudCoverageValidity
 } from '@luma-contributors/analysis/pointcloud-analysis';
-import {GPUElementwise, GPUCompaction} from '@luma.gl/graph/gpu-core';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import {createSupportedGroundClassesNode, createGroundDisplayClassesNode} from './point-cloud-ground-support';
 
 // One bounded USGS return sample, analysed in local metres.
@@ -322,8 +322,10 @@ graph.add(new GPUPointCloudHeight({positions, grid, terrain: terrainBand.storage
   coverage: terrainBand.validity, coverageBit: 1, output: {heights, status: heightStatus}}));
 graph.add(new GPUPointCloudFeatures({positions, indices, counts, neighborhoodStatus, capacity: 16, output: {normals, eigenvalues, shapes, status: featureStatus}}));
 graph.add(new GPUPointCloudVoxelDownsample({voxelSize: 2, gridSize: [110, 110, 45], ...voxelBuffers}));
-graph.add(new GPUElementwise({input: voxelCounts, inputB: ones, output: occupiedFlags, operation: 'min'}));
-graph.add(new GPUCompaction({input: representatives, flags: occupiedFlags, output: compactIndices, count: drawCount}));
+graph.add(new GPUVisibilityWorkflow({
+  predicates: [{kind: 'lod', mask: voxelCounts}],
+  sourceIds: representatives, output: compactIndices, count: drawCount
+}));
 
 // Current point display: ${state.view}; point radius: ${state.pointSize} px.`,
   create: async ctx => (await import('./lidar-ground.compute')).createLidarGround(ctx)

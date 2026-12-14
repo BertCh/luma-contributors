@@ -4,7 +4,7 @@
 
 import {PathLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUAffineTransform,
   GPUCanonicalGeometryEquality,
@@ -23,7 +23,7 @@ import {
   getGPUGeometryPredicatesParameterValues,
   getGPUVertexSnapParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {GraphSwap} from '../../engine/graph-swap';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {LocalMetricProjection, projectLngLatArray} from '../../engine/projection';

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
-import {createGPUCopyCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
+import {Buffer} from '@luma.gl/core/api';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {LabBuffers} from '../src/lab-buffers';
 
 export type SceneScalarView = GraphDataView<'float32'> | GraphDataView<'uint32'>;
@@ -41,35 +42,34 @@ export function addSceneReadback(
   const buffer = graph.device.createBuffer({id: 'scene-final-report', byteLength, usage});
   try {
     const destination = graph.importBuffer({id: buffer.id, byteLength, usage}, buffer);
-    graph.add(
-      createGPUCopyCommandNode<void>({
-        id: 'scene-pack-final-report',
-        resources: [
-          ...entries.map(([, source]) => ({buffer: source, usage: 'copy-source' as const})),
-          {buffer: destination, usage: 'copy-destination'}
-        ],
-        workload: {
-          operation: 'resident-scene-scenario',
-          commandCount: entries.length,
-          maximumInvocationCount: 0,
-          readByteLength: byteLength,
-          writeByteLength: byteLength
-        },
-        compile: () => ({
-          encode: ({commandEncoder, getBuffer}) => {
-            for (const [index, [, source]] of entries.entries()) {
-              commandEncoder.copyBufferToBuffer({
-                sourceBuffer: getBuffer(source),
-                sourceOffset: source.byteOffset,
-                destinationBuffer: getBuffer(destination),
-                destinationOffset: words[index].byteOffset,
-                size: WORD_BYTE_LENGTH
-              });
-            }
+    graph.add({
+      type: 'copy',
+      id: 'scene-pack-final-report',
+      resources: [
+        ...entries.map(([, source]) => ({buffer: source, usage: 'copy-source' as const})),
+        {buffer: destination, usage: 'copy-destination'}
+      ],
+      workload: {
+        operation: 'resident-scene-scenario',
+        commandCount: entries.length,
+        maximumInvocationCount: 0,
+        readByteLength: byteLength,
+        writeByteLength: byteLength
+      },
+      compile: () => ({
+        encode: ({commandEncoder, getBuffer}) => {
+          for (const [index, [, source]] of entries.entries()) {
+            commandEncoder.copyBufferToBuffer({
+              sourceBuffer: getBuffer(source),
+              sourceOffset: source.byteOffset,
+              destinationBuffer: getBuffer(destination),
+              destinationOffset: words[index].byteOffset,
+              size: WORD_BYTE_LENGTH
+            });
           }
-        })
+        }
       })
-    );
+    } satisfies GPUCommandGraphCopyNode<void>);
   } catch (error) {
     buffer.destroy();
     throw error;

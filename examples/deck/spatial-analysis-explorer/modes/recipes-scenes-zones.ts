@@ -16,15 +16,15 @@ import {
   packGPUColor
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
-  addChangeOfSupportRecipe,
-  addPointsInPolygonsChoroplethRecipe,
-  addRateClusterMapRecipe,
+  gpuChangeOfSupportRecipe,
+  gpuPointsInPolygonsChoroplethRecipe,
+  gpuRateClusterMapRecipe,
   GPU_EMPIRICAL_BAYES_SUMMARY,
   GPU_PERMUTATION_PARAMETER_LENGTH,
   GPU_RATE_CLUSTER_MAP_PALETTE_LENGTH,
   GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUPolygonRasterizationParameterValues,
   makeGPURasterMetadata
@@ -147,7 +147,7 @@ const RATE_PALETTE = [
 ] as const;
 
 /**
- * `addRateClusterMapRecipe`: taxi pickups and drop-offs per district over points of interest per
+ * `gpuRateClusterMapRecipe`: taxi pickups and drop-offs per district over points of interest per
  * district, smoothed by empirical Bayes, clustered by local Moran and gated by permutation. The
  * analysed rate (standardized or smoothed) is compile-time, so each is its own select entry.
  */
@@ -201,7 +201,8 @@ export function createRateClusterScene(analyze: 'standardized' | 'smoothed'): Re
     const rates = kit.output('analysed-rates', 'float32', featureCount);
     const significant = kit.output('significant', 'uint32', featureCount);
     const neighborCapacity = featureCount * 10;
-    const recipe = addRateClusterMapRecipe(kit.graph, {
+    kit.graph.add(gpuRateClusterMapRecipe, {
+      id: 'rate-cluster-map',
       events: eventsInput.view,
       populations: populationsInput.view,
       polygons: geometry,
@@ -229,6 +230,7 @@ export function createRateClusterScene(analyze: 'standardized' | 'smoothed'): Re
       },
       scratch: {summary: summary.view}
     });
+    const recipe = kit.graph.getContribution('rate-cluster-map', gpuRateClusterMapRecipe);
     const compiled = await kit.compileAsync();
 
     const cellRows = kit.resources.createBuffer('cell-rows', district.cellRows);
@@ -360,7 +362,7 @@ const CHOROPLETH_MAXIMUM_CLASSES = 7;
 const CHOROPLETH_METHODS = ['equal-interval', 'quantile', 'natural-breaks'] as const;
 
 /**
- * `addPointsInPolygonsChoroplethRecipe`: points to a per-district statistic to class breaks to
+ * `gpuPointsInPolygonsChoroplethRecipe`: points to a per-district statistic to class breaks to
  * colors. The `zonal` variant counts points of interest per district with `GPUZonalStatistics`;
  * the `group` variant joins taxi-trip vertices with `GPUPointInPolygonJoin` and averages their
  * trip time per district with `GPUGroupStatistics`. Class count and method are per-frame.
@@ -415,7 +417,8 @@ export function createChoroplethScene(backend: 'zonal' | 'group'): RecipeSceneBu
     const colors = kit.output('colors', 'uint32', featureCount, 1);
     const meanValues =
       backend === 'group' ? kit.output('feature-values', 'float32', featureCount) : null;
-    const recipe = addPointsInPolygonsChoroplethRecipe(kit.graph, {
+    kit.graph.add(gpuPointsInPolygonsChoroplethRecipe, {
+      id: 'choropleth-recipe',
       spatialContext: trips.frame.spatialContext,
       backend,
       points: {kind: 'points', positions: pointsInput.view},
@@ -440,6 +443,10 @@ export function createChoroplethScene(backend: 'zonal' | 'group'): RecipeSceneBu
         maximumPaletteCount: CHOROPLETH_MAXIMUM_CLASSES
       }
     });
+    const recipe = kit.graph.getContribution(
+      'choropleth-recipe',
+      gpuPointsInPolygonsChoroplethRecipe
+    );
     const compiled = await kit.compileAsync();
     const cellRows = kit.resources.createBuffer('cell-rows', district.cellRows);
     const outline = kit.resources.createBuffer('outline', polygons.outlineSegments);
@@ -569,7 +576,7 @@ const SUPPORT_RASTER_WIDTH = 160;
 const SUPPORT_RASTER_HEIGHT = 190;
 
 /**
- * `addChangeOfSupportRecipe`: points of interest counted per irregular source district are moved
+ * `gpuChangeOfSupportRecipe`: points of interest counted per irregular source district are moved
  * onto a regular target grid by overlap area. The dasymetric strength blends the area weights with
  * a point-of-interest density raster; both the weights raster and the choice of extensive or
  * intensive transfer are per-frame. Positions and generated districts use Lambert equal-area
@@ -642,7 +649,8 @@ export const buildChangeOfSupportScene: RecipeSceneBuilder = async host => {
   const overflow = kit.output('overflow', 'uint32', 1);
   const totalPairs = kit.output('total-pairs', 'uint32', 1);
   const invalidSources = kit.output('invalid-sources', 'uint32', 1);
-  const recipe = addChangeOfSupportRecipe(kit.graph, {
+  kit.graph.add(gpuChangeOfSupportRecipe, {
+    id: 'change-of-support-recipe',
     spatialContext: areaFrame.spatialContext,
     grid,
     parameters: rasterParameters.view,
@@ -661,6 +669,7 @@ export const buildChangeOfSupportScene: RecipeSceneBuilder = async host => {
       }
     }
   });
+  const recipe = kit.graph.getContribution('change-of-support-recipe', gpuChangeOfSupportRecipe);
   writeWeights();
   const compiled = await kit.compileAsync();
   const targetOutline = kit.resources.createBuffer('target-outline', target.outlineSegments);

@@ -15,7 +15,7 @@
  * aspect from the first and the slope from the second.
  */
 
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
 import {clamp} from '@math.gl/core/matrix';

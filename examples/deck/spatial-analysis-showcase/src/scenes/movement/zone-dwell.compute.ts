@@ -3,18 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
-  addFleetDwellRecipe,
-  addFleetDwellZoneEventsRecipe,
+  gpuFleetDwellRecipe,
+  gpuFleetDwellZoneEventsRecipe,
   getGPUTrajectoryMetricsParameterValues,
   GPU_TRAJECTORY_METRICS_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassCounts, getExtent} from '../../cartography/breaks';
 import {getClassTableLayerProps, getClassIndexOf} from '../../cartography/class-table';
 import {formatArea, formatCount, formatPercent} from '../../cartography/live-text';
@@ -197,9 +193,9 @@ type FrozenBreaks = {
 
 /**
  * Zone dwell: how long vessels spend in each harbor zone, two ways at once. The `inside` graph
- * runs `addFleetDwellZoneEventsRecipe` (`GPUZoneEvents` enter and exit events, then a dense
+ * runs `gpuFleetDwellZoneEventsRecipe` (`GPUZoneEvents` enter and exit events, then a dense
  * per-zone `GPUGroupStatistics`): any time inside a zone counts. The `stopped` graph runs
- * `addFleetDwellRecipe` (`GPUTrajectoryMetrics` stops, `GPUPointInPolygonJoin` to the zones, the
+ * `gpuFleetDwellRecipe` (`GPUTrajectoryMetrics` stops, `GPUPointInPolygonJoin` to the zones, the
  * same statistics): only time spent stopped counts. Both graphs are compiled once and stay live,
  * so a swipe can draw them side by side on one frozen class table. Both write one dense row per
  * zone; the scene reads the small table back, adds the pieces of one named zone up, turns it into
@@ -545,7 +541,7 @@ export async function createZoneDwell(
       format: Format,
       length: number
     ) => importGraphBuffer(graph, name, buffer, format, length);
-    addFleetDwellZoneEventsRecipe(graph, {
+    graph.add(gpuFleetDwellZoneEventsRecipe, {
       spatialContext: vessels.spatialContext,
       id: 'zones',
       trajectories: {
@@ -658,7 +654,7 @@ export async function createZoneDwell(
       format: Format,
       length: number
     ) => importGraphBuffer(graph, name, buffer, format, length);
-    addFleetDwellRecipe(graph, {
+    graph.add(gpuFleetDwellRecipe, {
       spatialContext: vessels.spatialContext,
       id: 'zone-stops',
       trajectories: {

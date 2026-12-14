@@ -333,7 +333,7 @@ export default defineScene<GroupStatisticsOptions>({
       display: 'segmented',
       default: 'sample',
       expert: true,
-      help: 'Sample (n - 1, as d3 and kepler.gl) or population (n) variance behind the spread of the hour in the tooltip. Compile-time: compiles another graph.',
+      help: 'Sample (n - 1, as in d3) or population (n) variance behind the spread of the hour in the tooltip. Compile-time: compiles another graph.',
       options: [
         {value: 'sample', label: 'Sample (n - 1)'},
         {value: 'population', label: 'Population (n)'}

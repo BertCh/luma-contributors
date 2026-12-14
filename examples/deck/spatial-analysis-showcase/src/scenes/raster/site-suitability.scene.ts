@@ -526,7 +526,7 @@ export default defineScene<SiteSuitabilityOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUWeightedOverlay, GPURasterCellStatistics, GPURasterSampling,
   GPURasterZonalStatistics, getGPUWeightedOverlayParameterValues,

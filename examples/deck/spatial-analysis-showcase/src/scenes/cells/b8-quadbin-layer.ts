@@ -4,15 +4,16 @@
 
 import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/analysis-core';
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
-import type {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {DrawCommandBuffer} from '@luma.gl/graph/api';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
 import {BLEND_PARAMETERS} from '../../../../spatial-analysis-shared/layer-constants';
 
@@ -251,7 +252,10 @@ export class QuadbinTableLayer extends Layer<QuadbinTableLayerProps> {
     return [(this.state as LayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as LayerState;
     const props = this.props;
     const data = new ArrayBuffer(STYLE_BYTE_LENGTH);
@@ -279,11 +283,11 @@ export class QuadbinTableLayer extends Layer<QuadbinTableLayerProps> {
     if (props.drawCommands) {
       // Bind pipeline and bindings with an empty draw, then replay the GPU-written record.
       model.setInstanceCount(0);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
       props.drawCommands.draw(renderPass, 0);
     } else {
       model.setInstanceCount(props.instanceCount ?? 0);
-      model.draw(renderPass);
+      model.draw(renderPass, modelDrawOptions);
     }
   }
 

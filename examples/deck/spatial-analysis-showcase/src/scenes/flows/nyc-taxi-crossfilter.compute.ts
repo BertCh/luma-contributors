@@ -3,13 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
-import {
-  DrawCommandBuffer,
-  GPUCommandGraph,
-  type CompiledGPUCommandGraph
-} from '@luma.gl/graph/gpu-core';
+import {DrawCommandBuffer, GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {getClassTableLayerProps, getClassIndexOf} from '../../cartography/class-table';
 import {NYC, nearestPlaceLabel} from '../../cartography/gazetteer';
 import {formatCount, formatPercent, liveText} from '../../cartography/live-text';

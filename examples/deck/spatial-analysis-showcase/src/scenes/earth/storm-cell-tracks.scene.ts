@@ -537,7 +537,7 @@ export default defineScene<StormCellTracksOptions>({
       : [])
   ],
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryMetrics, GPUTrajectoryPlayhead, GPUOutlineGeometry, GPUPointDensity,
   getGPUTrajectoryMetricsParameterValues, getGPUTrajectoryPlayheadParameterValues,

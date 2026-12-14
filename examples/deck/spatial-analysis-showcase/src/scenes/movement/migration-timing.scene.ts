@@ -392,7 +392,7 @@ export default defineScene<MigrationTimingOptions>({
 
   legends: getLegends,
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTemporalReduction, getGPUTemporalReductionParameterValues
 } from '@luma-contributors/analysis/dataframe-analysis';

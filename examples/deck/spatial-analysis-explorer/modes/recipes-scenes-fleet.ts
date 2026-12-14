@@ -10,8 +10,8 @@
 
 import type {Layer} from '@deck.gl/core';
 import {
-  addFleetDwellRecipe,
-  addFleetDwellZoneEventsRecipe,
+  gpuFleetDwellRecipe,
+  gpuFleetDwellZoneEventsRecipe,
   getGPUTrajectoryMetricsParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
@@ -54,7 +54,7 @@ function createFleetZones(
 }
 
 /**
- * `addFleetDwellRecipe` (stops) and `addFleetDwellZoneEventsRecipe` (zone events) share a scene
+ * `gpuFleetDwellRecipe` (stops) and `gpuFleetDwellZoneEventsRecipe` (zone events) share a scene
  * because they answer the same question with different chains. `variant` is compile-time, so each
  * is its own select entry.
  */
@@ -150,7 +150,8 @@ export function createFleetDwellScene(variant: 'stops' | 'zone-events'): RecipeS
 
     let contributorCount = 0;
     if (variant === 'stops') {
-      const recipe = addFleetDwellRecipe(kit.graph, {
+      kit.graph.add(gpuFleetDwellRecipe, {
+        id: 'fleet-dwell',
         spatialContext: trips.frame.spatialContext,
         trajectories,
         parameters: stopParameters.view,
@@ -166,9 +167,11 @@ export function createFleetDwellScene(variant: 'stops' | 'zone-events'): RecipeS
           table
         }
       });
+      const recipe = kit.graph.getContribution('fleet-dwell', gpuFleetDwellRecipe);
       contributorCount = recipe.contributors.length;
     } else {
-      const recipe = addFleetDwellZoneEventsRecipe(kit.graph, {
+      kit.graph.add(gpuFleetDwellZoneEventsRecipe, {
+        id: 'fleet-dwell-zone-events',
         spatialContext: trips.frame.spatialContext,
         trajectories,
         zones: zonePorts,
@@ -185,6 +188,10 @@ export function createFleetDwellScene(variant: 'stops' | 'zone-events'): RecipeS
           table
         }
       });
+      const recipe = kit.graph.getContribution(
+        'fleet-dwell-zone-events',
+        gpuFleetDwellZoneEventsRecipe
+      );
       contributorCount = recipe.contributors.length;
     }
     const compiled = await kit.compileAsync();

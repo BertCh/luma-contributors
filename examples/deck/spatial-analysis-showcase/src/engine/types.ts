@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {PickingInfo, Viewport} from '@deck.gl/core';
-import type {CommandEncoder} from '@luma.gl/core';
+import type {CommandEncoder} from '@luma.gl/core/api';
 
 /** Camera a scene starts from. Longitude/latitude in degrees, standard Web Mercator zoom. */
 export type ViewState = {

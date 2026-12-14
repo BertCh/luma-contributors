@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type Device, type RenderPass} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import type {AnalysisFrame} from '../../engine/analysis-frame';
 import {getAnalysisFrameWgsl} from '../../engine/layer-wgsl';
@@ -278,11 +279,14 @@ export class QuakeEventLayer extends Layer<QuakeEventLayerProps> {
     return [(this.state as QuakeLayerState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as QuakeLayerState;
     this.writeStyle(styleBuffer);
     model.setInstanceCount(this.props.instanceCount);
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

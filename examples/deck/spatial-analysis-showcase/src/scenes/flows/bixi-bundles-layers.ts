@@ -5,13 +5,14 @@
 import {clamp} from '@math.gl/core/matrix';
 
 import {
+  type LayerDrawOptions,
   Layer,
   project32,
   type LayerContext,
   type LayerProps,
   type UpdateParameters
 } from '@deck.gl/core';
-import {Buffer, type RenderPass} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core/api';
 import {Model} from '@luma.gl/engine';
 import {
   getCompareState,
@@ -313,13 +314,16 @@ export class BundleRibbonLayer extends Layer<BundleRibbonLayerProps> {
     return [(this.state as RibbonState).model];
   }
 
-  override draw({renderPass}: {renderPass: RenderPass}): void {
+  override draw({
+    renderPass,
+    modelDrawOptions
+  }: Pick<LayerDrawOptions, 'renderPass' | 'modelDrawOptions'>): void {
     const {model, styleBuffer} = this.state as RibbonState;
     this.writeStyle(styleBuffer);
     // Deck may reuse or reset model draw state between passes; make the instanced segment count
     // authoritative at the point of drawing, as the shared engine layers do.
     model.setInstanceCount(this.getInstanceCount());
-    model.draw(renderPass);
+    model.draw(renderPass, modelDrawOptions);
   }
 
   override finalizeState(context: LayerContext): void {

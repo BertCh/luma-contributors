@@ -29,8 +29,8 @@
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   getGPULocalDominanceParameterValues,
   getGPUMultiScaleReliefParameterValues,

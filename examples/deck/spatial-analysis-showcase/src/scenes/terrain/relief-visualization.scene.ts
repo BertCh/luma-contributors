@@ -1091,7 +1091,7 @@ export default defineScene<ReliefOptions>({
   create: async ctx =>
     (await import('./relief-visualization.compute')).createReliefVisualization(ctx),
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTerrainHorizon, GPUReliefShading, GPUSimpleLocalRelief, GPUReliefBlend,
   getGPUReliefShadingParameterValues, GPU_RELIEF_BLEND_VAT_ARCHAEOLOGICAL

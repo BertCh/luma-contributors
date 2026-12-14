@@ -544,7 +544,7 @@ export default defineScene<TaxiFlowOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUFlowAggregation} from '@luma-contributors/analysis/gpu-network';
 import {
   getGPUTimeWindowFilterParameterValues

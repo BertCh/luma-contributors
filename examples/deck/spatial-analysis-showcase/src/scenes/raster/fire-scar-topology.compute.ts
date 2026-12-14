@@ -4,13 +4,13 @@
 
 import {selectSpectralFocus, spectralLoadProgress} from './dixie-spectral-focus';
 import {getProjectedGrid} from '../../data/remote/sentinel';
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
-  GPUReduction,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {
   getGPURasterArithmeticParameterValues,
   GPURasterArithmetic,

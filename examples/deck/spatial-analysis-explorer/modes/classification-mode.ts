@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 /**
- * Kepler-style choropleth classification of New York trip vertices, entirely on the GPU.
+ * Choropleth classification of New York trip vertices, entirely on the GPU.
  *
  * `GPUPointDensity` bins the vertices into a viewport-following square or hexagon lattice (count
  * and mean speed per cell). `GPUColumnQuantiles` applies a percentile filter to the occupied
@@ -17,14 +17,14 @@
 
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer} from '@deck.gl/core';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
 import {
   GPUCommandGraph,
   GPUReadbackRing,
   createTransientView,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import {
   GPUBivariateClassification,
   GPUClassBreaks,
@@ -246,7 +246,7 @@ export const classificationMode: SpatialAnalysisModeDefinition = {
     'GPUClassificationFit'
   ],
   description:
-    'Kepler-style choropleth of New York trip vertices: bin, percentile-filter, classify and ' +
+    'Choropleth of New York trip vertices: bin, percentile-filter, classify and ' +
     'color on the GPU. Change method, class count, palette or percentile range live; the ' +
     'colors are drawn from the GPU buffer with no readback. The fit panel scores the current ' +
     'scheme (GADF, GVF); try each method at one class count to compare schemes.',

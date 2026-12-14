@@ -14,9 +14,9 @@ import {
   packGPUColor
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
-  addHotSpotAnalysisRecipe,
-  addPeriodComparisonRecipe,
-  addSpaceTimeHotSpotsRecipe,
+  gpuHotSpotAnalysisRecipe,
+  gpuPeriodComparisonRecipe,
+  gpuSpaceTimeHotSpotsRecipe,
   getGPUNeighborSearchParameterValues,
   GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH,
   GPU_PERMUTATION_PARAMETER_LENGTH,
@@ -66,7 +66,7 @@ function getHotSpotTileRow(latitude: number): number {
 }
 
 /**
- * `addHotSpotAnalysisRecipe`: points to the cells of a study area (empty cells included) to Gi*
+ * `gpuHotSpotAnalysisRecipe`: points to the cells of a study area (empty cells included) to Gi*
  * z-scores to permutation confirmation to class colors. The neighborhood is a great-circle
  * distance band in meters over the cell centers; the band radius, permutation count and
  * significance level are parameter buffers.
@@ -183,7 +183,8 @@ export const buildHotSpotScene: RecipeSceneBuilder = async host => {
   const colors = kit.output('colors', 'uint32', capacity);
   const gatedColors = kit.output('gated-colors', 'uint32', capacity);
 
-  const recipe = addHotSpotAnalysisRecipe(kit.graph, {
+  kit.graph.add(gpuHotSpotAnalysisRecipe, {
+    id: 'hot-spot-recipe',
     source: {
       kind: 'points',
       positions: positions.view,
@@ -233,6 +234,7 @@ export const buildHotSpotScene: RecipeSceneBuilder = async host => {
       maximumPaletteCount: 5
     }
   });
+  const recipe = kit.graph.getContribution('hot-spot-recipe', gpuHotSpotAnalysisRecipe);
   // Display adapter: dim the cells the permutation test does not confirm (a per-frame gate).
   addKernelPass(kit.graph, {
     id: 'hot-spot-gate',
@@ -399,7 +401,7 @@ const PERIOD_TABLE_CAPACITY = 4096;
 const PERIOD_UNION_CAPACITY = 8192;
 
 /**
- * `addPeriodComparisonRecipe`: two windows of the same trip vertices become two cell tables, an
+ * `gpuPeriodComparisonRecipe`: two windows of the same trip vertices become two cell tables, an
  * outer join with delta, and diverging class colors. The window length, the boundary time and the
  * "no change" band are per-frame writes (mask buffers and class-break edges).
  */
@@ -463,7 +465,8 @@ export const buildPeriodComparisonScene: RecipeSceneBuilder = async host => {
   const beforeTableCount = kit.output('before-table-count', 'uint32', 1);
   const afterTableCount = kit.output('after-table-count', 'uint32', 1);
 
-  const recipe = addPeriodComparisonRecipe(kit.graph, {
+  kit.graph.add(gpuPeriodComparisonRecipe, {
+    id: 'period-comparison',
     family: 'quadbin',
     resolution: PERIOD_RESOLUTION,
     tableCapacity: PERIOD_TABLE_CAPACITY,
@@ -493,6 +496,7 @@ export const buildPeriodComparisonScene: RecipeSceneBuilder = async host => {
     colorScaleParameters: colorScale.view,
     maximumPaletteCount: 5
   });
+  const recipe = kit.graph.getContribution('period-comparison', gpuPeriodComparisonRecipe);
   const compiled = await kit.compileAsync();
 
   const unionBytes = PERIOD_UNION_CAPACITY * 4;
@@ -686,7 +690,7 @@ const EMERGING_NAMES = [
 const CONFIDENCE_LEVELS = [0.9, 0.95, 0.99] as const;
 
 /**
- * `addSpaceTimeHotSpotsRecipe`: trip vertices are binned into a 16 x 20 lattice by calendar minute,
+ * `gpuSpaceTimeHotSpotsRecipe`: trip vertices are binned into a 16 x 20 lattice by calendar minute,
  * Gi* is run on every space-time bin and each cell gets an emerging hot spot category. Radius,
  * temporal window and confidence level are per-frame parameters.
  */
@@ -747,7 +751,8 @@ export const buildSpaceTimeScene: RecipeSceneBuilder = async host => {
   const hotSlices = kit.output('hot-slices', 'uint32', cellCount);
   const coldSlices = kit.output('cold-slices', 'uint32', cellCount);
   const colors = kit.output('colors', 'uint32', cellCount);
-  const recipe = addSpaceTimeHotSpotsRecipe(kit.graph, {
+  kit.graph.add(gpuSpaceTimeHotSpotsRecipe, {
+    id: 'space-time-hot-spots',
     timestamps: timestamps.view,
     calendarParameters: calendar.view,
     slices: {
@@ -773,6 +778,7 @@ export const buildSpaceTimeScene: RecipeSceneBuilder = async host => {
     },
     color: {palette: palette.view, parameters: colorScale.view}
   });
+  const recipe = kit.graph.getContribution('space-time-hot-spots', gpuSpaceTimeHotSpotsRecipe);
   const compiled = await kit.compileAsync();
 
   const cellBytes = cellCount * 4;

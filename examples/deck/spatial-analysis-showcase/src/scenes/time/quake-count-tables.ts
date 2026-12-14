@@ -4,10 +4,10 @@
 
 import {
   addGPUCommandNodes,
-  GPUGroupAggregation,
   type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-primitives';
 import {
   GPUGroupStatistics,
   type GPUGroupStatisticsOutput

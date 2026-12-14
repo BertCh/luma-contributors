@@ -11,7 +11,7 @@ import {
 } from '../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {submitGPUCommandGraphWithTimings} from '@luma-contributors/analysis/computation-record';
 import {readMolmoGrounding} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {getExternalImageSize} from '@luma.gl/core';
+import {getExternalImageSize} from '@luma.gl/core/api';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it, vi} from 'vitest';
 import {requireTestDevice} from '../../../modules/analysis/src/testing/require-test-device';

@@ -327,7 +327,8 @@ export default defineScene<HarborTrackQualityOptions>({
     {id: 'uncertaintyChart', label: 'Position uncertainty over time', kind: 'chart'}
   ],
   snippet: state =>
-    `addTrackQualityRecipe(graph, { trajectory, thresholds }); // ${state.display} · ${state.maximumGapSeconds}s flag threshold`,
+    `graph.add(gpuTrackQualityRecipe, {
+  id: 'track-quality', trajectory, thresholds }); // ${state.display} · ${state.maximumGapSeconds}s flag threshold`,
   about: {
     what: 'A GPU review of raw AIS speed and time gaps alongside Kalman-filtered and smoothed vessel positions.',
     why: 'Irregular reporting makes an AIS line look more certain than its observations support; this scene makes the sampling assumptions visible.',

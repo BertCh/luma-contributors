@@ -97,7 +97,7 @@ export default defineScene<BixiCellFlowsOptions>({
       headline: 'Every valid pair contributes at both ends.',
       textAlternative:
         'Readouts compare GPU-summed outgoing and incoming rides with the retained input mass, immediate-neighbor flows, same-cell flows and non-neighbor flows.',
-      body: '`addCellFlowTopologyRecipe` validates each cell-pair row and computes outgoing and incoming totals from the same valid rows. The equality is checked after GPU readback. The edge sum is a subset: only OD pairs between immediate H3 neighbors contribute to a directed boundary edge.',
+      body: '`gpuCellFlowTopologyRecipe` validates each cell-pair row and computes outgoing and incoming totals from the same valid rows. The equality is checked after GPU readback. The edge sum is a subset: only OD pairs between immediate H3 neighbors contribute to a directed boundary edge.',
       evidence:
         'The retained valid input mass is {{validInputMass}} rides. GPU outgoing totals sum to {{gpuOutgoingTotal}} (difference from input: {{outgoingMinusValidInput}}) and incoming totals to {{gpuIncomingTotal}} (difference from input: {{incomingMinusValidInput}}); outgoing minus incoming: {{conservationDifference}}. Valid rows partition into {{sameCellRides}} same-cell, {{neighborRides}} neighbour and {{nonNeighborRides}} non-neighbour rides.',
       caveat:
@@ -241,7 +241,7 @@ export default defineScene<BixiCellFlowsOptions>({
     }
   ],
   about: {
-    what: '`addCellFlowTopologyRecipe` validates cell-pair keys, sums outgoing and incoming flow, and computes directed neighbor-edge flows and their GPU-produced boundaries. Station coordinates are assigned to H3 cells and the retained station-pair table is preaggregated by cell pair on the CPU to keep the bounded direct scan small.',
+    what: '`gpuCellFlowTopologyRecipe` validates cell-pair keys, sums outgoing and incoming flow, and computes directed neighbor-edge flows and their GPU-produced boundaries. Station coordinates are assigned to H3 cells and the retained station-pair table is preaggregated by cell pair on the CPU to keep the bounded direct scan small.',
     why: 'Cell totals include same-cell, adjacent-cell and non-neighbor pairs. Immediate edge totals include only adjacent cells, so they should not be mistaken for all trips crossing a map boundary.',
     howToRead:
       'The source is BIXI Montreal’s August 2024 trip history. Preprocessing omits rides under 60 seconds and rows without station or borough. The monthly station-pair ledger retains pairs with at least three rides; a separate hourly table uses a ten-ride threshold and folds rarer pairs into residual hourly counts. The dashboard reports the retained monthly ledger and states excluded cross-station mass separately. Different stations in one H3 cell are same-cell pairs, not same-station rides. Outgoing links join cell endpoint anchors; they do not show ridden paths. H3 edge paths use the recipe’s GPU boundary coordinates.'

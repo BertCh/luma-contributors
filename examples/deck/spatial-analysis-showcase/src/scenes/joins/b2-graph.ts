@@ -7,14 +7,14 @@
  * graph in the layout the joins read, and building the zone raster that fills polygons on the map.
  */
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   getGPUPolygonRasterizationParameterValues,
   GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH,
   GPUPolygonRasterization,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {importGraphBuffer, submitGraph} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import type {LineSet, PolygonSet} from './b2-geometry';

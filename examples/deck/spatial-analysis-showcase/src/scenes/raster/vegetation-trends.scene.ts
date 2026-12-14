@@ -351,7 +351,7 @@ export default defineScene<VegetationTrendsOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUChangeDetection, getGPUChangeDetectionParameterValues
 } from '@luma-contributors/analysis/raster-analysis';

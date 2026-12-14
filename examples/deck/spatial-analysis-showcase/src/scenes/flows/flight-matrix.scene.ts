@@ -540,7 +540,7 @@ export default defineScene<FlightMatrixOptions>({
     return legends;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUAdjacencyMatrix,
   GPUAdjacencyMatrixOrder,

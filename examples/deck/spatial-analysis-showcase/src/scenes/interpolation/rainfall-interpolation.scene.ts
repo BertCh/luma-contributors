@@ -538,11 +538,11 @@ export default defineScene<RainfallOptions>({
       : entries;
   },
 
-  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  snippet: state => `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {
   GPUInverseDistanceWeighting, GPUKriging, GPUFocalStatistics, GPUSpatialCrossValidation,
-  addInterpolationDiagnosticsRecipe,
+  gpuInterpolationDiagnosticsRecipe,
   getGPUInverseDistanceWeightingParameterValues, getGPUKrigingParameterValues,
   getGPUFocalStatisticsParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -585,7 +585,7 @@ graph.add(new GPUFocalStatistics({values: selected, grid,
   maximumRadius: 8, parameters: focalParameters.importToGraph(graph),
   output: {mean, max, range}}));
 // Conditional leave-one-out diagnostics; this does not change the mapped surface.
-addInterpolationDiagnosticsRecipe(validationGraph, {
+validationGraph.add(gpuInterpolationDiagnosticsRecipe, {
   id: 'rainfall-leave-one-out', kriging: {...common,
     parameters: krigingParameters.importToGraph(validationGraph), maximumNeighborCount: 16}
 });
@@ -617,7 +617,7 @@ validationGraph.add(new GPUSpatialCrossValidation({
 compiled.encode(commandEncoder, {parameters: undefined});`,
 
   about: {
-    what: '`GPUInverseDistanceWeighting` and `GPUKriging` turn scattered samples into a raster, one invocation per cell over a rebuilt grid index of the samples. IDW averages the nearest gauges with weights 1/d^p. Ordinary kriging solves a small linear system over the k nearest gauges using a variogram `γ(h)` fitted by `GPUVariogram` bins, and also returns the kriging variance. `GPUVariogramModelFit` compares GPU fitting against the CPU fitter on the same Float32-rounded omnidirectional bins. `addInterpolationDiagnosticsRecipe` adds conditional leave-one-out predictions and residual summaries without replacing the mapped surface. `GPUFocalStatistics` then summarises the raster over a moving window. `GPUSpatialCrossValidation` assigns spatial blocks to folds and produces training and test masks; this scene uses those masks for a separate interpolation fit and score.',
+    what: '`GPUInverseDistanceWeighting` and `GPUKriging` turn scattered samples into a raster, one invocation per cell over a rebuilt grid index of the samples. IDW averages the nearest gauges with weights 1/d^p. Ordinary kriging solves a small linear system over the k nearest gauges using a variogram `γ(h)` fitted by `GPUVariogram` bins, and also returns the kriging variance. `GPUVariogramModelFit` compares GPU fitting against the CPU fitter on the same Float32-rounded omnidirectional bins. `gpuInterpolationDiagnosticsRecipe` adds conditional leave-one-out predictions and residual summaries without replacing the mapped surface. `GPUFocalStatistics` then summarises the raster over a moving window. `GPUSpatialCrossValidation` assigns spatial blocks to folds and produces training and test masks; this scene uses those masks for a separate interpolation fit and score.',
     why: 'Rainfall is measured at points but decisions (flood warnings, crop losses, insurance) are about places. How you interpolate decides the answer between gauges, and kriging adds the part IDW cannot: an honest uncertainty map and a variogram that says how far rain correlates.',
     howToRead:
       'Colors show the interpolated value in the legend units; transparent cells have too few gauges inside the radius. Dots are the gauges on the same scale: where a dot disagrees with the surface under it, the surface is smoothing. The kriging standard-error map shows model variance from gauge geometry and the fitted variogram. In validation, rings mark withheld gauges and unsupported counts disclose where no prediction could be scored.'
@@ -679,7 +679,7 @@ compiled.encode(commandEncoder, {parameters: undefined});`,
       textAlternative:
         'Ordinary kriging maps rainfall using fitted spatial covariance and nearby gauge geometry.',
       title: 'Kriging lets the variogram choose the weights',
-      body: '**`GPUKriging`** is ordinary kriging: each cell uses its nearest gauges and the fitted variogram to choose weights. Its map variance is model-based uncertainty from gauge geometry.\n\n**How close are leave-one-out predictions to observed gauge readings?** `addInterpolationDiagnosticsRecipe` predicts each gauge from its neighbors and returns predictions, prediction variance, residuals and summary errors. The observed-versus-predicted chart compares values in the same units; its table lists both actual values. The all-gauge numeric table also exposes variance, residual and standardized residual, and the first three source IDs are repeated as fixed probes. Standardized residuals are counted only where prediction variance is positive; no Gaussian 95% coverage claim is made. The variogram is fitted on all gauges before these predictions, so this is conditional diagnostics, not leakage-resistant spatial cross-validation or calibrated deployment error. Use the separate held-out and spatial-block controls for those distinct validation designs. The ordinary kriging map and its variance remain the displayed surface.',
+      body: '**`GPUKriging`** is ordinary kriging: each cell uses its nearest gauges and the fitted variogram to choose weights. Its map variance is model-based uncertainty from gauge geometry.\n\n**How close are leave-one-out predictions to observed gauge readings?** `gpuInterpolationDiagnosticsRecipe` predicts each gauge from its neighbors and returns predictions, prediction variance, residuals and summary errors. The observed-versus-predicted chart compares values in the same units; its table lists both actual values. The all-gauge numeric table also exposes variance, residual and standardized residual, and the first three source IDs are repeated as fixed probes. Standardized residuals are counted only where prediction variance is positive; no Gaussian 95% coverage claim is made. The variogram is fitted on all gauges before these predictions, so this is conditional diagnostics, not leakage-resistant spatial cross-validation or calibrated deployment error. Use the separate held-out and spatial-block controls for those distinct validation designs. The ordinary kriging map and its variance remain the displayed surface.',
       camera: {longitude: -82.8, latitude: 35.4, zoom: 7.3, transitionMs: 2000},
       options: {
         surface: 'kriging',

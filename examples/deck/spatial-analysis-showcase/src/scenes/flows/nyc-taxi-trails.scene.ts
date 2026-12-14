@@ -117,7 +117,7 @@ function getLegends(
 
 function getSnippet(state: NycTaxiTrailsOptions): string {
   const trailSeconds = state.trailMinutes * 60;
-  return `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+  return `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTimeWindowFilter} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUTrajectoryPlayhead} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPURoseStatistic} from '@luma-contributors/analysis/gpu-spatial-analysis';

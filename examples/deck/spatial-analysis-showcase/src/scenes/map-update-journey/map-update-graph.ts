@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView, type GraphBufferHandle} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+import type {Buffer} from '@luma.gl/core/api';
+import {
+  GPUCommandGraph,
+  type GPUGraphDataView as GraphDataView,
+  type GPUGraphBufferHandle as GraphBufferHandle
+} from '@luma.gl/graph/api';
+import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import {GPURasterThreshold, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {
   createFillNode,
@@ -29,7 +33,7 @@ import {
   GPUPointInPolygonJoin,
   GPUPredictionReconciliation,
   GPURasterMaskPolygonSimplification,
-  addGPUPredictionReconciliationPolygonInput,
+  gpuPredictionReconciliationPolygonInput,
   getGPUFootprintRegularizationParameterValues,
   getGPULineSimplificationParameterValues,
   getGPUPredictionReconciliationParameterValues,
@@ -544,12 +548,13 @@ export function addMapUpdateRegularizedPrediction<Parameters>(
   });
   graph.add(regularizer);
   const polygons = regularizer.polygons;
-  const prediction = addGPUPredictionReconciliationPolygonInput(
-    graph,
-    `${MAP_UPDATE_ID}-prediction-offsets`,
-    polygons.status.count,
+  const predictionId = `${MAP_UPDATE_ID}-prediction-offsets`;
+  graph.add(gpuPredictionReconciliationPolygonInput, {
+    id: predictionId,
+    polygonCount: polygons.status.count,
     polygons
-  );
+  });
+  const prediction = graph.getContribution(predictionId, gpuPredictionReconciliationPolygonInput);
   return {polygons, prediction};
 }
 

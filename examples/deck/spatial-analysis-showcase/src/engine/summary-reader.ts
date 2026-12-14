@@ -4,7 +4,7 @@
 
 /// <reference path="../showcase-globals.d.ts" />
 
-import type {Buffer} from '@luma.gl/core';
+import type {Buffer} from '@luma.gl/core/api';
 import {
   SummaryReader as SharedSummaryReader,
   type SummaryReaderResources

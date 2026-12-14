@@ -4,7 +4,7 @@
 
 import {BitmapLayer} from '@deck.gl/layers';
 import type {BitmapLayerProps} from '@deck.gl/layers';
-import {Texture} from '@luma.gl/core';
+import {Texture} from '@luma.gl/core/api';
 import {utmToLngLat} from '../../engine/utm-projection';
 import type {SceneContext, SceneInstance} from '../scene';
 import {runSentinelL2A} from './sentinel-l2a.compute';

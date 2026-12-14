@@ -3,12 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUSpatialContext} from '@luma-contributors/analysis/analysis-core';
-import type {Buffer, CommandEncoder, Device} from '@luma.gl/core';
+import type {Buffer, CommandEncoder, Device} from '@luma.gl/core/api';
 import {
   GPU_NEIGHBORHOOD_SUMMARY_NO_MODE,
   GPUNeighborhoodSummary
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, GPUReduction, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
+import {GPUReduction} from '@luma.gl/graph/gpu-primitives';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import type {SpatialAnalysisResources} from '../../engine/resources';

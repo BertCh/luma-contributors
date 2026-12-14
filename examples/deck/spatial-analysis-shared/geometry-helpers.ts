@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
-import type {Buffer, CommandEncoder} from '@luma.gl/core';
-import {DrawCommandBuffer} from '@luma.gl/graph/gpu-core';
+import type {Buffer, CommandEncoder} from '@luma.gl/core/api';
+import {DrawCommandBuffer} from '@luma.gl/graph/api';
 
 /** Uniform bytes every storage-model layer owns (room for a palette and config). */
 export const STORAGE_MODEL_STYLE_BYTE_LENGTH = 160;

@@ -8,8 +8,8 @@ import {
   makeGPURasterMetadata,
   type GPURasterFireSpreadEnsembleProps
 } from '@luma-contributors/analysis/raster-analysis';
-import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, GPUReadbackRing} from '@luma.gl/graph/gpu-core';
+import type {Buffer, Device} from '@luma.gl/core/api';
+import {GPUCommandGraph, GPUReadbackRing} from '@luma.gl/graph/api';
 import {
   PARALLEL_WORLDS,
   PARALLEL_WORLDS_BARRIER_CELL,

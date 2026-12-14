@@ -2,19 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
+import type {Binding} from '@luma.gl/core/api';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource,
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '@luma-contributors/analysis/analysis-core';
+import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphBufferUse,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUGraphBufferUse as GraphBufferUse,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 
 /** One storage binding of a small Frontier Lab compute kernel. */
 export type FrontierKernelBinding = {
@@ -50,7 +52,7 @@ export function createFrontierKernelNode<Parameters>(
   if (props.bindings.length > graph.device.limits.maxStorageBuffersPerShaderStage) {
     throw new Error(`${props.id} exceeds the device storage-buffer limit`);
   }
-  const layout = getBoundedDispatchLayout(
+  const layout = planAnalysisDispatch(
     props.operation,
     Math.max(props.invocationCount, 1),
     workgroupSize,
@@ -75,7 +77,7 @@ fn main(
   @builtin(workgroup_id) workgroupId: vec3<u32>
 ) {
   ${references}
-  ${getBoundedInvocationIndexSource(layout, workgroupSize)}
+  ${getAnalysisIndexWGSL(layout, workgroupSize)}
   if (index >= INVOCATION_COUNT) { return; }
   ${props.body}
 }`;
@@ -90,7 +92,8 @@ fn main(
     if (binding.access === 'read') readByteLength += bytes;
     else writeByteLength += bytes;
   }
-  return createGPUComputeCommandNode<Parameters>({
+  return {
+    type: 'compute',
     id: props.id,
     resources,
     workload: {
@@ -126,5 +129,5 @@ fn main(
         destroy: () => kernel.destroy()
       };
     }
-  });
+  } satisfies GPUCommandGraphComputeNode<Parameters>;
 }
