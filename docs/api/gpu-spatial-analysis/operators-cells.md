@@ -200,7 +200,7 @@ of Arrow `Uint64` columns and of `GPUH3CellProjection` input. An H3 table feeds 
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUCellPyramid, GPUCellLevelSelection, type GPUCellTable} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function declareCellPyramid(device: Device) {
@@ -375,7 +375,7 @@ and `GPUH3CellProjection` read. The zero key means "no cell".
     [H3 edge-deviation table](#gpucellsetoutline) below.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUPointToCell, GPUCellGeometry} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample2(graph: GPUCommandGraph, inputs: {
@@ -422,7 +422,7 @@ sets a limit on coordinate precision. For chunked input, align the mask, cells a
 validity with the position chunks.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUPointToCell} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addFineS2PointIndex(
@@ -533,7 +533,7 @@ Both consume cell keys, not positions, so neither takes a `spatialContext`.
     input is in path order.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCellTopology, GPUCellCompaction} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample4(graph: GPUCommandGraph, inputs: {
@@ -760,7 +760,7 @@ Maximum: `candidateCapacity` is at most `getGPUCellCoverMaximumCandidateCapacity
   The pipeline is count, scan, test, scan, write, with no atomic append, so it is deterministic.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUCellCover, GPUCellCompaction, GPUCellSetOutline,
   type GPUCountedCellSource, type GPUCellCompactionInput, type GPUCellSetOutlineInput
@@ -847,7 +847,7 @@ longitude/latitude degrees. `edgeModel` and `outputSpatialContext.edgeModel` are
 for H3 and `'linear'` for Quadbin; `outputSpatialContext.metric` is `'none'`.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCellSetOutline} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample8(graph: GPUCommandGraph, inputs: {
@@ -961,7 +961,7 @@ Prepare global or antimeridian-crossing rings with `GPULonLatPolygonPreparation`
 consumers, and prepare great-circle rings before consumers that require linear edges.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUSegmentRingAssembly} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
@@ -1412,7 +1412,7 @@ Both inputs reject a supplied `status.complete` view at construction. Report inp
 in its output `status.candidateOverflow`.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCellTableCompare} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample12(graph: GPUCommandGraph, inputs: {

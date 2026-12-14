@@ -20,7 +20,7 @@ and lifetime, including every status word that will be read back.
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const device: Device;
 const publishedBuffers = new Map<string, Buffer>();
@@ -523,7 +523,7 @@ uses the intersection classifier, including its uncertainty diagnostic. Publishe
 distances retain float32 precision. Polygons must be valid.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialPredicateJoin,
   type GPUSpatialPredicateJoinProps
@@ -611,7 +611,7 @@ had no sign (see **Exactness**); `formatGPUSpatialRelate` ignores it, and `value
 It is not available for `dwithin`.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialPredicateJoin,
   type GPUSpatialPredicateJoinProps
@@ -672,7 +672,7 @@ empty features inside it. Upstream loss becomes candidate loss and prevents clai
 absence. Buffer contents, including the live count, are reread on reuse.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialPredicateJoin, type GPUSpatialPredicateJoinProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -1018,7 +1018,7 @@ pending until its complete preparation executes. `encodedBuildCount` counts CPU 
 encodings, including discarded requests, and excludes automatic GPU retries and replayed builds.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialJoinPrepared, GPUSpatialPredicateJoin, GPUPointInPolygonJoin,
   type GPUSpatialPredicateJoinProps, type GPUPointInPolygonJoinProps
@@ -1123,7 +1123,7 @@ largest distance that the application permits. Negative, NaN and infinite view v
 compile-time numbers throw.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {Device, CommandEncoder} from '@luma.gl/core';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
@@ -1283,7 +1283,7 @@ For a geographic polygon route, also include its written `antimeridianUncertainC
 `poleUncertainCount` in `membershipStatus`; the planar fixture below needs the three shown scalars.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUZonalStatistics, GPULocalMoran, GPULocalPermutationTest,
   type GPUZonalStatisticsProps, type GPULocalMoranProps, type GPULocalPermutationTestProps
@@ -1319,7 +1319,7 @@ const retainedResult = {means, membershipStatus};
 ```
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUNearestFeatureJoin} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -1431,7 +1431,7 @@ and great-circle traversal routes use the BVH without that candidate table.
   the filter runs inside the traversal, and nearest-feature mode filters candidates in the reduce passes.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUNearestFeatureJoin} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -1524,7 +1524,7 @@ The spec pins libpysal on 24 random points with `k = 4` (identical neighbor sets
 dividing by zero.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUNearestFeatureWeights, type GPUNearestFeatureWeightsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -1744,7 +1744,7 @@ is outside. On a complete run, gathered left rows are `[0,1,2]`, right rows are
 `[0,GPU_PAIR_GATHER_NO_ROW,GPU_PAIR_GATHER_NO_ROW]`, values are `[7,NaN,NaN]`, and the live count is 3.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialPredicateJoin, GPUPairGather, type GPUSpatialPredicateJoinProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -1799,7 +1799,7 @@ the producing `GPUNearestFeatureJoin` (`neighborCapacity: 8`). Request `neighbor
 from application-valued `neighborIds`, even when IDs currently happen to equal rows.
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUPairGather, type GPUPairGatherProps, type GPUNearestFeatureJoinOutput
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -1858,7 +1858,7 @@ The shared `how` spelling has operation-specific defaults:
 `compactMatchedLeftRows: true` and supply `output.rows` to receive those indices in ascending order:
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUKeyLookup, type GPUKeyLookupProps
 } from '@luma-contributors/analysis/dataframe-analysis';
@@ -1977,7 +1977,7 @@ packed `uint32` per point) and `output.status.candidateOverflow` pass the join's
 flagged point may be left out although a feature lies within the distance (see **Candidate overflow** above).
 
 ```ts
-import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUCompactOutput} from '@luma-contributors/analysis/analysis-core';
 import {GPUBufferSelection} from '@luma-contributors/analysis/gpu-spatial-analysis';
 

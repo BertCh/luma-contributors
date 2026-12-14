@@ -4,6 +4,30 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- Added 18 hydroclimate contributors and their props and output types to the
+  `/raster-analysis` export inventory. They cover daily weather and reference evaporation,
+  snow and root-zone water budgets, thermal retrieval and vegetation health.
+- Added 22 more `/raster-analysis` contributors and their props and output types for
+  river hydraulics and sediment, water optics, radar deformation and local landscape patterns.
+
+- Added `gpu<Name>Recipe` definitions and graph adapters to the spatial, network, terrain,
+  raster and point-cloud entry points. Use `graph.add(definition, props)` and borrow the result
+  with `graph.getContribution(id, definition)`. Existing `add<Name>Recipe` calls still work.
+- Moved package sources and examples to the luma.gl 10.0.4 core API. Computation records
+  support checked WebGPU submissions.
+- Reduced scratch storage for balanced samples, combined adjacent crossfilter counts and
+  reused eligible raster bands. Writable-view checks recognize shared native GPU buffers.
+- Added `gpuGreatCircleDestination` to the `/gpu-spatial-analysis` export inventory. Bind origins,
+  bearings and distances to project routes and pass their destinations to another graph operation.
+- Spatial join attributes use `GPUUint32Gather`. Eligible packed
+  segment minima and maxima now use `GPUSegmentedReduction` alongside sums.
+- Added `gpuGreatCirclePairs` to the `/gpu-spatial-analysis` export inventory. Bind aligned
+  origin and target columns with `graph.add` to compute distances, midpoints and approximation
+  flags. The [deck.gl example](examples/deck/spatial-analysis-showcase/great-circle-pairs/analysis.ts)
+  draws resident results and reuses the output buffers.
+- Migrated package sources to direct luma.gl vector descriptors. CPU twins and GPU contributors
+  share the mapping from output ports to graph declarations.
+
 - Added `GPUNearshoreWaves`, its CPU twin and the incident spectrum helper to the raster-analysis export inventory. The solver advances resident wave state and records statistics and gauges.
 - `GPUNearshoreWaves` and its CPU twin accept `lateralWaveMakerSide` (an adjacent side that also makes waves, in deep water only, for oblique seas), `maximumFroude` (a Froude bound at every depth), `manningAtAllDepths` (bed friction in the whole water column) and `breakingViscosity`, `breakingCessationRatio` and `breakingDiffusionLimit`. Defaults are unchanged.
 - `GPUWaveRefraction` and `computeWaveRefractionOnCPU` accept `periodBinCount` (up to eight JONSWAP period
@@ -31,19 +55,23 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   camera and survey rasters, point clouds and meshes, shape and neighbourhood measurements,
   simplified scenes, and ray-based visibility, LiDAR and solar products. See
   [Gaussian splat analysis](docs/api/splat-analysis.md) for the GPU ports and worked compositions.
-- Analysis workflows in `@luma-contributors/kepler` (`modules/kepler/src/workflows/`): a serialisable
-  step graph over the catalog operations with a planner, a runner whose step status is derived from
-  content keys, table glue operations, templates, JSON and TypeScript export and assistant tools. The
-  Kepler example gains an analysis workbench (node canvas, palette, inspector, side-panel tab) built
-  on it; the example now depends on `@xyflow/react`.
-- New packages: `@luma-contributors/analysis` (unreleased alpha), `@luma-contributors/lenses` and
-  `@luma-contributors/kepler` (private until dataset licensing is resolved).
+- Removed the Kepler example and adapter package. The analysis catalog now publishes
+  `GPU_ANALYSIS_WORKFLOW_TEMPLATES`. The showcase and explorer use Deck directly.
 - Uses published luma.gl through public entry points only. The integration target, accepted peer
   range and unpublished alpha contract are recorded separately in [release-package.md](dev-docs/release-package.md).
   No luma.gl APIs are copied or forked; a few small pinned WGSL helpers are registered in
   `dev-docs/upstream-workarounds.md`. See `dev-docs/upstream-first-plan.md`.
-- Targets published luma.gl `10.0.0` with peers `~10.0.0`, math.gl `5.0.5` and loaders.gl
-  `5.0.3`. Consumers sharing math.gl must use its exported subpaths, such as
+- Migrated to `@luma.gl/graph/api` and the published domain modules. The analysis-core
+  export inventory now includes `CPUAnalysisOperation`, `AnalysisGroupAggregationOperation`,
+  `AnalysisDispatch`, `planAnalysisDispatch`, `getAnalysisIndexWGSL`, `ANALYSIS_GRID_COORDINATE_WGSL`,
+  `analysisViewsOverlap`, `getCoreDefaultBuffer`, `createAnalysisScratchVector` and
+  `createSortedEdgeOffsets`.
+- Updated custom deck.gl layers to forward per-draw pipeline settings for picking and depth.
+  Scenegraph shadows now leave the texture and lighting shader locations free.
+- Recorded the new raster-analysis exports `GPUOccupiedVolumeRegionsOutput` and
+  `prepareMultiviewDepthCameras` in the public inventory.
+- Targets published luma.gl `10.0.4` with peers `~10.0.4`, math.gl `5.0.6` and loaders.gl
+  `5.0.7`. Examples use deck.gl `10.0.0-alpha.4`. Consumers sharing math.gl must use its exported subpaths, such as
   `@math.gl/core/matrix`. Published grouped sums and means now use fixed-order two-pass
   reduction. The new addition order can change rounding, including zero/nonzero results after
   cancellation. For one group with three one-row Float32 chunks `[16777216]`, `[1]` and
@@ -55,18 +83,6 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Fixed resident SQL kernels that read nonempty, word-aligned slices from the start of the backing
   buffer. Values, validity and other operands now use their own view offsets on that route. Queries
   that reference a non-word-aligned value or validity view fall back to DuckDB where supported.
-- Fixed weighted rectangular Kepler grid keys that could place points on interior boundaries one
-  cell below their count-route keys. Both routes now use the published grid coordinate formula.
-- Fixed resident SQL `SELECT *` failing when nullable `x` and a column named `x-validity` shared
-  a resource ID. Private gather IDs now let both columns be returned.
-- Fixed Kepler column profiles that read strided padding as values. The GPU profile packs up to
-  65,536 logical rows from a supported strided column. Larger strided profiles use the bounded CPU
-  route where available.
-- Exact resident GPU sorts for Float64, Int64 and Uint64 columns use one GPU SQL query with lower
-  scratch requirements. At the published sort budget, the previous route first refused at
-  2,080,769 source rows, which the SQL route can admit within device and registry limits.
-- Fixed Kepler's attribute memory meter, which reported zero for a retained owned buffer under an
-  external binding. The meter now counts the owned allocation once.
 - Fixed computation records that inferred dependencies across disjoint texture subresources and
   missed attachment reads. They now track overlapping mip, layer and aspect ranges.
 - Fixed lens snapshot staging that could leak after a failed compile or tap attachment. The
@@ -90,10 +106,8 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   `getPointCloudAttributeComponents` is no longer exported from `/pointcloud-analysis` (see the
   release quality pass below). Callers that need a format's component count use
   `getGPUVectorFormatInfo(format).components` from `@luma.gl/graph/gpu-data`.
-- Kepler's GPU vector picking now honors deck.gl's disabled indices. IDs at or above `0xffffff`
-  produce no hit, including `0x1000000`, which previously wrapped to row zero's RGB.
 - `yarn check-upstream-first` now checks named imports of luma.gl declarations tagged `@internal`
-  in the three packages' source and test trees and in `examples/deck` and `examples/splat`.
+  in the workspaces' source and test trees and in `examples/deck` and `examples/splat`.
   It rejects new sites and stale baseline allowances. Use `--all` to list sites and
   `--update-internal-baseline` to prune allowances. Refresh fails when it finds new sites.
 - Internal: reused published helpers and reduced redundant graph work and assembled shader text.
@@ -124,7 +138,7 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   luma.gl APIs: up to 1,048,576 vertices and 2,097,152 edges, Jacobi-preconditioned,
   Circuitscape-validated; adds node current maps.
 - `yarn typecheck-tests` (`scripts/typecheck-tests.mjs`) partitions source/tests, example-backed specs
-  and website-backed specs into separate TypeScript runs. In `test/kepler-compute-example-specs.json`,
+  and website-backed specs into separate TypeScript runs. In `test/spec-exclusions.json`,
   `excludedFromRuns` controls runtime exclusions, while `excludedFromTypecheck` controls example-backed
   typecheck exclusions; membership and reasons are explicit per file. These sets need not coincide.
   [release-package.md](dev-docs/release-package.md) gives a command that derives current counts directly
@@ -192,13 +206,6 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   questions, data kinds, measurement levels, field roles, requirements settled as passed, failed or
   unknown, spacing statistics, data-derived default rules, class schemes, result sentences and
   cautions; `docs/api/gpu-spatial-analysis/analysis-experience.md`).
-  `@luma-contributors/kepler` adds a dataset profile, hand-written descriptors for all 217 catalog
-  bindings, applicability and suggestions, resolved defaults, result presentation and reports.
-  All 28 curated analyses have registered bindings and synthetic samples: 16 have CPU paths and
-  12 require WebGPU. Host forms and the workbench consume AX roles, defaults, applicability,
-  templates and presentation. Browser journeys and latency gates remain open as recorded in the
-  roadmap; registration does not qualify them. Existing binding defects and their status are in
-  `dev-docs/findings.md#analysis-experience-model`.
 - Website (Gridlight): 532 catalog entries, each with a live picture, and thirteen how-it-works
   pages. It can be built for a sub-path (`SITE_BASE_PATH`) and `yarn website-deploy` publishes it to
   GitHub Pages.
@@ -225,7 +232,7 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 
 A review of the whole analysis library before the alpha, its fixes, and the lead decisions D1 to D11
 (recorded in [findings](dev-docs/findings.md#decisions)). No compatibility aliases were added: every
-old name below is removed, and every in-repo caller (kepler, lenses, examples, website) was migrated.
+old name below is removed, and every in-repo caller (lenses, examples, website) was migrated.
 Serialized scenario IDs, lens capture names and catalog IDs are unchanged unless stated.
 
 #### Breaking: renames
@@ -277,8 +284,7 @@ Serialized scenario IDs, lens capture names and catalog IDs are unchanged unless
   `Float32Array`, the other fields `Uint32Array`); polygons are no longer part of `input.features`.
 - `GPUTrajectoryKalman` and `GPUTrajectoryRestriction` (GPU, CPU and operation forms): `times` →
   `timestamps`, `offsets` → `trackOffsets`.
-- `GPUAnalysisParameterComparison` `{whenParameter, equals}` → `{parameter, equals}`. Kepler workflow
-  templates that use `whenParameter` are rejected.
+- `GPUAnalysisParameterComparison` `{whenParameter, equals}` → `{parameter, equals}`.
 - Raster `noDataPolicy: 'strict'` → `'propagate'` (reprojection, tile reprojection, focal pairs, rank
   filter, cell-statistics packers); `'strict'` throws naming the accepted values.
 - Panel-error reader options gain a required `effects` (`'unit' | 'time' | 'twoWay'`) and optional
@@ -347,7 +353,7 @@ Also removed: `GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW` and `GPU_GROUP_CONVEX_HULL_
 - Space-time hot spots on an event lattice with no declared analysis mask default
   `occupiedCellsOnly` to `true`, as Esri's create-cube does (D1). Pass `false` to keep never-occupied
   cells; caller-defined locations and an explicit study-area mask keep their domain.
-- `addTrackQualityRecipe` and the Kepler curated track-quality analysis default `speedOutlierMode` to
+- `addTrackQualityRecipe` defaults `speedOutlierMode` to
   `'point-centred'` (D2); `'step'` stays available, and an unknown mode throws.
 - `GPUCellGeometry` H3 with an omitted `maximumVertexCount` stores 10 vertex pairs per cell (was 6).
   An explicit 6 still clips and reports the stored count.
@@ -464,8 +470,7 @@ roadmap rows under "Post-alpha extreme-magnitude numerics".
 - Foreign-realm (iframe, `vm`) and null-prototype props and status objects are accepted where plain
   objects are.
 - Website `snapshot-runs.mjs` and `verify-runs.mjs` fail a run with pending work at the 400-frame
-  deadline (LUM-34); Kepler `GPUKeplerTableInspector.readRows` admits reads against the readback
-  budget before any transfer.
+  deadline (LUM-34).
 
 #### Fixed
 
@@ -501,11 +506,7 @@ About 400 findings were fixed; these are the ones a caller is most likely to hav
   Metal; minimum clearance; LOF and neighbourhood summary sums; rectangle clip line emission past
   capacity; cross-correlation
   depending on the series offset; AOA tiny predictors; failed NNDM designs now write zero radii.
-- **Kepler and lenses:** General G negative-value diagnostic (`general-g-negative-values`); zonal
-  distribution overlap reported as `summary.overlapRule = 'lowest-row'`; inspector readback budget,
-  histogram validation and queued statistics requests; selection resolution changes emit an event;
-  formula-card chips link the writer of the shown value; the kepler-compute group-statistics adapter
-  reads the D8 ports.
+- Lens formula cards link to the writer of the displayed value.
 - **Examples and website:** the showcase habitat-connectivity scene (copy of a storage-only transient);
   track-quality and hot-spot run readouts; text runs that settled before their font atlas loaded.
 
@@ -561,9 +562,7 @@ About 400 findings were fixed; these are the ones a caller is most likely to hav
   guides.
 - **Removed-prop diagnostics and unchecked input reads.** Constructors, packers and operation forms
   no longer carry "x was removed; use y" checks for retired prop, option and output names (TypeScript
-  rejects them; plain JavaScript callers no longer get a migration message). Kepler rejects
-  undeclared topology cost and one-way settings as unknown parameters instead of discarding them, and
-  catalog parameter `aliasFor` resolution is removed. Contributor operations must read input ports
+  rejects them; plain JavaScript callers no longer get a migration message). Contributor operations must read input ports
   with a format (`getView(port, format)` or a readonly tuple); the one-argument `getView(port)` reads
   output ports only.
 - **Renamed (DR-13).**
@@ -632,7 +631,7 @@ About 400 findings were fixed; these are the ones a caller is most likely to hav
   test clears its optional `overflow` destination.
   Both reject unknown status keys and require exactly one packed uint32 word per status view.
   Quantile LISA and LOSH residual inference reject unknown status destinations, and permutation
-  recipe stages and Kepler adapters carry the separate causes.
+  recipe stages carry the separate causes.
 - `GPUSplatTSDFFusion` requires one-word uint32 destinations for `invalidParameters` and
   `complete`. Invalid live settings skip reset and integration, preserving both voxel fields.
   `candidateOverflow` forwards upstream raster loss flags, which can also include projection
@@ -810,8 +809,6 @@ About 400 findings were fixed; these are the ones a caller is most likely to hav
   - Rate-cluster recipe rejects palettes shorter than `GPU_RATE_CLUSTER_MAP_PALETTE_LENGTH` (5), short
     logical colour or quadrant views and aliased independent outputs; the raster zonal recipe rejects
     aliases against its raw inputs.
-  - `RateClusterReadback` (kepler curated rate-cluster binding) requires `weightsCandidateOverflow`; a
-    failed current readback no longer leaves the previous values.
   - Recipe results list their glue stages in `contributors` as ordered adapter entries next to the
     analysis contributors (drive-time catchment: 5 contributors and 10 adapters; track quality: three raw
     glue stages `reset-flags`, `quality`, `flag-counts`). Node IDs and order are unchanged.
@@ -1030,8 +1027,7 @@ git history; the lasting conclusions are in
   distances and reach lengths in ground metres; regression recipe `invalidCount` counts excluded
   rows (the solver outcome is only in `code`).
 - **Catalog and packaging**: every catalog record carries `stability`, `'experimental'` for all
-  records until the stable-tier rule is met; Kepler discovery walks the full catalog keyed by
-  `{package, exportName}` (the `qualified` option and bare-name passes are gone). Tarballs ship
+  records until the stable-tier rule is met. Tarballs ship
   `dist` only (ESM, CommonJS, declarations, source maps); `src/`, `dist/testing/` and the build
   record are excluded, and relative `import()` types in declarations are rewritten by the build.
 
@@ -1187,7 +1183,6 @@ git history; the lasting conclusions are in
 - Multipart line coverage rounded endpoints through projection fractions and accepted a gap.
 - Multipart candidate pruning copied every prefix entry for disjoint inputs.
 - Nearest joins with a distinct offset view of equal feature count were accepted by prepared inputs.
-- Kepler WKB selection failed on an empty XY chunk (four-byte placeholder, eight-byte row binding).
 - Network flow had no final-flow decomposition; CPU phases ordered paths serially.
 - Recipes in the spatial and network recipe indexes left resources registered on the caller graph after a
   failure at a later stage. The 13 urban-morphology and landscape-ecology recipes are outside that
@@ -1263,12 +1258,6 @@ git history; the lasting conclusions are in
   `GPURasterLaggedCorrelation` returned 0 or status 2 for identical series above about 1e10 (RT-133).
 - Simple and multi-scale local relief changed with a distant first valid elevation; the summed-area table now
   subtracts its anchor exactly, so whole-raster and windowed runs agree (RT-128).
-- Kepler location allocation now skips and counts demand rows with negative weight, as documented; Kepler
-  predicate join tests geometry relative to the inputs' minimum corner, so translating a polygon and a point
-  together no longer changes whether the point lies in a hole; Kepler zonal value distribution reruns on the
-  CPU engine with a `gpu-fallback` warning naming the lost stage when the zone assignment overflowed or left
-  unproven containments; Kepler GPU kriging reports cells without data (`kriging-cells-without-data`)
-  apart from `singular-kriging-system` (SEAM-104, SEAM-106, SEAM-108, SEAM-115).
 - `addSegregationDecompositionRecipe` randomization counted exact ties as extreme about half the time and
   biased the p value low; it now counts a replicate against the observed change summed in the replicates'
   own order (URB-101).
@@ -1324,7 +1313,7 @@ git history; the lasting conclusions are in
 - `createLocalPermutationReplay` and `LocalPermutationReplayProps`.
 - Scripts: `node scripts/typecheck-tests.mjs --generate-only`; `node scripts/measure-typecheck.mjs`
   (cold and warm runs with sampled process-tree RSS; `--mode check|declarations|build|packages`).
-- CI builds packages before any typecheck and checks `examples/deck/kepler-compute`.
+- CI builds packages before any typecheck and checks `examples/deck/react-spatial-analysis`.
 - `status.sumOverflow` (cell aggregation, rollup and pyramid), `costsComplete` and `costLimit` inputs with `status.complete` outputs on `GPUNetworkAccessibility`,
   `GPUNetworkCostWeights`, `GPUNetworkKernelDensity` (`output.ports.status.complete`) and
   `GPULocationAllocation`, `costsComplete` on `GPUCatchmentAccessibility`, and the optional stage `code`

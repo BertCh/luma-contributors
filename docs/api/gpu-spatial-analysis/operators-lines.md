@@ -46,7 +46,7 @@ Lambert equal-area local frames throw (use an azimuthal-equidistant frame for pl
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPULineSegmentize, getGPULineSegmentizeParameterValues, GPUGreatCircleArcs, getGPUGreatCircleArcsParameterValues, GPULineSmooth, GPULineChunk, getGPULineChunkParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample0(graph: GPUCommandGraph, inputs: {
@@ -315,7 +315,7 @@ both scan hierarchies.
 | `complete` | One for a valid result that fits both capacities. |
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUAntimeridianLineCut,
   type GPUAntimeridianLineCutProps
@@ -361,7 +361,7 @@ geometry measures declare no measure because they output both lengths and areas.
 `resolveGPUSpatialContext` and its shared validation errors.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUGeometryMeasures, GPUGeodesicPairs, GPUGeodesicDestination} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample1(graph: GPUCommandGraph, inputs: {
@@ -572,6 +572,91 @@ export function addOperatorsLinesExample1(graph: GPUCommandGraph, inputs: {
 
 ::lens{scenario=gpu-spatial-analysis.geodesic-destination rung=graph caption="Command graph nodes and buffers that produce the destinations"}
 
+### Great-circle pairs in a deck.gl layer
+
+`gpuGreatCirclePairs` binds the spherical calculation from `GPUGeodesicPairs` directly
+to a luma.gl `GPUGraph`. Give it two packed `float32x2` vectors of longitude and latitude
+in degrees. Each row describes one route. Both vectors must have the same row count
+and ordered chunk lengths. The three outputs inherit that partition at execution.
+
+| Port | Format | Meaning |
+| --- | --- | --- |
+| `distances` | `float32` | Great-circle distance in meters on a sphere of radius 6,371,008.8 m |
+| `midpoints` | `float32x2` | Longitude and latitude in degrees, with longitude continuous from the origin |
+| `approximation` | `uint32` | One when the target is within 0.02 radians of the origin's antipode and the midpoint is poorly conditioned |
+
+Use `GPUGeodesicPairsOperation` for ellipsoidal or rhumb distances, other units,
+bearings or a subset of the outputs. For the fixed ports below, bind every port and
+select which results leave the graph at compile time.
+
+```ts
+import type {Device} from '@luma.gl/core';
+import {GPUGraph, gpuExpression} from '@luma.gl/graph/api';
+import {gpuGreatCirclePairs} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+export function compileRouteMarkers(device: Device) {
+  const graph = new GPUGraph();
+  graph.addInput('starts', {type: 'vector', format: 'float32x2'});
+  graph.addInput('ends', {type: 'vector', format: 'float32x2'});
+  graph.add(gpuGreatCirclePairs, {
+    origins: 'starts', targets: 'ends', distances: 'meters',
+    midpoints: 'centers', approximation: 'ambiguous'
+  }).add(gpuExpression, {
+    output: 'radii',
+    expression: 'meters * (1 - float32(ambiguous))'
+  });
+  return graph.compile(device, {
+    outputs: {
+      centers: {type: 'vector', format: 'float32x2'},
+      radii: {type: 'vector', format: 'float32'}
+    }
+  });
+}
+```
+
+Run the compiled graph with `await compiled.run({inputs: {starts, ends}})` on
+[Deck's WebGPU device](../README.md#using-a-deck-owned-device). For a single chunk,
+pass the returned vectors to a deck.gl 10 `ScatterplotLayer` as
+`data: {length: centers.length, attributes: {getPosition: centers, getRadius: radii}}`.
+Set `radiusUnits: 'pixels'` and `radiusScale: 4 / 100000` for four pixels per 100 km.
+Ambiguous routes get zero radius, so picking retains the original row indices.
+
+The [working example](https://github.com/visgl/luma-contributors/blob/master/examples/deck/spatial-analysis-showcase/great-circle-pairs/analysis.ts)
+reuses both GPU vectors with `outputTargets` and calls for a redraw after submission.
+Keep the buffers alive until Deck releases the layer. The caller destroys the returned
+vectors and compiled graph and retains ownership of the inputs. A change to the layer's
+row count needs a new draw count and matching output storage.
+
+### Project routes with fixed graph ports
+
+`gpuGreatCircleDestination` takes aligned `float32x2` origins in longitude/latitude
+degrees and `float32` bearings and distances. Bearings are clockwise from north in degrees.
+Distances are meters on the same sphere as `gpuGreatCirclePairs`. Bind every port.
+Each output inherits the origins' ordered chunk lengths.
+
+```ts
+import {GPUGraph} from '@luma.gl/graph/api';
+import {gpuGreatCircleDestination, gpuGreatCirclePairs} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+const graph = new GPUGraph();
+graph.addInput('starts', {type: 'vector', format: 'float32x2'});
+graph.addInput('headings', {type: 'vector', format: 'float32'});
+graph.addInput('lengths', {type: 'vector', format: 'float32'});
+graph.add(gpuGreatCircleDestination, {
+  origins: 'starts', bearings: 'headings', distances: 'lengths',
+  destinations: 'ends', finalBearings: 'arrivals', approximation: 'polar'
+}).add(gpuGreatCirclePairs, {
+  origins: 'starts', targets: 'ends', distances: 'shortestDistances',
+  midpoints: 'centers', approximation: 'ambiguous'
+});
+```
+
+The `ends` longitude stays continuous from the origin. A route crossing the date line
+eastward can end at 181°. The `polar` flag is one for a nonzero trip ending where
+the absolute cosine of latitude is at most 0.03. Treat the arrival bearing there as
+poorly conditioned. The second operation measures the shortest arc between the endpoints,
+which can be shorter than the requested journey.
+
 ### `GEODESIC_WGSL`, `createGPULocalFrame`, and `GPULocalFrameProjection`
 
 **`GPULocalFrameProjection`** — Projects longitude/latitude positions on the GPU into a local azimuthal-equidistant frame in meters.
@@ -614,7 +699,7 @@ Two ways to work on longitude/latitude data, used consistently across the packag
   contributor to release its projection plan, including when graph declaration or compilation fails:
 
 ```ts
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULocalFrameProjection, type GPULocalFrameProjectionProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export async function withLocalFrameProjection(
@@ -740,7 +825,7 @@ the nearest path and report where they are along it, or place events on paths by
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPULinearReferencing, GPULineLocate, getGPULineLocateParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample2(graph: GPUCommandGraph, inputs: {
@@ -934,7 +1019,7 @@ import {
   type GPULinearNetworkConflationGeometry,
   type GPULinearNetworkConflationOutput
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function addRoadConflation(
   graph: GPUCommandGraph,
@@ -1166,7 +1251,7 @@ pointer jumping (list ranking), so a chain of `n` lines takes `O(log n)` dispatc
 serial steps. Merging with a tolerance is not provided.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSplit, GPULineMerge} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample3(graph: GPUCommandGraph, inputs: {
@@ -1350,7 +1435,7 @@ Set `storage: 'compact'` to require offsets that span all rows.
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPULineSimplification, getGPULineSimplificationParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample4(importanceGraph: GPUCommandGraph, frameGraph: GPUCommandGraph, inputs: {
@@ -1395,7 +1480,13 @@ export function addOperatorsLinesExample4(importanceGraph: GPUCommandGraph, fram
   to the smallest row) and splits there. The row's importance is
   `min(distance, min(importance[a], importance[b]))`, so importance never increases from a split
   to its children. An interval whose largest distance is 0 is resolved at once with importance 0.
-- Rounds are GPU gated. They stop when no row is left (`status.converged = 1`) or after `maximumIterations`. The rounds are unrolled, so the command node count grows with `maximumIterations`: `estimatedCommandNodeCount` (exact for the importance rounds, excluding the `GPUCompaction` nodes of a row selection) is checked at construction against the shared 32,768-node budget (`validateCommandNodeBudget`); the largest accepted `maximumIterations` (1024) needs about five thousand nodes, so the budget is never the limit.
+- Rounds are GPU gated. They stop when no row is left (`status.converged = 1`) or after
+  `maximumIterations`. The graph only unrolls rounds that can be needed for the input row count.
+  Each active line resolves at least one interior row per round. Douglas–Peucker can finish the
+  last `finishSpanLimit` interior rows together. Even an endpoint-only line gets one round to
+  publish diagnostics. Construction checks `estimatedCommandNodeCount` against the shared
+  32,768-node budget. The estimate is exact for the importance rounds and excludes the
+  `GPUCompaction` nodes of a row selection.
   The CPU twin also honors an explicitly supplied iteration limit and reports `converged = 0`
   when work remains, retaining the current importance. Unresolved Visvalingam rows have infinite
   importance; unresolved Douglas-Peucker rows retain their parent split bound. Omitting the CPU
@@ -1551,7 +1642,7 @@ Planar only: `spatialContext` defaults to native planar coordinates and a longit
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUCoverageSimplification, getGPULineSimplificationParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample5(graph: GPUCommandGraph, inputs: {
@@ -1694,7 +1785,7 @@ millisecond steps. Durations and `stopMinimumDuration` use the timestamp unit; s
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrajectoryMetrics, getGPUTrajectoryMetricsParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample6(graph: GPUCommandGraph, inputs: {
@@ -1802,7 +1893,7 @@ Maximum (`GPUTrajectoryPlayhead`): the track count is at most `getGPUTrajectoryP
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrajectoryPlayhead, getGPUTrajectoryPlayheadParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample7(graph: GPUCommandGraph, inputs: {
@@ -1873,7 +1964,7 @@ trajectory similarity, k-means, and fixed-vertex trails.
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUTrajectoryResample} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function declareTrajectoryResample(device: Device) {
@@ -2070,7 +2161,7 @@ with `createGPULocalFrame`.
   candidate scratch or `trackEventCapacity` dropped events.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUZoneEvents} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample9(graph: GPUCommandGraph, inputs: {
@@ -2226,7 +2317,7 @@ Maximum: `columns * rows * bucketCount` of the lattice is at most `getGPUGridInd
   the same window.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrajectoryEncounters} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample10(graph: GPUCommandGraph, inputs: {
@@ -2341,7 +2432,7 @@ input, solver convergence and room for all result rows. Output binding ranges wr
 dispatch must be disjoint after alignment, even when the logical status words are disjoint.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTrajectoryConvoys,
   type GPUTrajectoryEncounterOutput,
@@ -2453,7 +2544,7 @@ comparison use float32 arithmetic. Supply a finite limit for that route.
 The brute-force reference is `modules/analysis/test/oracles/trajectory-closest-approach.py`.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrajectoryClosestApproach} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample11(graph: GPUCommandGraph, inputs: {
@@ -2570,7 +2661,7 @@ longitude difference wrapped to +-180, so tracks may cross the antimeridian. Aga
 expected within 2e-3 relative; the spec covers a mid-latitude, a 66 degree and an antimeridian pair.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrackSimilarity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample12(graph: GPUCommandGraph, inputs: {
@@ -2619,7 +2710,7 @@ the band are never evaluated. Both are verified against `test/oracles/track-simi
 (similaritymeasures, shapely, tslearn), planar and great-circle.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrackSimilarity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample13(graph: GPUCommandGraph, inputs: {

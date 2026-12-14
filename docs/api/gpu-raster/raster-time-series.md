@@ -109,25 +109,13 @@ headroom: the caller must track total submitted slices and reset before exceedin
 Count saturation and this certificate describe this producer, not calibration or climate-run counters.
 Zero declared headroom is accepted only for `reset: true, activeSliceCount: 0`, an empty reset.
 
-The Kepler `runRasterTimeSeries` wrapper accepts rolling `windowLength` from 1 to 128 slices and
-optional `activeSliceCount` from 0 to the allocated `sliceCount`; short chunks preserve
-`cell * sliceCount + slice` pitch and inactive outputs are NaN. Fractional or out-of-range active
-counts reject, and magnitude limits apply to live observations only. Omitted `calibrationSliceCount`
-is `min(12, sliceCount)`, while explicitly oversized counts reject. Its `zeroAtom` boolean controls
-calibration and evaluation together. Wrapper defaults are gamma on and Fisk off. Streaming results expose raw `columns.streamingStatus` and
-decoded `streamingCountStatus`, in cell-major slot order. These certify observation-count saturation
-only, not moment arithmetic. The status read must contain exactly `cellCount * slotCount` words;
-malformed lengths reject the result. Statistics for a slot with count loss are NaN, using the
-submitted slot indices even if caller dates change during readback. Streaming standard deviation
-uses sample normalization (`n - 1`); Fisk APP calibration uses population variance (`n`).
-
 This complete two-cell example retains one immutable encoding plan for writes and readback. Each update
 has one active slice in a physical width of two; values and masks both keep that width. It assumes a
 WebGPU `Device` supplied by the application; all buffers and the graph are created here.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPURasterStreamingAccumulator,
@@ -411,8 +399,7 @@ points inside a gap larger than `maximumGap` get status 2. An exact match to a r
 keeps that observation with status 0 even when an adjacent gap exceeds `maximumGap`.
 For an endpoint-inclusive grid, set optional compile-time `gridEnd` to the final centred coordinate
 from `getGPURasterCentredFractionalYears`. It replaces the final step-derived coordinate, avoiding
-float32 step-rounding overshoot; it must not precede the previous grid point. Kepler supplies the
-final input date this way for its default 24-point grid. Without `gridEnd`, every coordinate remains
+float32 step-rounding overshoot; it must not precede the previous grid point. Without `gridEnd`, every coordinate remains
 `gridStart + point * gridStep`, including the last.
 The source route accepts 2–256 acquisitions per cell (`MAXIMUM_RESAMPLE_SLICE_COUNT`), and the
 output route accepts 1–4096 target points per cell (`MAXIMUM_RESAMPLE_GRID_COUNT`). Fractional-year

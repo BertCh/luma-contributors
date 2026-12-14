@@ -38,7 +38,7 @@ this page says a convention is unverified, it was not checked against the packag
 ## Space-time kernel density: `GPUSpaceTimeKernelDensity`
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUSpaceTimeKernelDensityParameterValues, GPUSpaceTimeKernelDensity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -283,7 +283,7 @@ Parameter-buffer settings packed by `getGPUSpaceTimeKernelDensityParameterValues
 ## Space-time K, pair correlation, local statistics: `GPUSpaceTimeKFunction`
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getGPUSpaceTimeKFunctionParameterValues, GPUSpaceTimeKFunction} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -455,7 +455,7 @@ Parameter-buffer settings packed by `getGPUSpaceTimeKFunctionParameterValues`:
 ## Diggle test of space-time interaction: `GPUSpaceTimeDiggleTest`
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUSpaceTimeDiggleTest} from '@luma-contributors/analysis/dataframe-analysis';
 
 declare const graph: GPUCommandGraph;

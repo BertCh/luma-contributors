@@ -49,7 +49,7 @@ begin at the end of their graph buffer.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUCertifiedDecision,
   GPUParameterBuffer,

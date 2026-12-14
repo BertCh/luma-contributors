@@ -6,7 +6,7 @@ and returns class coverage, planar class area, composition and majority/minority
 It does not count intersected cells or apply observation weights.
 
 ```typescript
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterFractionalCategoricalStatisticsProps} from '@luma-contributors/analysis/raster-analysis';
 import {GPURasterFractionalCategoricalStatistics} from '@luma-contributors/analysis/raster-analysis';

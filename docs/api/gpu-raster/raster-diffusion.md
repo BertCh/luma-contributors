@@ -76,7 +76,7 @@ requires eight storage-buffer bindings per shader stage. Explicit FTCS requires 
 eight when the state has a validity view and both optional bands are present.
 
 The optional `diffusivity` and `source` texture views can come from the ESM or CommonJS entry
-of `@luma.gl/graph/gpu-core`. They must match the raster extent and band format, have sampled
+of `@luma.gl/graph/api`. They must match the raster extent and band format, have sampled
 usage and belong to the graph receiving the contributor.
 
 ### Status and mass balance

@@ -49,7 +49,7 @@ output`), so a typo never falls back to `'left'`. For the value `1` on breaks `[
 (one inner edge, `1`), `'left'` gives class `1` and `'right'` gives class `0`:
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUClassAssignment,
   type GPUClassAssignmentProps
@@ -139,7 +139,7 @@ Deviations: sums run in float32 and in sorted order rather than index order, non
 at least one row is required.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUClassificationFit} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const graph: GPUCommandGraph;
 declare const values: GraphDataView<'float32'>;
@@ -238,7 +238,7 @@ Markov transition counts between classes of consecutive periods (giddy `Markov`)
   omitted; it visits only the bounded state system rather than rescanning conditions per matrix cell.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUClassAssignment, GPUTransitionMatrix} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const graph: GPUCommandGraph;
 declare const values: GraphDataView<'float32'>;

@@ -77,7 +77,7 @@ is ignored. A genuinely foreign raster input still fails graph ownership validat
 stages before exposure statistics in `addExposureByZoneRecipe`).
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {addRasterZonalDistributionRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -103,11 +103,6 @@ const distributions = addRasterZonalDistributionRecipe(graph, {
 ```
 
 ## Network disruption
-
-Kepler curated publication requires exactly one `baseline-routing` and `scenario-routing`
-`converged=1` certificate and one `baseline-accessibility` and `scenario-accessibility`
-`complete=1` certificate before publishing network comparisons; any additional supplied
-certificate loss also blocks publication.
 
 `addNetworkDisruptionRecipe` accepts a cost-matrix `search`, explicit `rowCount`, opportunity
 weights, accessibility parameters, and an optional edge mask or replacement edge costs. Zero mask
@@ -211,9 +206,6 @@ distribution recipe for travel-cost quantiles, with unreachable demand counted s
 
 ## Retaining raster and drainage terminals
 
-Kepler drainage publication uses `unresolvedCount` for downstream-distance and stream-network.
-Missing unresolved evidence stays missing.
-
 The following terminals default to graph-owned transient views. These workflows currently require
 explicit copies for retained/readback results; supplying an undeclared destination property does
 not create a writer. Add copies for each required leaf **before compiling**, into caller-owned
@@ -237,11 +229,6 @@ also available in `intermediates.flowStatus`. See each workflow below for numeri
 
 ## Exposure by administrative area
 
-Kepler zonal exposure withholds statistics for certificate loss or capacity overflow. Summary
-`overflow` and `candidateOverflow` report their named flags; `complete` describes the result,
-and `recipe-incomplete` reports failed certificates separately from `recipe-overflow`. Omitted
-optional certificates remain supported.
-
 `addExposureByZoneRecipe` accepts aligned hazard/population buffer bands, a common grid, whole-cell
 zone IDs and a live one-row threshold. Values at or above the threshold are exposed. For
 `weightMeaning: 'count'`, population is an extensive cell count. For `'density'`, `cellAreas` is
@@ -259,7 +246,7 @@ Pass the rasterizer's live loss word with its zone raster. For caller-imported v
 graph (the rasterizer writes both `zoneIds` and `zoneRasterizerOverflow` before this recipe):
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {addExposureByZoneRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -283,9 +270,6 @@ requires rebuilding that producer and rebinding affected consumers.
 
 ## Regional raster change
 
-Kepler curated regional raster-change publication treats `complete=1` as success and
-`complete=0` as loss; informational counts do not enter its loss gate.
-
 `addRegionalRasterChangeRecipe` accepts an aligned, calibrated, cell-major single-band slice stack,
 explicit `GPUChangeDetection` comparison parameters, zone IDs, per-cell areas and a live absolute
 change threshold. Encode missing samples as NaN and use the optional cell mask. The comparison is
@@ -301,7 +285,7 @@ summaries do not claim significance of a regional mean.
 As with exposure, pass zone rasterization loss, rather than only its zone IDs:
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {addRegionalRasterChangeRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;

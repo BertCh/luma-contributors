@@ -58,7 +58,7 @@ function, which runs only after compilation, encoding and submission.
 ```ts
 import {Buffer, type Device, luma} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
 
 function createFirstRunContext(device: Device, graph: GPUCommandGraph, buffers: Buffer[]) {
@@ -137,9 +137,12 @@ suballocation supplies its own offset, for example
 A zero count returns an empty array without a buffer read.
 `readAsync()` waits for submitted results. For strided or chunked `GPUVector` inputs use
 [`makeCPUVectorFromGPUVector`](https://luma.gl/docs/api-reference/graph/gpu-data) from
-`@luma.gl/graph/gpu-data`, which carries the vector layout through transfer.
+`@luma.gl/graph/api`, which carries the vector layout through transfer.
 
 ### Using a Deck-owned device
+
+To draw results directly, see [great-circle pairs in a deck.gl layer](./gpu-spatial-analysis/operators-lines.md#great-circle-pairs-in-a-deckgl-layer).
+The graph writes positions and radii into GPU vectors that a stock `ScatterplotLayer` can borrow.
 
 Use Deck's public `onDeviceInitialized(device)` callback to borrow its device. Configure
 WebGPU explicitly because these contributors require it. Paste this block after the shared
@@ -468,7 +471,7 @@ export async function roundTripPrototypeField(device: Device) {
 ### Single numeric vectors
 
 For a single numeric `GPUVector`, use `makeCPUVectorFromGPUVector` from
-`@luma.gl/graph/gpu-data`, then `makeArrowVectorFromCPUVector` from `@luma.gl/graph/arrow`.
+`@luma.gl/graph/api`, then `makeArrowVectorFromCPUVector` from `@luma.gl/graph/arrow`.
 These public transfers honor vector chunking and strides. Preserve the vector's validity metadata;
 external analytical table validity maps are not implicitly attached to a bare numeric vector.
 

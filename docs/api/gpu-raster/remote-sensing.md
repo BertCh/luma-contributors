@@ -280,7 +280,7 @@ The processing baseline alone cannot tell whether a provider has already applied
 [Copernicus Sentinel-2 L2A product guidance](https://sentiwiki.copernicus.eu/web/s2-products)
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterBandCalibration,
   type GPURasterBandCalibrationProps
@@ -790,7 +790,7 @@ period-major. `GPURasterTemporal` expects `[cell0 date0, cell0 date1, cell1 date
 Transpose both the values and their per-observation validity before reducing:
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterNDVI, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {GPUCubeLayoutTranspose} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPURasterTemporal} from '@luma-contributors/analysis/raster-analysis';
@@ -1773,7 +1773,7 @@ for the band. Use zero offset for older unshifted DN. Honor the stored encoding 
 provider has already changed the coefficients. [Sentinel-2 products](https://sentiwiki.copernicus.eu/web/s2-products)
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterBandCalibration,
   GPURasterDarkObjectCorrection,

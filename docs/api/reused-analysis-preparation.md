@@ -175,7 +175,7 @@ alone cannot distinguish the two zero pairs. Use `validateOrder: true` with an
 `output.orderViolations` word during development to check order; also establish validity separately.
 
 ```ts
-import type {GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphVectorView as GraphVectorView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const timestamps: GraphVectorView<'uint32x2'>; // uploaded [null, 0n, 10n], one chunk
@@ -199,7 +199,7 @@ const originalRow = sourceRowOffset + sliceLocalRow; // original row 1
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUParameterBuffer,
   readPackedBuffer,
@@ -333,47 +333,6 @@ For a nonempty chunk with a validity bitmap, the Arrow bit offset plus row count
 limit. Preparation rejects `MONTH_DAY_NANO` because Arrow JS 17 lacks the required decoding and
 uses a three-word slice stride for its four-word layout. General nested types and binary
 interpretation remain open.
-
-#### Kepler residency
-
-Set `normalization.extendedTemporalTypes: true` on `KeplerComputeSession.importArrowDataset`
-or `KeplerArrowStreamPublisher` from `@luma-contributors/kepler`. Read
-`snapshot.value.timeSpanColumns[name]` for the dataset-owned GPU `values` and `validity`
-vectors and their prepared `metadata`. The map is read-only. The vectors use the formats
-above, with one `uint32` validity word per row. The CPU words remain in
-`snapshot.value.prepared.timeSpanColumns`. Use `prepared.sourceBatches` for batch row counts
-and source offsets, including physical zero-row batches.
-
-Keep a dataset lease while using the vectors and pass the caller's submission fence to
-`lease.release(completion)`. Stream revisions share the earlier buffers in their original
-batch order. Import accounts for each retained CPU backing allocation once per dataset.
-Stream admission counts a shared CPU backing allocation once across queued admissions,
-published batches and leased revisions. The stream queue byte limit counts each batch's
-source backing capacity separately. Timestamp and span uploads account for the bytes in
-each values and validity buffer, including an eight-byte backing allocation per empty
-chunk buffer. Each buffer must fit the device's storage binding and buffer size limits.
-
-`adoptArrowDataset` accepts a retained Arrow table whose span fields match the prepared
-layouts, units and source batch boundaries. It wraps the caller's batch-aligned scalar
-outputs and uploads the prepared spans separately. Include the actual scalar buffer
-sizes and span uploads in the GPU reservation. Imported and adopted Arrow tables and
-completed Arrow streams can restore spans on a replacement device from the retained
-prepared words.
-
-`adoptResidentDataset` accepts a prepared `timeSpanColumns` map, with names distinct from
-scalar and timestamp columns and one values chunk and one validity chunk per scalar
-batch. Budget for the scalar buffers, timestamp uploads and span uploads in the GPU
-reservation. The CPU reservation covers the row cache and counts backing allocations
-shared by timestamps and spans once. The lazy Arrow view exposes the scalar schema.
-Lazy resident datasets require re-creation after device loss. Both adoption methods
-return `null` before staging uploads when the request is already aborted.
-
-The session exposes spans alongside `columns` and `timeColumns`. Scalar exploration and
-timestamp filtering do not consume spans. In the Kepler Compute example, GPU SQL refuses
-span references and wildcard projections that would include a span. Explicit projections
-of supported scalar fields remain available. DuckDB refuses registration of lazy relations
-whose Arrow schema omits retained spans before paging rows or transferring the relation.
-Exact span materialization for lazy DuckDB relations remains open.
 
 ### `prepareGeometryInput`
 

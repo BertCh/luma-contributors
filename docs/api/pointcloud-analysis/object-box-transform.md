@@ -74,7 +74,7 @@ import {
   type GPUObjectBoxTransformOutput,
   type GPUObjectRelationsProps
 } from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const mergeOutput: GPUObjectBoxTransformOutput &

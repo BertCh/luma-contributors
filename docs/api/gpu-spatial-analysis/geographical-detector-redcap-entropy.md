@@ -85,10 +85,7 @@ For consumers that can display a summary without inference, `readGeographicalDet
 returns `{pValue, unavailableReason}`. A supported result has a numeric `pValue` and null reason;
 an undefined statistic, unsupported range or numerical convergence failure has null `pValue` and
 an explanatory reason. Unrelated read errors still throw. The strict helper above keeps its
-throwing contract. Kepler preserves all summary rows, publishes null in the `pValue` row,
-sets `summary.pValueStatus = 'unavailable'` and reports a
-`geographical-detector-p-value-unavailable` warning with the reason. Supported probabilities have
-`pValueStatus = 'available'`. The website readout likewise retains q and F and labels an
+throwing contract. The website readout retains q and F and labels an
 unavailable probability with its reason. For example, strata `[A,B,B,B]` with responses
 `[1000,1001,1002,1003]` retain `q = 0.6` and `F = 3` even though their non-centrality exceeds 10000.
 

@@ -51,7 +51,7 @@ square column has 5,792 nodes. Keep adjacency in a separate buffer from all thre
 disjoint aligned ranges for the output bindings.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUNetworkNeighborhood,
   GPUNetworkReachability,
@@ -147,7 +147,7 @@ Inspect the adapter status for the cause of any loss. Use a reversed topology to
 upstream.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUNetworkReachability,
   GPURiverReaches,
@@ -640,7 +640,7 @@ Network analysis over the same directed CSR road network as `GPUNetworkReachabil
 ```ts
 import {GPUNetworkReachability, GPUNetworkPathExtraction}
   from '@luma-contributors/analysis/gpu-network';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // All views are imported once into this graph. Paths and edge paths have distinct compact status.
 declare const search: ConstructorParameters<typeof GPUNetworkReachability>[0];
@@ -1349,7 +1349,7 @@ Summarizes a network `topology` (weights and `nodePositions` optional) by a node
 ```ts
 import {GPUNetworkCoarsening, decodeGPUNetworkCoarseningSummaryFromBytes}
   from '@luma-contributors/analysis/gpu-network';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // Ordinary topology/labels and named caller-owned group outputs, already imported into graph.
 declare const inputs: Omit<ConstructorParameters<typeof GPUNetworkCoarsening>[0], 'labelsComplete'>;
@@ -1585,7 +1585,7 @@ views and iteration budgets stay fixed.
 
 ```ts
 import {GPUGraphCoarsening, type GPUGraphCoarseningProps} from '@luma-contributors/analysis/gpu-network';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const topology: GPUGraphCoarseningProps['topology'];
@@ -1687,7 +1687,7 @@ The GPU route uses published luma.gl adaptive sparse matrix-vector multiplicatio
 neighbor means and the analysis package's shared neural matrix multiplication for the dense maps.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUGraphNeuralOperator,
   type GPUGraphNeuralOperatorProps
@@ -1888,7 +1888,7 @@ routing convergence (see noding below); a search fixpoint alone does not certify
 import {GPUNetworkSnapping, GPUNetworkCostMatrix, GPUNetworkAccessibility, getGPUNetworkAccessibilityParameterValues}
   from '@luma-contributors/analysis/gpu-network';
 import {GPUParameterBuffer, type GPUNetworkTopology} from '@luma-contributors/analysis/analysis-core';
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Two graphs on the same device/queue. Inputs are ordinary CSR: all declared rows are real vertices.
 // Upload prepareNetwork.forward and prepareNetwork.reverse independently into buildGraph.
@@ -2032,7 +2032,7 @@ import {GPUNetworkCostMatrix, addNetworkCatchmentAdapter,
   getGPUNetworkAccessibilityParameterValues} from '@luma-contributors/analysis/gpu-network';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const device: Device;
 declare const graph: GPUCommandGraph; // all imports and outputs below belong to this graph
@@ -2535,7 +2535,7 @@ import {GPUNetworkCostWeights, getGPUNetworkCostWeightsParameterValues}
   from '@luma-contributors/analysis/gpu-network';
 import {GPUCatchmentAccessibility} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // ALL views below belong to this one scoring graph. Import the retained matrix and evidence here.
 declare const matrixCosts: GraphDataView<'float32'>;
@@ -3450,7 +3450,7 @@ remain per-frame inputs. Status words must occupy distinct storage even on class
 ```ts
 import {GPUNetworkCostTable, GPUMapMatching} from '@luma-contributors/analysis/gpu-network';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Build and replay are separate graphs. Import the SAME retained table allocations once per graph.
 declare const tableGraph: GPUCommandGraph;
@@ -3947,7 +3947,7 @@ compare-exchange addition and serializes when rows share a pair (1M rows on one 
 
 ```ts
 import {GPUFlowAggregation} from '@luma-contributors/analysis/gpu-network';
-import type {GraphDataView} from '@luma.gl/graph';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // inputs binds origins/destinations, optional weights/timeWindow and all compact/zone outputs.
 declare const inputs: ConstructorParameters<typeof GPUFlowAggregation>[0];

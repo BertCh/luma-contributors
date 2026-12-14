@@ -7,7 +7,7 @@ description: Datum-grid transforms, point buffers and spatial-context helpers la
 
 `@luma-contributors/analysis/geospatial-analysis` adds geospatial contributors that luma.gl does not
 provide. Projection, distance, point-in-polygon, nearest-feature, grid-index and spatial-query
-kernels are owned by luma.gl: see [`@luma.gl/graph/geospatial`](https://luma.gl/docs/api-reference/experimental/geospatial)
+kernels are owned by luma.gl: see [`@luma.gl/graph/gpu-geospatial`](https://luma.gl/docs/api-reference/experimental/geospatial)
 and [`@luma.gl/graph/gpu-project`](https://luma.gl/docs/api-reference/experimental/gpu-project).
 
 | Export | Use it for |
@@ -64,7 +64,7 @@ contain two components. Samples and masks are borrowed packed GPU views, decoded
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {readPackedBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUDatumGridTransform,
@@ -258,7 +258,7 @@ construction. Keep the upload and the output storage alive through submission.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGPUParquetEncodedPageBatchInputBuffer,
   planGPUParquetEncodedPageBatch,
@@ -405,6 +405,33 @@ geometry and scalar status before publishing. GPU coordinates keep source axis o
 float32. Add `rowOffset` to each group-local source row for file lineage. When concatenating
 geometry offsets, add the preceding groups' live count at the corresponding offset depth.
 
+### Selective reads and decoder reuse
+
+Use `scanGeoParquetRowGroups(source, {rowGroups: [2, 7], scalarColumns: ['population']})`
+to read complete physical groups on demand from an open loaders.gl source. Iterate with
+`for await` and close the caller-owned source in `finally`. The indices must be strictly
+increasing. An empty list reads no data pages. Omit the list to stream all groups.
+The reader checks the footer and preserves each group's absolute `rowOffset`, including
+gaps. It budgets page backing buffers and the aligned plan per group with
+`maximumGroupBytes` (default and maximum 256 MiB). Release each group's resources before
+advancing to bound memory. The caller must also budget loader I/O, GPU storage and any
+groups held concurrently. A later failure can follow earlier successful yields. Use
+`frameGeoParquetFile` for complete preflight before publishing anything.
+
+A group selected by statistics can still contain nonmatching features. Apply the exact
+row predicate downstream. The encoded reader refuses unresolved filters. The separate
+`PartitionedTableScan` route delegates row filtering to the source before uploading Arrow.
+
+To reuse a compiled decode, construct a luma.gl `GPUParquetEncodedPageBatchStream` with
+the group's `pageBatch` as its template. Inside `configureGraph({graph, batch})`, pass
+`decodedBatch: batch`, `inputBuffer: batch.inputBuffer` and that same template to
+`GPUGeoParquetTable`. Allocate separate output views per slot. This consumes the decoder's
+views directly. Only reuse a slot for compatible physical layouts, row counts, geometry
+metadata, offset-index flags and capacities. Keep the ticket until all consumers of its
+outputs finish. Use a separate stream or a one-shot decode for a different layout.
+
+### File schema
+
 The file route checks the footer before reading data pages. It accepts top-level scalar
 columns with bare or explicitly signed INT32 or unannotated FLOAT. It refuses unsigned INT32,
 decimal, dates, and other logical interpretations of those physical types. The existing
@@ -430,44 +457,6 @@ or slots, and 64 MiB each of upload and decoded value bytes, plus graph and devi
 On framing refusal it gives `uploadFallback` the original file and the reason. Keep the original
 bytes stable through the call. Cancellation and GPU callback failures propagate to the caller.
 The caller owns the resources it allocates and can supply a whole-file fallback decoder.
-
-Kepler's local and URL upload paths use this route for eligible declared WKB XY Point geometry
-roles. The GPU route checks geometry and selected scalar status in every group, then reads back
-the scalars for the existing Arrow publisher. Framing refusal uses the whole-file loaders.gl CPU
-decoder. A failed GPU certificate withholds publication. Both routes retain binary64 WKB-derived
-map coordinates across scalar selections. With an omitted CRS, the map uses OGC:CRS84. Recognized
-OGC:CRS84 and EPSG:4326 declarations use source XY as longitude and latitude. EPSG:3857 WKB is
-converted to longitude and latitude in binary64. The derived map field carries OGC:CRS84, and the
-original WKB and footer preserve the source CRS and epoch. Unknown or unsupported CRS keeps the
-source table and withholds the associated geometry role.
-
-### Kepler CSV and GeoParquet import
-
-Full-file CSV previews, resumed CSV records and the demo probe use `CSVLoader` from
-`@loaders.gl/tables/csv/bundled` in array-row mode with text cells. When the caller leaves the
-delimiter unset, the first-line policy tries comma, semicolon, tab and pipe in that tie order.
-The demo probe supplies a comma explicitly. The row helper accepts headerless input. The source
-workspace treats its first record as the header, gives duplicate and unnamed columns unique
-names, and keeps original cell text for role selection. It infers Bool, Int32, Float64 or Utf8.
-Empty and missing cells become null.
-
-Quoted line breaks stay in cell values. On resume, the CSV framer carries partial records across
-network chunks and emits fixed-size row chunks for deduplication on restart. The framer preserves
-whether the last record had a terminator. Its offsets assume valid UTF-8 and include consumed BOM
-bytes and both bytes of CRLF. HTTP Range resume uses a separate raw byte counter. CSV rows are
-held in memory until table construction, and Parquet downloads are buffered before decoding.
-The remote input cap defaults to 128 MiB.
-
-`ParquetLoader` from `@loaders.gl/tables/parquet/bundled` produces Arrow tables with binary values
-retained for both previews and the whole-file CPU fallback. Codec and logical-type coverage
-follow the installed reader. The adapter restores compatible top-level temporal hints that can
-reuse the decoded value buffers. Durations publish in seconds. Ordinary Int64 and Uint64 columns
-publish as exact decimal text while the original values remain in the source table. Compatible
-native GeoArrow hints restore interleaved XY or XYZ coordinates after checking each live tuple's
-width and validity. A conflicting batch leaves the field in its physical Arrow List layout.
-The file's `geo` metadata supplies map roles and coordinate reference information. The example's
-`decodeParquetToArrowTable(bytes, footerGeo?, signal?)` preserves the caller's abort reason when
-the signal aborts during decode.
 
 ## GeoArrow geometry ports
 
@@ -591,7 +580,7 @@ result uses its own submitted buffer mapping and feature-aligned status.
 
 ```ts
 import type * as arrow from 'apache-arrow';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   materializeGPUGeoArrowGeometryPort,
   prepareGeoArrowGeometryPort,
@@ -698,7 +687,7 @@ Arrow 21.2.0 or later and share the Arrow instance between the loader and the up
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {ParquetDatasetSource, type ParquetDatasetFile} from '@loaders.gl/tables/parquet/bundled';
 import {PartitionedTableScan} from '@luma-contributors/analysis/geospatial-analysis';
 
@@ -732,9 +721,19 @@ try {
 | --- | --- |
 | `source` | Caller-owned `ParquetDatasetSource` or compatible ordered scan. Each nonempty batch must carry loaders.gl file and row provenance. The caller closes the source. |
 | `columns` | One to 64 top-level Arrow Float32, Int32 or Uint32 columns, or two- to four-component fixed-size lists of those scalar types. Match scalar types with `float32`, `sint32` or `uint32` and lists with the corresponding vector format. |
-| `query` | Optional `bbox`, `partitions`, `geometryColumn`, `predicate`, `batchSize`, `fileConcurrency` and `signal`. The default batch size is 65,536 rows. |
+| `query` | Optional `bbox`, `partitions`, `geometryColumn`, `predicate`, `limit`, `batchSize`, `fileConcurrency` and `signal`. The default batch size is 65,536 rows. |
 | `maximumResidentBytes` | Combined value, validity and source-row buffer payload budget. Defaults to 256 MiB. Loader decode storage and graph scratch have their own limits. |
 | `maximumChunks` | Maximum number of nonempty batches, from 1 to 32,768. Defaults to 32,768. |
+
+The optional `query.limit` bounds filtered rows across files in provider order.
+It applies before any later GPU SQL predicates. Use it for a bounded input prefix.
+The resident byte and chunk budgets remain hard failure limits.
+
+`uploaded.dataFrame` borrows the same GPU value chunks and validity vectors. Register it
+with `new GPUSQLContext({active: uploaded.dataFrame})` from `@luma.gl/graph/gpu-sql`.
+The batch source offsets refer to scan order. Keep `uploaded` alive through every dependent
+submission and call `uploaded.destroy()` once finished. An empty scan preserves the schema
+and has no physical batches. Handle it before creating a nonempty selection session.
 
 The adapter delegates filtering to the source. Missing descriptor bounding boxes or partition
 keys keep a file eligible. Explicit null partition values are compared with the accepted values.
@@ -817,7 +816,7 @@ metadata, source rows, reusable placements and materials remain with the caller.
 ```ts
 import type {GLTFWithBuffers} from '@loaders.gl/scene/gltf';
 import {convertGLTFToMeshArrow} from '@loaders.gl/scene/gltf/mesh-arrow';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUIndexedMeshPort} from '@luma-contributors/analysis/analysis-core';
 import {
   MeshArrowIngress,
@@ -853,7 +852,7 @@ rings. The contributor exposes a frozen `props` snapshot for ring resolution, sp
 view bindings. The radius can be updated by writing to the borrowed `parameters` view's buffer.
 
 ```ts
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 import {GPUParameterBuffer, type GPUSpatialContext} from '@luma-contributors/analysis/analysis-core';
 import {
@@ -912,7 +911,8 @@ Import from `@luma-contributors/analysis/geospatial-analysis`: `GPUPointBuffer`.
 `getGeographicViewportBounds(positionBatches, positionSize: 2 | 3)` returns
 `[west, south, east, north] | null`, in degrees. Size 2 reads every XY pair; size 3 reads every
 XYZ triple and ignores Z. Each batch length must be a multiple of the declared size. Empty
-input returns `null`. XY must be finite and longitudes canonical in [-180, 180].
+input returns `null`. XY must be finite, with longitude in [-180, 180] and latitude in [-90, 90].
+The function rejects out-of-range coordinates before clipping the padded bounds to the globe.
 
 ```ts
 import {getGeographicViewportBounds} from '@luma-contributors/analysis/geospatial-analysis';

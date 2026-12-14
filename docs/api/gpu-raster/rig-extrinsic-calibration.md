@@ -31,7 +31,7 @@ LightGlue already writes larger match arrays, bind the first 256 slots through n
 subviews and pass its original scalar status views.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {
   GPUImageFeatureMatchLightGlueOutput,
   GPURigExtrinsicMatchObservation

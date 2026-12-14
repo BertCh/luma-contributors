@@ -44,7 +44,7 @@ On GPU, squared initialSpatialStandardDeviation must be finite normal float32 an
 The CPU reference retains its wider variance domain.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUSpaceTimeHawkes, getGPUSpaceTimeHawkesParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -111,8 +111,7 @@ Outputs and status:
 
 The background compensator multiplies bounded mantissas and combines exponents before rescaling,
 so a finite three-factor result survives intermediate overflow from changing area or time units.
-The Kepler fit summary pairs estimates with `fittedLogLikelihood`; the optional entering-iterate
-`logLikelihood` remains a separate contributor diagnostic.
+
 
 GPU limits (named constants, checked with named messages): `maximumIterations` from 1 to `GPU_SPACE_TIME_HAWKES_MAXIMUM_ITERATIONS` (1000), default `GPU_SPACE_TIME_HAWKES_DEFAULT_MAXIMUM_ITERATIONS` (100); `maximumParents` per event from 1 to `GPU_SPACE_TIME_HAWKES_MAXIMUM_PARENTS` (4096), default `GPU_SPACE_TIME_HAWKES_DEFAULT_MAXIMUM_PARENTS` (256). Total events range from 2 to 2^24, the exact float32 integer range of the counts, and at most 8,388,608 for the 16-byte event table in a default 128 MiB binding. `estimatedCommandNodeCount` is an upper bound of the command nodes: six fixed nodes, an allowance of 64 for the published sort, and at most 32 nodes per iteration, plus two for fitted-likelihood publication and one when the resolved budget output is bound.
 

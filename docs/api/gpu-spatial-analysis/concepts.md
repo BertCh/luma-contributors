@@ -367,7 +367,7 @@ Use `graph.add(producer)` to declare and add a contributor in one call. For insp
 once and add the returned nodes:
 
 ```ts
-import type {GPUCommandGraph, GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode, GPUCommandGraphNodeProducer as GPUCommandNodeProducer} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph<void>;
 declare const producer: GPUCommandNodeProducer<void>;
@@ -396,7 +396,7 @@ destroy the old one. If a later request arrives before the compile finishes, des
 result instead of swapping it in.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 type Options = {gridSize: [number, number]};
 // The application builder retains every contributor needing destroy(). Its destroy method
@@ -477,7 +477,7 @@ feature row or its geometry. Changing view lengths requires a new handle and gra
 invalidation alone does not resize them.
 
 ```ts
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialJoinPrepared, type GPUSpatialJoinPreparedProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 type Frame = {geometryChanged: boolean};

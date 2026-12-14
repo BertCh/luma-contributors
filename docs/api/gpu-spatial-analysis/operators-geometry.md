@@ -475,7 +475,7 @@ preflight existing views before registering stages. Their public signatures are:
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {
   GPUPolygonOverlayPlanningProps,
   GPUPolygonOverlayProps,
@@ -491,7 +491,7 @@ declare function preflightGPUPolygonOverlay<Parameters>(
 
 Import both functions and their overlay types from
 `@luma-contributors/analysis/gpu-spatial-analysis`; `Device` is from `@luma.gl/core` and
-`GPUCommandGraph` from `@luma.gl/graph/gpu-core`. The planner needs only the device and dimensions:
+`GPUCommandGraph` from `@luma.gl/graph/api`. The planner needs only the device and dimensions:
 `left: {vertexCount, ringCount}`, optional `right` with the same fields,
 `output: {vertexCapacity, ringCapacity, boundaryCapacity}`, `capacity: {intersections, nodedSegments}`,
 `operation` and `vertexTolerance`, plus optional `id`, `fillRule`, `leafCapacity`, `spatialContext`
@@ -579,7 +579,7 @@ can change between submissions. View shapes, capacities, operation and tolerance
 construction.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPolygonOverlayWithMembership,
   type GPUPolygonOverlayWithMembershipProps
@@ -869,7 +869,17 @@ order). The origin is a point, or `'center'` or `'centroid'` computed per featur
 differs only for skew about the center. Agreement was within 0.03 at coordinates near 1e5 (f32 spacing
 0.0078).
 
-`getGPUAffineTransformParameterValues` composes the matrix in float64. It throws before writing to the destination array if any matrix, translation or origin word would become nonfinite in float32.
+For `geometryType: 'points'`, omitting `featureOffsets` assigns one feature to each point. Supply six
+matrix words per point in global row order, including across chunk boundaries. With a shared
+matrix and `origins: ['center']`, selecting `origin: 'center'` leaves only the translation for each
+singleton point. Both layouts support packed and chunked positions. Computing the center of a
+multipoint feature requires packed positions and `featureOffsets`.
+
+`getGPUAffineTransformParameterValues` accepts a coordinate pair, `'center'` or `'centroid'` as the
+origin and composes the matrix in float64. It throws before writing to the destination array if any matrix, translation or origin word would become nonfinite in float32.
+
+Keep `output.positions` and `output.reversedRings` disjoint and separate from the original geometry
+buffers, including the feature offsets passed on to the next operation.
 
 `GPUGeometryOrientation` is `shapely.reverse` (`mode: 'reverse'`, polygons or lines) or `orient_polygons`
 (`mode: 'orient-polygons'`, which needs the four-level polygon layout and a per-frame `exteriorClockwise`
@@ -1643,7 +1653,7 @@ import {
   MESH_DIFFERENTIAL_PARAMETER_LENGTH,
   type GPUMeshDifferentialOperatorsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function addMeshDistances(
   graph: GPUCommandGraph,
@@ -3141,7 +3151,7 @@ checks 150 paths against 40 polygons against a float64 oracle at 5e-4 relative w
 lengths against a haversine oracle. No QGIS pin.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPULineLengthPerPolygon,
   type GPULineLengthPerPolygonProps
@@ -3591,7 +3601,7 @@ The contributor-specific output type omits these three fields as well as rejecti
 
 ```ts
 import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPURectangleClip,
   getGPURectangleClipParameterValues,
@@ -3831,7 +3841,7 @@ can be unresolved. A positive-sigma polygon row is unresolved if
 shared local origin can restore draw resolution.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUProbabilisticGeometry,
   type GPUProbabilisticGeometryOutput
@@ -4396,7 +4406,7 @@ share one ring capacity and each status view is exactly one uint32 row. Optional
 materialized `features` sidecar for group-wide lineage.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTileFeatureMerge,
   materializeTileFeatureMerge,

@@ -8,6 +8,11 @@ See also the [global coordinate guide](global-coordinates.md).
 
 One invocation measures each packed float32 longitude/latitude pair. Context, output
 columns and `maximumIterations` are compile-time; input coordinates are per-frame.
+Both geodesic contributors capture the context, output views and status destinations when you
+construct them. To change the data, update the buffers. To change the bindings, construct a new
+contributor. The named GPU and CPU pair operations check the model, iteration budget and requested
+columns at construction. Only the ellipsoidal model supports `output.status.converged`.
+
 Requesting every optional column uses two bounded dispatches, keeping each within
 WebGPU's portable eight-storage-binding budget without readback or scratch.
 Construction rejects overlapping output byte ranges across the entire output set,

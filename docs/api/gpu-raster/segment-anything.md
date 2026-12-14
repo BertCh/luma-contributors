@@ -304,14 +304,14 @@ initialization before reading history again.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph} from '@luma.gl/graph/api';
+import type {GPUVector} from '@luma.gl/graph/api';
 import {GPUVideoSegmentAnythingOperation} from '@luma-contributors/analysis/raster-analysis';
 
 async function resetEfficientTAM(device: Device, stateVector: GPUVector<'uint32'>) {
   const memoryState = 'efficienttam-memory-state';
   const graph = new GPUGraph();
-  graph.addState(memoryState, gpuGraph.vector('uint32', {length: 3}));
+  graph.addState(memoryState, {type: 'vector', format: 'uint32', length: 3});
   graph.add(new GPUVideoSegmentAnythingOperation({stage: 'reset', memoryState}));
   const compiled = graph.compile(device);
   try {

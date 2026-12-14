@@ -42,7 +42,7 @@ separate operation form or CPU twin.
 | `hausdorff` (existing) | symmetric Hausdorff | Shapely/GEOS, the one `movingpandas.Trajectory.hausdorff_distance` calls |
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTrackSimilarity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addTrackSimilarityMeasuresExample0(graph: GPUCommandGraph, inputs: {

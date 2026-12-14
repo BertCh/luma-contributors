@@ -125,6 +125,14 @@ automatic progressive capture. Taps end compute-pass coalescing, so record their
 
 `submitGPUCommandGraphWithTimings` in `computation-record/submit-timed-command-graph.ts` uses the public command-encoder `timeProfilingQuerySet` when `timestamp-query` is available. Its `readTimings()` frees the query set and returns the published report, or `undefined` without timestamps. Timestamped compute nodes occupy separate passes, which is also an observer effect.
 
+For nodes that require a frame, pass `{checked: true}` as the fourth argument and await the
+submission. The recorder uses an exclusive `GPUGraphFrame` and publishes frame history after
+queue validation. Ordinary command graphs retain synchronous submission by default. Both paths
+skip profiling if more than 2,048 compute and render nodes could consume timestamp pairs.
+See [timing and submission](../docs/api/computation-record.md#sidecars-and-observer-effects).
+Checked output descriptors belong at `GPUGraph.compile` in the caller. The recorder receives
+an already compiled command graph, whose timing report cannot establish output validity.
+
 `createGPUComputationMetrics` in `computation-record/computation-metrics.ts` accepts published
 millisecond endpoints and independently measured durations. Its optional
 `GPUComputationNodeMetrics.gpuTimeMs` preserves finite, nonnegative `gpuTimeMilliseconds` in

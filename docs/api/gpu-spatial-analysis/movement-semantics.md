@@ -23,7 +23,7 @@ The contributors compose, each reading the columns the previous one writes:
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {getGPUTrajectoryStaypointsParameterValues, GPUTrajectoryStaypoints} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addMovementSemanticsExample0(graph: GPUCommandGraph, inputs: {
@@ -238,8 +238,7 @@ supplied flag is nonzero, modal split suppresses every aggregate to NaN and ever
 `0xffffffff`; tracking quality suppresses every track's value to NaN. The flags describe whole-table
 loss, so these consumers cannot identify unaffected tracks. Omitting both flags asserts that the
 input table is complete. Complete empty tracks still produce zero. Website views hide incomplete
-modal bars/classes and label tracking quality unavailable; Kepler exports unavailable numeric values
-as null. Never interpret NaN or the missing-mode sentinel as a count or a speed class.
+modal bars/classes and label tracking quality unavailable. Never interpret NaN or the missing-mode sentinel as a count or a speed class.
 
 The thinning and staypoint CPU twins honor an explicit `maximumSearchRows`, including the GPU's
 anchor jumps/window splits and candidate-overflow flag. Omitted CPU search budgets remain uncapped.
@@ -298,7 +297,7 @@ staypoint loss (`overflow` or `candidateOverflow`), entropy sequence loss, and s
 requested. Suppression remains observable when that optional status destination is omitted.
 The CPU function takes the same loss arrays beside `staypoints.count`. Omitting both loss inputs
 asserts completeness. Website views hide these indicators and label them unavailable for incomplete
-staypoints; Kepler exports missing numeric and location values as null.
+staypoints.
 
 Bind Locations' `status.iterationLimitReached` as
 `staypoints.status.locationIterationLimitReached`. A nonzero value applies to the whole table.

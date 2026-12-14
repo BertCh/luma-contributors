@@ -29,199 +29,16 @@ const pointDensity = getGPUAnalysisOperator({
 console.log(pointDensity?.summary);
 ```
 
-The Kepler example’s [validation and regression catalog](https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/VALIDATION-CATALOG.md) binds the existing GTWR, space-time kriging, Vecchia, applicability, conformal, scoring and FDR contributors with executable forms and diagnostics tables.
+## Workflow templates
 
-Kepler's geometry operations require finite float32 projected XY. Buffer routes additionally
-require raw source XY to fit finite float32 before projection, even if a local frame could make an
-out-of-range source coordinate fit. Both dissolved and per-feature buffers validate every source
-before collection-wide tolerance calculation or GPU workspace allocation. Correct the source coordinates for
-this input error. Buffer capacity retries remain available for finite inputs whose arrangement
-needs more storage; additional capacity cannot repair NaN, infinity or float32 coordinate overflow.
-The geometry validity binding instead retains each offending source row with a
-`non-finite-coordinate` diagnostic and still reports valid source rows.
+`GPU_ANALYSIS_WORKFLOW_TEMPLATES` from `@luma-contributors/analysis/catalog` lists 28
+analysis workflows. Each `GPUAnalysisWorkflowTemplate` describes a question, a method and
+the input slots. Use `slot.kind`, `slot.fields` and optional `slot.rowSemantics` to describe
+the data a user needs. The website matches recordings to these descriptions by `id`.
+Applications supply their own data and choose which operations to execute.
 
-Kepler's native MultiPoint, MultiLineString and MultiPolygon readers consume every GeoArrow chunk
-through the public geometry preparation path. Source row order, empty features, actual XY and
-cumulative feature, line, polygon and ring offsets are preserved, including zero physical chunks.
-The readers accept XY planar geometry of their named family. Float64 coordinates that lose
-precision under the default reject-loss policy (for example 0.1) and XYZ input are refused.
-The installed Apache Arrow runtime also refuses int64-offset columns because it lacks LargeList.
-Spherical edges are refused whether declared at the descriptor top level or in metadata;
-conflicting declarations are refused.
-
-Kepler's `polygon-triangles` tables use the same CPU/GPU publication schema. Each counted triangle
-retains its source and triangle IDs, including original part indices after empty parts. `degeneracy` is `none`, `line` or `point`, with Polygon,
-LineString or Point geometry respectively; the catalog therefore declares mixed geometry.
-
-Kepler's `listCatalogEntries()` lists the full analysis catalog and explicitly qualified binding
-extensions. Every row has an `identity` with `package` and `exportName`. Use both fields to join
-bindings and lens scenarios and to key UI rows. The network and spatial
-`addVisibilityGraphRecipe` exports have separate rows. The `runnable` field reports how an entry
-can run in the host, and `reason` describes entries with no runnable route. For entries with
-bindings, `engine` reports the execution routes available across those bindings. The `bindingIds`
-and `lensScenarioIds` fields identify the registered operations and scenarios for that identity.
-`groupCatalogLensScenarios()` returns a map keyed by `JSON.stringify([package, exportName])` for
-scenarios with a resolvable identity.
-
-### Kepler binding transport and admission
-
-The Gaussian predictive score, ensemble score and FDR bindings accept native numeric tables as
-well as point features. Their input port has `acceptsTable: true`; native transport is
-`{type: 'table', table}` through the typed catalog data route (`runDataGpu` for GPU execution).
-Feature transport remains a FeatureCollection with numeric properties and optional point geometry.
-Native tables declare `rowCount`, matching `columns` and `columnTypes` keys, and that many values
-in every column; `geometryColumn` is absent. Required numeric column mappings still apply.
-Column-only tables need no synthetic points or geometry vertex count. The binding's
-`maximumFeatures` is a total row cap on the table route (2,048 for these validation bindings),
-and a feature cap on the feature route; geometry-specific admission applies only to features.
-`feature_index` identifies the zero-based input row in either transport, not a caller ID.
-Output `geometryFromInput: 'points'` means inherit the selected input's geometry: native tables
-remain geometry-free and feature results preserve their point geometry. The older scalar
-`geometry` field is a compatibility fallback. Clip output similarly uses
-`geometryFromInput: 'features'` to inherit the subject's line or polygon geometry.
-
-Binding parameters accept finite numbers or trimmed decimal/scientific numeric text matching
-`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`, for example `-0.5`, `.25`, `1.` or `2e-3`.
-Scalar numeric parameters reject hexadecimal, binary and octal text, booleans and arrays;
-integer parameters additionally require whole numbers. Numeric lists accept arrays of finite
-numbers or comma-separated decimal/scientific text, rejecting empty entries. Both explicit spellings of a numeric alias
-are validated before comparing them, and conflicting values reject rather than choosing one.
-For the generated ten-step FTLE binding, `timeStep` is signed seconds in [-1, 1], excluding zero:
-`Math.fround(timeStep * 10)` must also be finite and nonzero. A tiny nonzero double whose duration
-rounds to Float32 zero is refused. The flow-map packs the step itself as Float32 too: choose
-`Math.fround(timeStep)` finite and nonzero. The current duration-only check can admit `-1e-46`,
-which packs to negative zero and cannot advance particles, even though its ten-step duration is
-nonzero in Float32. A negative step that remains nonzero in Float32 selects backward integration.
-
-Units follow the selected binding route: geographic metric-grid controls use metres after local
-projection; planar controls use coordinate units. Explicit `source-coordinate-units` metadata
-means source coordinate units. Legacy `unit: 'crs'` retains the conservative label **CRS units**;
-it does not promise metres or a particular projection. Consult each binding's coordinate mode,
-column mappings, numeric constraints and capacity limits before executing it.
-
-`result.stages` is optional. Raster embedding PCA and projection supply it with each stage's
-CPU/GPU execution location, including the CPU eigensolver. Check for its presence before
-iterating. Scoring and FDR results may omit it. When stages are absent, read
-`result.dispatchedContributors` if supplied as evidence of actual GPU work; that list
-does not reconstruct CPU stages or certify the complete pipeline. If neither field is supplied,
-execution-stage evidence is unavailable. A GPU binding may contain CPU stages; do not infer
-every stage's location from its engine or reconstruct supplied provenance from contributor names.
-
-Kepler's bucketed CPU DBSCAN route admits at most **20,000 total input points**. The curated
-cluster-and-footprint recipe has a separate limit of **6,000 total input points** on both CPU and
-GPU routes. These are total-input admission limits, not per-chunk limits or a general GPU DBSCAN
-ceiling. The Kepler ICP binding accepts `maximumIterations`, with a default of 10 and a range
-of 1–30. The producer's independent default is 20 with range 1–100.
-
-Enabled next actions preserve geometry-free results as typed table text. Keeping a table run
-captures its original scalar schema and values in a `source-table` snapshot, including caller
-columns named `row_index`; replay does not generate replacement row indices. This source admits
-at most 100000 total rows, 64 columns, 1000000 cells and 262144 JSON characters per snapshot;
-consuming bindings may enforce smaller row limits. Nonfinite numeric missing-value sentinels and
-signed zero survive serialization. The original three host source operations retain their order,
-with `source-table` appended.
-
-Saved conflicting spellings open as a blocked editable form. Correct the canonical control or
-reset edits before Run; default invocation parsing and every execution route still reject
-explicit conflicts.
-
-Find an operation: [spatial](#spatial-analysis-chooser), [network](#network-chooser),
-[terrain](#terrain-chooser), [raster](#raster-analysis-chooser),
-[dataframe](#dataframe-analysis-chooser), [geospatial](#geospatial-chooser),
-[point cloud](#point-cloud-analysis-chooser), [Gaussian splat](#gaussian-splat-analysis-chooser),
-or [computation records and views](#computation-records-and-views-chooser).
-
-### Kepler metric sphere selection for Gaussian splats
-
-Kepler's GPU-only `splat-select-sphere` binding uses
-[`GPUSplatSelection`](./splat-analysis.md#gpusplatselection) to retain valid Gaussian centres
-inside a closed sphere in one decoded local Cartesian scene. Both routes accept 1 through 4,096
-input rows (`MAXIMUM_CATALOG_SPLAT_ROWS`), subject to device storage binding limits.
-
-Import `runCatalogResidentSplatSelection` from `@luma-contributors/kepler` and call
-`runCatalogResidentSplatSelection({device, signal}, scene, {center, radiusMeters})` for resident
-columns. Supply `scene.rowCount`, `scene.metersPerUnit` and one live luma.gl `Buffer` per column
-on `device`, with `STORAGE` usage and tightly packed data starting at byte zero.
-
-| Scene column | Packed values per row |
-| --- | --- |
-| `positions` | Three float32 centre coordinates in scene units |
-| `scales` | Three float32 linear one-sigma axis lengths in scene units |
-| `rotations` | Four float32 quaternion components in wxyz order |
-| `opacities` | One float32 linear opacity |
-| `sourceIds` | One uint32 caller ID |
-| `mask` (optional) | One uint32 word. Zero excludes the row before Gaussian validity checks. |
-
-For a geometry-free scalar table use
-`runCatalogOperationAsync(SPLAT_SELECTION_BINDING, {center, radiusMeters, metersPerUnit}, {scene}, {device, signal})`
-with `scene` as a catalog table input (`{type: 'table', table}`). Supply numeric `x`, `y`, `z`,
-`scale_x`, `scale_y`, `scale_z`, `rotation_w`, `rotation_x`, `rotation_y`, `rotation_z`, `opacity`
-and `source_id` columns. The optional numeric `mask` uses the same uint32 convention. Use
-`table.coordinateSystem: 'planar'` or omit the declaration for local Cartesian coordinates.
-Workflow table decoding preserves explicit coordinate declarations, so `EPSG:4326` is rejected
-by the binding before upload on both the direct table and workflow routes.
-
-Supply three scene-coordinate components in `center` that round to finite float32 values. The
-positive `radiusMeters` divided by `metersPerUnit` must round to a positive normal finite float32.
-The boundary is inclusive at float32 precision. `metersPerUnit` must be finite and positive, apply
-to all three axes and keep finite float32 coordinates finite when converted to meters. Meter
-coordinates scale about the scene origin.
-
-| Report table | Contents |
-| --- | --- |
-| `selected-splats` | Retained centres in ascending `source_row` order, exact `source_id` values through `0xfffffffe`, `validity = 1`, local `x`, `y`, `z` and local `x_meters`, `y_meters`, `z_meters`. The missing ID word `0xffffffff` becomes null. |
-| `splat-selection-status` | One row with `row_count`, `count`, `invalid_count` for unmasked invalid Gaussian rows, and `meters_per_unit`. The status row is present for an empty selection. |
-
-Keep caller-owned resident buffers alive with stable contents until the promise settles. The
-session owns its scratch and outputs and reads back counts and retained rows. Pass an abort
-signal to withhold superseded results. A cancelled run drains submitted work before releasing
-its resources and rejecting.
-
-### Kepler network snapping
-
-`network-snap-points` takes Point and MultiPoint features and a LineString or MultiLineString
-network. It accepts up to 5,000 point positions, 20,000 line features and 200,000 line vertices.
-The built network is limited to 50,000 edges. `maximumSnapDistance` defaults to 100 and accepts
-values from 0 to 1,000,000 inclusive. A point exactly at that distance is eligible. Distances use
-planar coordinate units or metres in a local azimuthal equidistant frame for `EPSG:4326`.
-
-The `snapped-points` table has one row per input point position, including the parts of a
-MultiPoint in input order. `source_id` identifies the caller's point feature. `edge_id` identifies
-the built edge, and `edge_source_id` identifies the caller's line feature. `fraction` measures
-position along the whole built edge from its first node. Unsnapped rows retain their input
-position and carry null edge, fraction and distance fields. An empty network emits these rows
-with an empty `dispatchedContributors` list and no `summary.snap_search` field. At the raw GPU
-operator boundary the missing-edge word is `0xffffffff`, and missing fractions and distances are `-1`.
-
-Explicit CPU execution and GPU fallback share the same snap adapter. For eligible queries and
-segment endpoints that pack exactly into float32, it gives `computeMapMatchingOnCPU` one
-disconnected CSR edge per segment and one track per point. The result seeds a host search on the
-original projected coordinates. The host checks every segment's bounding box per query and
-evaluates candidates whose bounds can match or improve the best distance. It resolves ties by
-built-edge order and then segment order. Zero-radius hits require a closed bounding-box hit
-and a certified orientation of zero. Queries with nonfinite projected coordinates remain
-unsnapped. Coordinates that lose precision in float32 packing use host selection directly.
-The `network-flow-aggregation` binding batches both ends of each valid pair through this
-adapter. `network-cost-matrix` batches origins followed by destinations. Each uses its own
-routing and row mapping.
-
-Automatic execution prefers WebGPU when a device is supplied. The GPU search pads the caller's
-radius for float32 roundoff. The host checks zero-radius rows, hits near zero or the caller's
-limit, and hits where a competing segment's bounds overlap the candidate's rounding interval.
-Other interior hits retain their float32 distance and segment fraction. Even on this path the
-host can visit every segment's bounds for a hit. Nonfinite projected topology or magnitudes
-above `2 ** 60` require host checks. Extreme float64 differences and products can underflow
-or overflow in host distance and fraction calculations.
-
-The shared host search is [`computeNearestSegmentOnCPU`](./gpu-network/operators.md#float64-nearest-segment).
-Kepler also rechecks a GPU-selected segment when distinct original endpoints pack to the same
-float32 point or when the GPU reports an endpoint and the Float64 projection lies in the interior.
-
-For geographic data, the segment distance and projection are computed in the local search
-frame. The whole-edge fraction places the published point on the source polyline using the
-same interpolation as shortest paths and service-area slices. Latitude and ordinary longitude
-interpolate linearly. Segments that cross the antimeridian interpolate along the wrapped
-longitude delta and preserve the source endpoints.
+See the [analysis package](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/README.md)
+for entry points and examples.
 
 ## The operator catalog
 
@@ -468,7 +285,7 @@ Publisher and forwarding examples use different port scopes:
   source loss. `GPUCellPyramid` publishes them under `output.levels[i].status`; coarser levels
   carry inherited `candidateOverflow`. A scalar table count is distinct from the packed level-count array.
 - `GPUSpatialWeightsTransform` and `GPUSpatialWeightsTranspose` preserve capacity flags under
-  `outputWeights.status`. `GPUChunkedSpatialWeightsTransform` also preserves chunk-local capacity
+  `outputWeights.status`. `GPUChunkedSpatialWeightsTransform` also preserves per-chunk capacity
   flags at `outputWeights.chunks[i].weights.status`. When an input supplies `complete`, these
   operators publish the derived matrix-level certificate at `outputWeights.status.complete`.
   Optional `output.status.inputIncomplete` reports a failed input certificate on the current
@@ -635,6 +452,10 @@ const lines = describeOutputs({
 }, 'chunk', {lineCapacity: 5, vertexCapacity: 20});
 ```
 
+Search accepts lowercase export names with or without the GPU prefix and lowercase command
+names. For example, `gpurasterndvi` finds the upstream raster operator and
+`gpuhotspotanalysisrecipe` finds the hotspot recipe.
+
 `searchGPUAnalysisTasks('find similar pixels')` finds embedding-pixel search;
 `searchGPUAnalysisTasks('change point', {question: 'what-changed'})` distinguishes single-change
 testing from segmentation. `searchGPUAnalysisTasks('NDVI')` returns an upstream-owned task with
@@ -652,6 +473,8 @@ the contributor has no outputs. A known layout rejects unknown modes or missing/
 | --- | --- | --- |
 | `@luma-contributors/analysis/gpu-spatial-analysis:GPUOrdinaryLeastSquares` | `'default'`, `{predictorCount: 2, rowCount: 100}` | Coefficients, standard errors and t statistics recommend capacity 16, accept minimumCapacity 3, and expose activeLength 3 (intercept first). Summary length is 22; optional fitted/residual/prediction arrays have 100 rows. Inspect `output.status.code` before interpreting the fit. |
 | `@luma-contributors/analysis/gpu-spatial-analysis:GPULineChunk` | `'chunk'`, `{lineCapacity: 5, vertexCapacity: 20}` | Six offset rows are reserved; read the offset prefix through `output.status.count + 1`. `output.status.overflow` diagnoses truncation. Substring mode uses `lineCount` instead of `lineCapacity`. |
+| `@luma-contributors/analysis/raster-analysis:GPURasterRootZoneBalance` | `'default'`, `{cellCount: 100}` | Allocate 100 float32 values each for depletion, deep percolation and actual evapotranspiration. A shared uint32 validity mask has one flag per cell. Every `raster-hydroclimate` operator accepts the same size key, with `cellCount = grid.width * grid.height`. |
+| `@luma-contributors/analysis/raster-analysis:GPURasterLandscapeDiversity` | `'default'`, `{cellCount: 100}` | Allocate 100 float32 values each for Shannon entropy and Simpson diversity, and 100 uint32 values each for richness and validity. The same `cellCount` key plans every landscape window, river hydraulics, water optics and radar deformation operator. |
 
 OLS capacity 16 is a maximum reservation recommendation, not a minimum allocation. Data beyond
 active prefixes is unspecified unless the domain contract promises clearing. Line counts refer to
@@ -725,12 +548,8 @@ Producer packages are `@luma-contributors/analysis/<entry>`. These route records
 paths, scopes and accuracy implications; only a validated family planner can certify its own
 complete set of admission conditions.
 
-The tiled route is available through `GPUClassBreaks` and `GPUClassBreaksOperation`. The Kepler
-compute example calls `GPUClassBreaks` directly in an opt-in WebGPU module worker. The worker
-fits choropleth thresholds to up to 16,384 packed finite Float32 values and accepts 1–128
-requested classes. The resident palette supports 1–63 colors. The worker reports interior
-thresholds from the double-single objective, which can yield different cuts under float64
-scoring. See [Tiled exact Jenks in the Kepler compute example](./gpu-dataframe-analysis.md#tiled-exact-jenks-in-the-kepler-compute-example).
+`GPUClassBreaks` and `GPUClassBreaksOperation` support
+[tiled exact natural breaks](./gpu-dataframe-analysis.md#tiled-exact-natural-breaks).
 
 Local Moran's executed route reports `pValueConstruction`: the CPU reference counts absolute
 exceedances once (`upper-tail-count`), whereas the GPU uses `doubled-minimum-tail`. With 19 draws
@@ -1129,6 +948,46 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPUParticleFootprint` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuparticlefootprint) |
 | `raster-analysis` | `GPUVectorFieldTopology` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuvectorfieldtopology) |
 | `raster-analysis` | `GPUTensorFieldEigen` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gputensorfieldeigen) |
+| `raster-analysis` | `GPURasterDailyVaporPressure` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterdailyvaporpressure) |
+| `raster-analysis` | `GPURasterDailyExtraterrestrialRadiation` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterdailyextraterrestrialradiation) |
+| `raster-analysis` | `GPURasterDailySolarRadiation` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterdailysolarradiation) |
+| `raster-analysis` | `GPURasterDailyNetRadiation` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterdailynetradiation) |
+| `raster-analysis` | `GPURasterPenmanMonteith` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterpenmanmonteith) |
+| `raster-analysis` | `GPURasterHargreaves` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-weather.md#gpurasterhargreaves) |
+| `raster-analysis` | `GPURasterPrecipitationPhase` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurasterprecipitationphase) |
+| `raster-analysis` | `GPURasterSnowBalance` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurastersnowbalance) |
+| `raster-analysis` | `GPURasterRootZoneCapacity` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurasterrootzonecapacity) |
+| `raster-analysis` | `GPURasterCropWaterStress` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurastercropwaterstress) |
+| `raster-analysis` | `GPURasterRootZoneBalance` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurasterrootzonebalance) |
+| `raster-analysis` | `GPURasterIrrigationDemand` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-water.md#gpurasterirrigationdemand) |
+| `raster-analysis` | `GPURasterSurfaceBlackbodyRadiance` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurastersurfaceblackbodyradiance) |
+| `raster-analysis` | `GPURasterBrightnessTemperature` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurasterbrightnesstemperature) |
+| `raster-analysis` | `GPURasterVegetationCondition` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurastervegetationcondition) |
+| `raster-analysis` | `GPURasterTemperatureCondition` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurastertemperaturecondition) |
+| `raster-analysis` | `GPURasterVegetationHealth` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurastervegetationhealth) |
+| `raster-analysis` | `GPURasterThermalEvapotranspiration` | [Inputs, outputs and limits](./gpu-raster/hydroclimate-satellite.md#gpurasterthermalevapotranspiration) |
+| `raster-analysis` | `GPURasterOpenChannelFlow` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurasteropenchannelflow) |
+| `raster-analysis` | `GPURasterManningBedShear` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurastermanningbedshear) |
+| `raster-analysis` | `GPURasterGrainSettling` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurastergrainsettling) |
+| `raster-analysis` | `GPURasterGrainMobility` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurastergrainmobility) |
+| `raster-analysis` | `GPURasterPlaneBedLoad` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurasterplanebedload) |
+| `raster-analysis` | `GPURasterRouseProfile` | [Inputs, outputs and limits](./gpu-raster/river-hydraulics.md#gpurasterrouseprofile) |
+| `raster-analysis` | `GPURasterOpticalBathymetry` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurasteropticalbathymetry) |
+| `raster-analysis` | `GPURasterSunGlintCorrection` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurastersunglintcorrection) |
+| `raster-analysis` | `GPURasterDepthInvariantIndex` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurasterdepthinvariantindex) |
+| `raster-analysis` | `GPURasterWaterTurbidity` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurasterwaterturbidity) |
+| `raster-analysis` | `GPURasterOceanChlorophyll` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurasteroceanchlorophyll) |
+| `raster-analysis` | `GPURasterDiffuseAttenuation` | [Inputs, outputs and limits](./gpu-raster/water-optics.md#gpurasterdiffuseattenuation) |
+| `raster-analysis` | `GPURasterForestFragmentation` | [Inputs, outputs and limits](./gpu-raster/landscape-windows.md#gpurasterforestfragmentation) |
+| `raster-analysis` | `GPURasterLocalLacunarity` | [Inputs, outputs and limits](./gpu-raster/landscape-windows.md#gpurasterlocallacunarity) |
+| `raster-analysis` | `GPURasterLandscapeDiversity` | [Inputs, outputs and limits](./gpu-raster/landscape-windows.md#gpurasterlandscapediversity) |
+| `raster-analysis` | `GPURasterMapDisagreement` | [Inputs, outputs and limits](./gpu-raster/landscape-windows.md#gpurastermapdisagreement) |
+| `raster-analysis` | `GPURasterPhaseClosure` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurasterphaseclosure) |
+| `raster-analysis` | `GPURasterInterferometricPrecision` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurasterinterferometricprecision) |
+| `raster-analysis` | `GPURasterPhaseDisplacement` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurasterphasedisplacement) |
+| `raster-analysis` | `GPURasterLineOfSightProjection` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurasterlineofsightprojection) |
+| `raster-analysis` | `GPURasterEastUpObservation` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurastereastupobservation) |
+| `raster-analysis` | `GPURasterEastUpDecomposition` | [Inputs, outputs and limits](./gpu-raster/radar-deformation.md#gpurastereastupdecomposition) |
 | `raster-analysis` | `GPURasterRankFilter` | [Inputs, outputs and limits](./gpu-raster/expansion.md#operations-and-contracts) |
 | `raster-analysis` | `GPURasterFillProvenance` | [Inputs, outputs and limits](./gpu-raster/fill-nodata.md#gpurasterfillprovenance) |
 | `raster-analysis` | `GPURasterReconstruction` | [Inputs, outputs and limits](./gpu-raster/expansion.md#operations-and-contracts) |
@@ -1418,6 +1277,7 @@ independent numerical operator. Recording infrastructure uses the same recording
 | `raster-analysis` | `planRasterWindows` | [Contract](./gpu-raster/operations.md#planrasterwindows) |
 | `analysis-core` | `AnalysisValidationError` | [Contract](#analysisvalidationerror) |
 | `analysis-core` | `GPUParameterBuffer` | [Contract](#gpuparameterbuffer) |
+| `analysis-core` | `CPUAnalysisOperation` | [Contract](./operation-forms-and-cpu-twins.md#cpuanalysisoperation) |
 | `analysis-core` | `GPUContributorOperation` | [Contract](#gpucontributoroperation) |
 | `analysis-core` | `validateGPURepresentationDescriptor` | [Contract](#validategpurepresentationdescriptor) |
 | `gpu-network` | `prepareOvertureTransportationExtract` | [Contract](./gpu-network/overture-transportation-extract.md#prepareoverturetransportationextract) |
@@ -2470,6 +2330,7 @@ with their related task groups.
 - [Raster analysis](./gpu-raster/README.md)
 - [Raster analysis operations](./gpu-raster/operations.md)
 - [GPURaster analysis contributors](./gpu-raster/operations-analysis.md)
+- [Measure connected regions in an occupied volume](./gpu-raster/occupied-volume-regions.md)
 - [Spatially blocked raster training samples](./gpu-raster/training-samples.md)
 
 #### Raster analysis: Prepare surfaces and geometry
@@ -2533,6 +2394,13 @@ with their related task groups.
 - [Flow-map and particle diagnostics](./gpu-raster/flow-map-and-particle-diagnostics.md)
 
 - [Raster time series](./gpu-raster/raster-time-series.md)
+- [Daily radiation and reference evapotranspiration](./gpu-raster/hydroclimate-weather.md)
+- [Snow, root-zone water balance and irrigation](./gpu-raster/hydroclimate-water.md)
+- [Satellite temperature, vegetation health and evapotranspiration](./gpu-raster/hydroclimate-satellite.md)
+- [Open-channel hydraulics and sediment transport](./gpu-raster/river-hydraulics.md)
+- [Optical water quality and bathymetry](./gpu-raster/water-optics.md)
+- [Local landscape patterns and map comparison](./gpu-raster/landscape-windows.md)
+- [Radar interferometry and surface displacement](./gpu-raster/radar-deformation.md)
 - [Raster change monitoring](./gpu-raster/raster-change-monitoring.md)
 - [Raster EOF analysis and lagged correlation](./gpu-raster/raster-eof-analysis.md)
 

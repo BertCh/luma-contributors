@@ -40,7 +40,7 @@ a `Uint32Array`, `Uint8Array` or `ArrayBuffer`.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUOrdinaryLeastSquares, getGPUOrdinaryLeastSquaresParameterValues, type GPUOrdinaryLeastSquaresProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -109,7 +109,7 @@ For separately stored predictors, this adapter creates the required observation-
 All views and outputs below belong to the supplied graph; no buffer is read back:
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUOrdinaryLeastSquares, type GPUOrdinaryLeastSquaresProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -289,7 +289,7 @@ caller objects later does not alter validated shader shapes or bindings; changin
 contents continues to update the next encoding.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUGeographicallyWeightedRegression, getGPUGeographicallyWeightedRegressionParameterLength, getGPUGeographicallyWeightedRegressionParameterValues, type GPUGeographicallyWeightedRegressionProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -776,7 +776,7 @@ both remaining-weight conventions, shifted predictors and response rescaling. No
 audit specs compare against the same committed independent values.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUOrdinaryLeastSquares, GPUSpatialRegressionDiagnostics, type GPUOrdinaryLeastSquaresProps, type GPUSpatialRegressionDiagnosticsProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.
@@ -1122,7 +1122,7 @@ binary lattice and two directed kNN scenes (numpy 2.5.4), and the log-determinan
 `np.linalg.slogdet` within the stated bound.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialWeightsTraces, type GPUSpatialWeightsTracesProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.
@@ -1233,7 +1233,7 @@ bipartite lattices where odd traces vanish. Standard errors of the impacts (simu
 coefficient covariance) are not provided: the 2SLS contributor does not output the covariance matrix.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialTwoStageLeastSquares, GPUSpatialWeightsTraces, GPUSpatialLagImpacts, type GPUSpatialTwoStageLeastSquaresProps, type GPUSpatialLagImpactsProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.
@@ -1384,7 +1384,7 @@ The homoskedastic estimator requires whole weights because its Gram traces need 
 transpose; use whole weights or `estimator: 'kelejian-prucha'` for chunked input.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialErrorGM, type GPUSpatialErrorGMProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.
@@ -1598,7 +1598,7 @@ output against the same pins at 2e-3 (`rho`, coefficients) and 1e-2 (standard er
 weights the impacts here use the exact `1'W^q 1` sums.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialLagMaximumLikelihood, GPUSpatialLagImpacts, type GPUSpatialLagMaximumLikelihoodProps, type GPUSpatialLagImpactsProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.
@@ -1716,7 +1716,7 @@ Pass the fitted `predictorCount` for a table with spare capacity; padding after 
 `(predictorCount + 2) * 4` values is ignored. Omitting it requires an exact-length table.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialErrorMaximumLikelihood, type GPUSpatialErrorMaximumLikelihoodProps} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: allocate/upload these views in the caller's graph.

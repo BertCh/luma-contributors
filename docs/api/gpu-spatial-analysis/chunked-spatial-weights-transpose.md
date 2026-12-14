@@ -8,7 +8,7 @@ CSR or independently partitioned output chunks. Import it and
 `@luma-contributors/analysis/gpu-spatial-analysis`.
 
 ```ts
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUChunkedSpatialWeightsTranspose,
   type GPUChunkedSpatialWeights,

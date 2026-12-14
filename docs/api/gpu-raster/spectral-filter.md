@@ -2,7 +2,7 @@
 
 ## `GPURasterSpectralFilter`
 
-Exported by `@luma-contributors/analysis/raster-analysis`. Filters a complete resident raster by multiplying its Fourier spectrum by a real response and applying the inverse transform. Both transforms are the published `GPUFFT2D` from `@luma.gl/graph/gpu-core`; no FFT implementation is carried here. NumPy `fft2` / `ifft2` is the independent numerical reference (`test/oracles/raster-spectral-filter.py` under `modules/analysis`).
+Exported by `@luma-contributors/analysis/raster-analysis`. Filters a complete resident raster by multiplying its Fourier spectrum by a real response and applying the inverse transform. Both transforms are the published `GPUFFT2D` from `@luma.gl/graph/api`; no FFT implementation is carried here. NumPy `fft2` / `ifft2` is the independent numerical reference (`test/oracles/raster-spectral-filter.py` under `modules/analysis`).
 
 `grid` is a published `GPURasterMetadata`, and `input` is a published `GPURasterBand` (buffer or texture). Each dimension must be a power of two from 2 through `MAXIMUM_RASTER_SPECTRAL_FILTER_DIMENSION` (2048). Complex fields must also fit the device storage binding limit; the contributor checks that before creating nodes. `estimatedCommandNodeCount` bounds the two published transforms, band canonicalization and the five filtering/counting nodes. There is no CPU twin: this is raster work with parallel transforms.
 
@@ -23,7 +23,7 @@ Notch distances wrap on the frequency torus (period 1 per axis), including Nyqui
 `parameters` is a packed float32 view with at least `GPU_RASTER_SPECTRAL_FILTER_PARAMETER_LENGTH` (8) rows. Use `getGPURasterSpectralFilterParameterValues(settings)` and a caller-owned `GPUParameterBuffer`. The layout is `[cutoff, lowerCutoff, upperCutoff, sigma, notchColumn, notchRow, notchRadius, 0]`. Defaults are `[0.25, 0, 0.25, 0.1, 0.25, 0, 0.05, 0]`. Radial settings lie in `[0, sqrt(0.5)]`, lower cutoff must not exceed upper cutoff, notch centers lie in `[-0.5, 0.5]`, and sigma lies in `[MINIMUM_RASTER_SPECTRAL_SIGMA, sqrt(0.5)]` (minimum approximately `1e-6`). The packer validates all settings, even those unused by the selected filter. Invalid settings written directly to the view produce invalid outputs on the GPU.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {

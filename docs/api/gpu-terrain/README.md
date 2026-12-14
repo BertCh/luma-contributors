@@ -8,7 +8,7 @@ or extracted view does not carry enough grid metadata to detect a shifted acquis
 
 ```ts
 import {GPURaster} from '@luma.gl/graph/gpu-raster';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 
 export function createAlignedRaster(redView: GraphDataView<'float32'>, second: GPURaster) {
@@ -131,7 +131,7 @@ Allocate `slope` and `hillshade` as separate nine-row `float32` views.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {

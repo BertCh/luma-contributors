@@ -8,7 +8,7 @@ It composes shared `GPUReduction` passes and elementwise WGSL. It never submits,
 or computes statistics on the CPU. Add it to a `GPUCommandGraph` and compile/encode normally.
 
 ```typescript
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUVariableStandardization} from '@luma-contributors/analysis/dataframe-analysis';
 
 declare const graph: GPUCommandGraph;

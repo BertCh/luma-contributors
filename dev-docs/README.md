@@ -5,6 +5,7 @@ Plans, rules and findings for `@luma-contributors/*`. User documentation lives i
 | Document | What it is |
 | --- | --- |
 | [roadmap.md](./roadmap.md) | The one roadmap: open work by domain with IDs, decisions waiting for the maintainer, known limits and a one-line log of finished passes |
+| [computational-orchestra.md](./computational-orchestra.md) | Design brief for the `@luma-contributors/acoustics` package and the Computational Orchestra showcase |
 | [findings.md](./findings.md) | What reviews and measurements established that is still true, by topic, with the rationale that source comments and specs cite |
 | [contributor-contract.md](./contributor-contract.md) | The rules every contributor follows: shape, parallelism, iteration budget, parameters, no-data, output layout, status, limits, WGSL numerics |
 | [authoring-walkthrough.md](./authoring-walkthrough.md) | A worked coregionalization contributor: props, validation, kernels, status, CPU twin, exports, catalog, audits, specs, docs and lenses |
@@ -24,8 +25,7 @@ Plans, rules and findings for `@luma-contributors/*`. User documentation lives i
 | [evidence/](./evidence/README.md) | Immutable measurement captures cited by API pages and performance READMEs |
 
 Data that scripts read lives next to them: showcase oracles in
-`examples/deck/spatial-analysis-showcase/reference/`, AX journey baselines in
-`examples/deck/kepler-compute/ax-journeys/`, numeric experiments in `scripts/experiments/`, GPU probes
+`examples/deck/spatial-analysis-showcase/reference/`, numeric experiments in `scripts/experiments/`, GPU probes
 in `scripts/probes/` and luma.gl usage baselines in `scripts/upstream/baselines/`. The dated review
 reports that `findings.md` distils are in git history before the commit that removed
 `dev-docs/research/`.

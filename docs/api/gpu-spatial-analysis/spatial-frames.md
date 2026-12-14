@@ -161,9 +161,8 @@ origin the projection compiler chooses.
 
 Configure the renderer's coordinate frame, projection and origin explicitly from the stored data
 coordinates. This package exports frame descriptors and projection helpers; it does not export a
-deck.gl layer adapter. The former `@deck.gl-community/gpu-layers` import is not a published
-dependency of this workspace. The [Kepler example](https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/README.md)
-describes its local rendering integration and pinned deck.gl version.
+deck.gl layer adapter. See the [showcase example](https://github.com/visgl/luma-contributors/blob/master/examples/deck/spatial-analysis-showcase/README.md)
+for a rendering integration.
 
 A local AEQD or LAEA projection is distinct from an east/north/up tangent offset approximation.
 Reusing the same longitude/latitude origin alone does not make their coordinates interchangeable.

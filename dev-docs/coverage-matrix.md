@@ -8,7 +8,7 @@ Status date: 2026-11-07. Ported from the luma.gl branch matrix (audit of 2026-10
 - **Partial**: relevant behavior exists but a named mode, guarantee or integration step is missing.
 - **Excluded**: intentionally out of scope; the reason is stated.
 - An unlisted function is unassessed, not implemented and not excluded.
-- The inventory has **150 rows** with 143 implemented subsets, 1 partial and 6 excluded. KG06 is partial because the SQL engine is in published luma.gl.
+- The inventory has **160 rows** with 152 implemented subsets, 2 partial and 6 excluded. Partial rows cover multimodal validation and SQL.
 - "Implemented" means the symbol is defined and exported in this repository (or published luma.gl) and has a source contract. The matrix records coverage by function.
 
 This matrix records covered reference-function subsets. For operator discovery, use the
@@ -36,8 +36,8 @@ The **LIB entry point** column names the directory under `modules/analysis/src` 
 | `geospatial-analysis` | `@luma-contributors/analysis/geospatial-analysis` |
 
 Rows marked "Published" name `@luma.gl/graph` symbols. The original inventory used
-`10.0.0-alpha.10`. The current integration target is `10.0.0`.
-The published exports were not walked again for the integration target `10.0.0`.
+`10.0.0-alpha.10`. The current integration target is `10.0.4`.
+The published exports were not walked again for the integration target `10.0.4`.
 See the [alpha package contract](./release-package.md) for the current dependency target.
 The local rows name exports from `modules/analysis/src`. The `B-` rows are baselines from
 before the expansion.
@@ -77,6 +77,13 @@ Reference library links are in the archived matrix.
 
 | ID | Status | Reference | Supported subset or target | LIB entry point |
 | --- | --- | --- | --- | --- |
+| HC-01 | Implemented | [FAO-56 daily weather](../docs/api/gpu-raster/hydroclimate-weather.md) | Grass reference ET with radiation and humidity estimates, or the Hargreaves alternative. Signed mm/day. | `raster-analysis`: `GPURasterDailyVaporPressure`, `GPURasterDailyExtraterrestrialRadiation`, `GPURasterDailySolarRadiation`, `GPURasterDailyNetRadiation`, `GPURasterPenmanMonteith`, `GPURasterHargreaves` |
+| HC-02 | Implemented | [FAO-56 water balance and temperature-index snow](../docs/api/gpu-raster/hydroclimate-water.md) | One daily step with caller-supplied state and forcing, single crop coefficient, infiltration supplied separately. | `raster-analysis`: `GPURasterPrecipitationPhase`, `GPURasterSnowBalance`, `GPURasterRootZoneCapacity`, `GPURasterCropWaterStress`, `GPURasterRootZoneBalance`, `GPURasterIrrigationDemand` |
+| HC-03 | Implemented | [Landsat, NOAA vegetation health and SSEBop](../docs/api/gpu-raster/hydroclimate-satellite.md) | Corrected and top-of-atmosphere thermal products, caller-supplied baselines and thermal limits. | `raster-analysis`: `GPURasterSurfaceBlackbodyRadiance`, `GPURasterBrightnessTemperature`, `GPURasterVegetationCondition`, `GPURasterTemperatureCondition`, `GPURasterVegetationHealth`, `GPURasterThermalEvapotranspiration` |
+| HC-05 | Implemented | [Open-channel flow and noncohesive sediment](../docs/api/gpu-raster/river-hydraulics.md) | Wide-channel drag, noncohesive settling, entrainment threshold, plane-bed transport capacity and relative suspended concentration. | `raster-analysis`: `GPURasterOpenChannelFlow`, `GPURasterManningBedShear`, `GPURasterGrainSettling`, `GPURasterGrainMobility`, `GPURasterPlaneBedLoad`, `GPURasterRouseProfile` |
+| HC-06 | Implemented | [Shallow-water and ocean color algorithms](../docs/api/gpu-raster/water-optics.md) | Calibrated reflectance, empirical depth ratios, switched turbidity, OC3M-547 and KD2S. Sensor-specific inputs. | `raster-analysis`: `GPURasterOpticalBathymetry`, `GPURasterSunGlintCorrection`, `GPURasterDepthInvariantIndex`, `GPURasterWaterTurbidity`, `GPURasterOceanChlorophyll`, `GPURasterDiffuseAttenuation` |
+| HC-07 | Implemented | [Riitters, gliding boxes, class diversity and Pontius–Millones](../docs/api/gpu-raster/landscape-windows.md) | Clipped radius 1–8 windows. Binary maps or at most 16 dense land-cover codes. Each observed cell has equal weight. | `raster-analysis`: `GPURasterForestFragmentation`, `GPURasterLocalLacunarity`, `GPURasterLandscapeDiversity`, `GPURasterMapDisagreement` |
+| HC-08 | Implemented | [Interferogram and line-of-sight geometry](../docs/api/gpu-raster/radar-deformation.md) | Triplet diagnostics and decorrelation precision. Referenced displacement and two-view inversion require unwrapped inputs and a supplied north component for inversion. | `raster-analysis`: `GPURasterPhaseClosure`, `GPURasterInterferometricPrecision`, `GPURasterPhaseDisplacement`, `GPURasterLineOfSightProjection`, `GPURasterEastUpObservation`, `GPURasterEastUpDecomposition` |
 | B-RS01 | Implemented | exactextract coverage fractions | Planar triangle/pixel clipping, not supersampling; dense candidates capped at 4,194,304 zone/cell pairs. | `raster-analysis`: `GPURasterFractionalCoverage` |
 | B-RS02 | Implemented | exactextract sum/mean/coverage summaries | Fractional intensive means and extensive totals with valid/covered-area outputs. | `raster-analysis`: `GPURasterFractionalZonalStatistics` |
 | B-RS03 | Implemented | GDAL FillNodata: four-quadrant search | The explicit four-quadrant mode exists; smoothing and all GDAL edge behavior require separate comparison. | `raster-analysis`: `GPURasterFillNoData` |
@@ -256,15 +263,15 @@ and reference methods.
 | EC03 | Implemented | Circuitscape effective resistance/current maps | Small CG and sparse grounded-Laplacian Jacobi-PCG (at most 1,048,576 vertices, 2,097,152 edges), independent true residual, node current map; Circuitscape golden voltages and currents. The raster adapter is exported; its domain and solver limits still apply. | `gpu-spatial-analysis`: `addResistanceConnectivityRecipe`, `addSparseResistanceConnectivityRecipe`, `addRasterResistanceConnectivityRecipe` |
 | EC04 | Implemented with limits | segregation DecomposeSegregation/counterfactual inference | The landscape recipe supplies common-support dissimilarity Shapley decomposition, three counterfactual generators, stable-ID support alignment and replayable paired-label randomization. The direct segregation 2.5.3 methods and all 16 exchange assignments pass for that recipe. `GPUSegregationChange` compares the global and local segregation index tables and supports paired-label and pooled-row nulls on caller-supplied counterfactuals. Individual-level allocation nulls remain open. | `gpu-spatial-analysis`: `addSegregationDecompositionRecipe`; `gpu-spatial-analysis`: `GPUSegregationChange` |
 
-## Kepler analysis coverage (2026-10-25)
+## Spatial recipe coverage (2026-10-25)
 
 | ID | Status | Reference | Supported subset or target | LIB entry point |
 | --- | --- | --- | --- | --- |
-| KG01 | Implemented | Kepler / GeoDa | Single-variable selected-quantile LISA | `gpu-spatial-analysis`: `GPUQuantileLISA` |
-| KG02 | Implemented | Kepler / GeoDa | Dorling cartogram: indexed route up to 1,073,741,822 rows, explicit all-pairs reference up to 65,536 rows; both at most 256 passes. Device binding and command budgets can impose smaller configurations. | `gpu-spatial-analysis`: `GPUDorlingCartogram` |
-| KG03 | Implemented | Kepler / GeoDa | Exact natural breaks supports 1,024 rows with materialized costs and 8,192 rows with recomputed costs, both with up to 64 classes. The tiled double-single route supports 16,384 rows and up to 128 classes when only natural breaks is compiled. The Kepler compute example offers an opt-in WebGPU worker for up to 16,384 packed finite Float32 values and 128 requested classes. Resident palettes support 1–63 colors. Float64 scoring can yield different thresholds. | `dataframe-analysis`: `GPUClassBreaks`, `GPUClassBreaksOperation` |
-| KG04 | Implemented | Kepler / GeoDa | Named variable-standardization recipes | `dataframe-analysis`: `GPUVariableStandardization` |
-| KG05 | Implemented | Kepler / GeoDa | Excess-risk and spatial-rate recipes | `gpu-spatial-analysis`: `addExcessRiskRecipe`, `addSpatialRateRecipe` |
+| KG01 | Implemented | GeoDa | Single-variable selected-quantile LISA | `gpu-spatial-analysis`: `GPUQuantileLISA` |
+| KG02 | Implemented | GeoDa | Dorling cartogram: indexed route up to 1,073,741,822 rows, explicit all-pairs reference up to 65,536 rows; both at most 256 passes. Device binding and command budgets can impose smaller configurations. | `gpu-spatial-analysis`: `GPUDorlingCartogram` |
+| KG03 | Implemented | GeoDa | Exact natural breaks supports 1,024 rows with materialized costs and 8,192 rows with recomputed costs, both with up to 64 classes. The tiled double-single route supports 16,384 rows and up to 128 classes when only natural breaks is compiled. | `dataframe-analysis`: `GPUClassBreaks`, `GPUClassBreaksOperation` |
+| KG04 | Implemented | GeoDa | Named variable-standardization recipes | `dataframe-analysis`: `GPUVariableStandardization` |
+| KG05 | Implemented | GeoDa | Excess-risk and spatial-rate recipes | `gpu-spatial-analysis`: `addExcessRiskRecipe`, `addSpatialRateRecipe` |
 | KG06 | Partial | DuckDB 1.4.1 | Consumer-required SQL / data wrangling: quoted identifiers, single-key USING, CASE/COALESCE, nullable COUNT done; DOUBLE, WKB, arbitrary strings, right-column projections and UNION open | Published `@luma.gl/graph/gpu-sql` (`GPUSQLContext`); not in this repo |
 
 ## Deliberate boundaries (excluded)

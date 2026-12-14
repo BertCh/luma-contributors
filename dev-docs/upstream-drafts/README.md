@@ -55,6 +55,17 @@ An additional unfiled alpha.16 request, [05: H3 face tables as data](./05-h3-fac
 (DGGS-115), specifies the two tables consumed by extended H3 indexing. It does not change the
 first four draft numbers or their reviewed filing order.
 
-[06: Supported helpers for external command-graph kernels](./06-supported-external-kernel-helpers.md)
-is an unfiled 10.0.0 request to remove `@internal` from seven existing exports. Its reproduction
-uses published entry points and exercises dispatch planning and logical views without GPU execution.
+[06: Logical storage binding ranges](./06-supported-external-kernel-helpers.md)
+requests a supported logical binding-range query for 10.0.4. The unfiled reproduction
+shows why the supported binding resolver currently needs a physical allocation.
+
+[07: Runtime sources and room responses on `AudioController`](./07-audio-runtime-sources.md)
+is an unfiled `@luma.gl/engine` 10.0.x request for the acoustics showcase. It adds three methods:
+`connectEmitterInput` (caller-owned nodes such as `AudioWorkletNode` through an emitter's spatial
+chain), `scheduleBuffer` (runtime-rendered `AudioBuffer`s without a controller rebuild) and
+`setEnvironmentResponse` (replace a reverb bus response in place). It also adds
+`AudioReverbBus.setResponse`. Unlike drafts 01 to 06, it carries a complete patch prepared on a
+local worktree of the luma.gl fork. Fifteen new headless cases pass beside the existing audio
+specs, and a headless reproduction against the unmodified controller shows a clip appended after
+`initialize()` playing silently. Line references cover both 10.0.0 (`src/audio/`) and 10.0.1
+(`src/scenegraph/controllers/`).

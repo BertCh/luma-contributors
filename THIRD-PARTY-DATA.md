@@ -17,6 +17,23 @@ pin their SHA-256: `alps-dem`, `celestrak-ground-tracks`, `chicago-311-rats`, `c
 Source code ported from other projects is not listed here; it carries SPDX headers in the files
 themselves (and, for example, `PARCELS-LICENSE.txt` beside the Parcels port).
 
+## React workbench street backdrop
+
+`examples/deck/react-spatial-analysis/src/streets.json` contains simplified linework from the
+US Census Bureau's [2024 TIGER/Line roads](https://www.census.gov/cgi-bin/geo/shapefiles/index.php?layergroup=Roads&year=2024)
+(public domain). The original files are freely available from the Census Bureau. This is a
+generalized display extract, not an official Census product or a routable network.
+It is independent of the OpenStreetMap-derived `chicago-roads` network.
+
+The three SVG paths show selected Cook County local roads (`tl_2024_17031_roads.zip`, S1400),
+then Illinois secondary and primary roads (`tl_2024_17_prisecroads.zip`, S1200 and S1100).
+Coordinates are east and south in 0.0001° units from 87.7° W, 41.83° N. The extract retains
+vertices within ±6000 horizontal and ±3300 vertical units, omits local segments whose endpoints
+are less than 85 units apart, simplifies at four units and removes duplicate paths.
+The lake outline, tract identifiers and community names reuse the `chicago-boundary`,
+`chicago-tracts` and `chicago-community-areas` showcase data listed below. Four vertices from
+Natural Earth's `ne_110m_lakes.geojson` extend the eastern shore past the Chicago clip.
+
 ## Nearshore wave laboratory benchmarks
 
 The Node test fixtures use published experimental summary values. The Ting and Kirby spilling case
@@ -129,7 +146,7 @@ committed except the small test fixtures listed next. Each page credits its prov
 | [swisstopo SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10) WMTS | Orthophoto mosaics by year | Open Government Data, free use with attribution | `swissimage-zermatt` |
 | [Sentinel-2 L2A COGs on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/) via [Earth Search](https://element84.com/earth-search/) | Surface reflectance, SCL, true colour | [Copernicus terms](https://dataspace.copernicus.eu/terms-and-conditions): free, full and open, attribution | `dixie-spectral`, `dixie-fire`, `ndvi-timeseries`, `sentinel-cloud-repair`, `sentinel-l2a`, Gridlight raster runs |
 | [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access) via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) | 10 m land cover | CC BY 4.0 | `dixie-fire` |
-| [OpenFreeMap](https://openfreemap.org/) | Vector basemap styles (replacing CARTO) | OpenMapTiles schema; data © OpenStreetMap contributors (ODbL), shown live, not redistributed | showcase, explorer and Kepler maps |
+| [OpenFreeMap](https://openfreemap.org/) | Vector basemap styles (replacing CARTO) | OpenMapTiles schema; data © OpenStreetMap contributors (ODbL), shown live, not redistributed | showcase and explorer maps |
 
 **Test fixtures.** Small locked extracts of `alps-dem`, `dixie-fire`, `dixie-spectral`,
 `grand-canyon-dem` and `ndvi-timeseries` stay committed under `test/data/showcase/<id>/` (moved
@@ -232,39 +249,6 @@ terms for routed geometry. [BIXI Montréal open data](https://bixi.com/en/open-d
 `ny-taxi-trips` and `sf-bike-parking` have a dataset entry but no committed data directory (they load
 remotely from deck.gl-data), so nothing is redistributed for them.
 
-## Kepler public sample maps (runtime only)
-
-`examples/deck/kepler-compute` reads the public
-[sample catalog](https://raw.githubusercontent.com/keplergl/kepler.gl-data/master/samples.json)
-at runtime. The [kepler.gl-data repository licence](https://github.com/keplergl/kepler.gl-data/blob/master/LICENSE)
-is Apache-2.0. That licence is recorded separately from source data terms: the catalog's `detail`
-attributes providers but usually does not declare a dataset licence. The UI displays the runtime
-attribution with provider links and this distinction. No sample datasets are bundled or committed
-here. Script-only offline fixtures are gitignored and read-only.
-
-| Sample ID | Source attribution in the catalog | Source licence statement in the catalog |
-| --- | --- | --- |
-| earthquakes | USGS earthquake data | Unspecified; provider terms apply |
-| nyctrips | NYC Taxi and Limousine Commission | Unspecified; provider terms apply |
-| sfcontour | DataSF, San Francisco Elevation Contours | Unspecified; provider terms apply |
-| nyc_earnings | Center for Spatial Data Science, University of Chicago; LEHD source page | Unspecified; provider terms apply |
-| fsq_places | Foursquare Open Source Places, data/schema documentation | Unspecified; provider terms apply |
-| mvt_population | U.S. Census; prepared and hosted by Foursquare | Unspecified; provider terms apply |
-| lake_lucerne_raster | Historic Lake Lucerne PMTiles; provider not named in `detail` | Unspecified; attribution/licence incomplete upstream |
-| wms_conus_cref_qcd | NCEP WMS, MRMS Quality Controlled CONUS Radar Composite Reflectivity | Unspecified; provider terms apply |
-| nyc_census | NYC Open Data, 2010 census tracts and tract populations | Unspecified; provider terms apply |
-| sftrees | DataSF, DPW-maintained Street Tree List | Unspecified; provider terms apply |
-| ukcommute | Nomis, 2011 Census of England and Wales residence/workplace flows | Unspecified; provider terms apply |
-| la_assessorparcels | County of Los Angeles Open Data, Assessor Parcels | Unspecified; provider terms apply |
-| movement_pittsburgh | Uber Movement | Creative Commons Noncommercial Attribution; version unspecified |
-| county_unemployment | Bureau of Labor Statistics; Census Bureau county boundaries | Unspecified; provider terms apply |
-| usdot | No `detail` attribution supplied (hidden legacy saved-map entry) | Unspecified; attribution/licence incomplete upstream |
-| world_flights | OpenSky Network live API, September 3 2019; airlinecodes.co.uk airline information | Unspecified; provider terms apply |
-
-This records catalog declarations, not an independent legal audit or permission to redistribute
-source data. In particular, retain the non-commercial restriction on `movement_pittsburgh`.
-New or changed upstream entries carry their runtime `detail` attribution into the UI automatically.
-
 ## Lens data
 
 Location: `modules/lenses/src/computation-lenses/data/` (formerly
@@ -284,90 +268,3 @@ extracted from `chicago-nature`, `chicago-tracts` and OpenStreetMap-derived data
   scripts from synthetic inputs or from the reference libraries named in each script (for example
   shapely, PostGIS, PySAL, mgwr, GDAL, GRASS). Per-fixture licence provenance has not been audited
   here: UNVERIFIED for any fixture whose script reads external data; see the producing script.
-
-## Curated synthetic samples
-
-All samples below are repository-authored, licensed MIT with attribution to vis.gl contributors; none bundles external observations.
-
-The seeded city samples in `modules/kepler/src/curated/curated-analysis-samples.ts` generate incidents, district rates and regressions, rain gauges, street grids with facilities and demand, period comparisons, facility observations and boundary pairs near a fictional Chicago-area city. Seed offsets create independent realizations. These geographic coordinates do not represent measured observations.
-
-### AX synthetic dasymetric sample
-
-`dasymetric-fractional-support` and its second mapped dataset are repository-authored rectangles,
-densities and extensive totals, generated by
-`modules/kepler/src/curated/samples/dasymetric-redistribution.ts`. They contain no external dataset
-extracts. Licence: MIT; attribution: vis.gl contributors, as declared in that source. The primary
-sample reproduces the synthetic geometry of the existing dasymetric recipe oracle; the second
-changes IDs, column names, planar affine units, density and totals. This record grants no rights
-for other oracle fixtures or real source datasets.
-
-### Curated emerging hot spots synthetic sample
-
-`modules/kepler/src/curated/samples/emerging-hot-spots.ts` generates a seeded 6 × 5
-lattice of events over twelve months, matching the repository's space-time recipe
-fixture. It contains no external observations or third-party data. Licence: MIT;
-attribution: vis.gl contributors. Coordinates are synthetic planar units. A second
-seed generates an independent realization; it is covered by the same licence.
-
-### Curated network disruption synthetic samples
-
-`modules/kepler/src/curated/samples/network-disruption.ts` generates two repository-authored
-directed street networks with facilities and demand points: a closed bridge with a disconnected
-component, and an independently identified parallel-street network with renamed columns. They
-contain no external observations or third-party data. Licence: MIT; attribution: vis.gl
-contributors. Coordinates are synthetic planar units; property travel costs are synthetic minutes.
-Their hand-computed expectations follow the existing expansion and backlog recipe fixtures.
-
-### Curated cell flow topology synthetic samples
-
-`modules/kepler/src/curated/samples/cell-flow-topology.ts` supplies synthetic OD
-weights and deterministic H3 addresses matching the pentagon and antimeridian
-domains in the repository's cell-flow recipe fixture. The second table changes
-the weights, row order, identities and column names. Neither table contains
-external observations or third-party datasets. Licence: MIT; attribution: vis.gl
-contributors. H3 addresses identify grid cells, not measured movements.
-### Curated track quality synthetic sample
-
-`modules/kepler/src/curated/samples/track-quality.ts` generates repository-authored
-planar tracks with a displaced observation, a long time gap and a singleton. The
-interior outlier matches the hand-computed recipe-review fixture. Offsets vary
-position, displacement and epoch for independent realizations. No external
-observations or third-party data are included. Licence: MIT; attribution: vis.gl
-contributors. These synthetic coordinates are in metres; user planar data retains
-its declared coordinate units.
-
-### Curated landscape metrics synthetic samples
-
-`modules/kepler/src/curated/samples/landscape-metrics.ts` contains repository-authored
-4 × 2 and 7 × 3 categorical grids with analytical patch areas and distances. No
-observations, basemap or third-party raster is included. Licence: MIT; attribution:
-vis.gl contributors. Coordinates are synthetic planar units. The first grid matches
-the analytical landscape recipe fixture with recoded class values; the second uses
-a different shape, anisotropic cells, missing cells and negative class codes.
-
-### Curated fleet dwell synthetic sample
-
-`modules/kepler/src/curated/samples/fleet-dwell.ts` generates 32 fictional vehicle
-tracks and three fictional depot zones near Chicago. No vehicle observations or
-third-party data are used. Licence: MIT; attribution: vis.gl contributors. The
-seed offset changes sampling intervals and positions. The independent recipe
-fixture used by the fleet dwell specs is also repository-authored synthetic data.
-
-### Curated drive-time bands synthetic samples
-
-`drive-time-bands-streets` and `drive-time-bands-renamed-oneway` are repository-authored street,
-facility and demand fixtures re-exported by `modules/kepler/src/curated/samples/drive-time-bands.ts` from `drive-time-bands-data.ts`. They contain
-no external observations or third-party extracts. Licence: MIT; attribution: vis.gl contributors.
-Coordinates are synthetic planar units. Street travel costs are synthetic minutes in the primary
-sample and seconds in the second dataset; their hand-computed expectations cover direct edge travel,
-inclusive band boundaries, one-way travel, bent streets, unreachable and unsnapped demand.
-
-### Drainage, surface preparation, zonal exposure and regional change
-
-`modules/kepler/src/curated/samples/drainage-network.ts` supplies a complete 3 × 3 planar slope matching the expansion recipe fixture and a separate 4 × 2 anisotropic survey with two outlets and large coordinate origins. Hand-computed receivers, accumulation and distances accompany both.
-
-`modules/kepler/src/curated/samples/surface-preparation.ts` supplies the four-cell original-donor expansion fixture and an independently named six-cell survey with different dimensions, origin, band, mask and nodata declaration; geographic grids locate publication.
-
-`modules/kepler/src/curated/samples/zonal-exposure.ts` supplies whole-cell ownership, hazard and population counts from the synthetic expansion fixture, plus an independent density fixture from backlog recipe composition with different shape, affine, names, row order, invalid negative density and zero area.
-
-`modules/kepler/src/curated/samples/regional-raster-change.ts` supplies aligned synthetic planar before/after bands and zones: the expansion fixture normalized to uniform cell area 2, and a second north-up survey with different dimensions, bands, missingness, identities, large origins and a zone without grid support. These four sample families include no third-party raster or decoder.

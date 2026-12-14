@@ -342,7 +342,7 @@ invalid geometry) invalidate every measure. Decode the active prefix explicitly 
 submission/readback:
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUTrackQualityRecipeStageStatusPort} from '@luma-contributors/analysis/gpu-network';
 import {decodeGPUTrackSimilarityPairStatus} from '@luma-contributors/analysis/gpu-spatial-analysis';
 

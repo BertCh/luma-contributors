@@ -150,7 +150,7 @@ ratio denominators and can still have a finite accessibility score from other de
 to decide whether that score is available.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUCatchmentAccessibility, type GPUCatchmentAccessibilityProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -265,7 +265,7 @@ must reach the requested weights cutoff even when the search converged. The conv
 completeness evidence without its publication destination, preventing silent loss of that evidence.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUNetworkCostWeights, type GPUNetworkCostWeightsProps
 } from '@luma-contributors/analysis/gpu-network';
@@ -466,7 +466,7 @@ count, `sourceZoneCount`; `columnCount` transfers several variables at once). Th
 grid-aligned zones when `allocate_total` is set to match the denominator (`False` for `'zone'`, `True` for `'overlap'`).
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUArealInterpolation, GPUSpatialLag} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -658,7 +658,7 @@ Segregation indices from a unit-by-group count table, aspatial or spatial (PySAL
   them per frame.
 
 ```ts
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSegregation,
   getGPUSegregationLayout,

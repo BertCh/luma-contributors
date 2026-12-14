@@ -32,7 +32,7 @@ the two `@ts-expect-error` lines to see those diagnostics. The helper example be
 packed-view route that the release added.
 
 ```typescript
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUGraphAlgorithmsDegreeProps} from '@luma.gl/graph/gpu-graph-algorithms';
 
 export function reproduceMissingCSRPorts(
@@ -81,7 +81,7 @@ Extend the new helpers with a shared view representation and expose it for trave
 proposed shape, using the existing “vertex” terminology:
 
 ```typescript
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 export type GPUGraphAlgorithmsAdjacencyView = {
   offsets: GraphDataView<'uint32'>;       // vertexCount + 1
@@ -162,7 +162,7 @@ and `degree-b` for two masks and outputs. The completeness and self-loop require
 still apply to downstream adoption.
 
 ```typescript
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {addGPUGraphAlgorithmsDegree} from '@luma.gl/graph/gpu-graph-algorithms';
 
 export function addMaskedDegree<Parameters>(

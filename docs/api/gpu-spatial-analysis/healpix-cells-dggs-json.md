@@ -171,5 +171,3 @@ system's native zone identifiers and descendant order. A5 topology and A5 1.x ke
 ## Display boundary: `getHealpixCellBoundary`
 
 `getHealpixCellBoundary(nestedKey, order, edgeSegments = 8)` returns a closed longitude/latitude ring with `4 * edgeSegments + 1` positions. It decodes the nested face and interleaved cell coordinates and samples the inverse spherical face projection along each edge. Orders 0–29 and 1–64 segments per edge are accepted. Longitudes follow a continuous branch and can extend beyond ±180°; a polar vertex uses its face meridian. This is sampled display geometry, not an ellipsoidal boundary or OGC ZIRS identifier.
-
-The Kepler catalog's `healpix-cell-aggregation` binding uses this helper to publish GPU cell counts and optional sums/extrema as polygon geometry. The point-to-cell binding retains original point geometry and exact decimal cell ids. Node specs check face corners, seam continuity, validation and interior round trips against the existing CPU indexing twin through order 10; GPU catalog specs check cell ids, aggregate values, polygon publication and overflow refusal.

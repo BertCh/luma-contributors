@@ -35,7 +35,7 @@ For a Chromium WebCodecs `VideoFrame` whose external binding returns premultipli
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const device: Device;
 declare const graph: GPUCommandGraph;

@@ -210,7 +210,7 @@ Pass the resident search output intact so producer `overflow` and `candidateOver
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPULocalKriging, type GPULocalKrigingProps, type GPUNeighborSearch
 } from '@luma-contributors/analysis/gpu-spatial-analysis';

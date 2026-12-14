@@ -25,7 +25,7 @@ S(a, b)  = OT(a, b) - OT(a, a) / 2 - OT(b, b) / 2
 ## `GPUSinkhornDivergence`
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUSinkhornDivergence, getGPUSinkhornDivergenceParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -212,7 +212,7 @@ log masses and dual potentials each use `grid.width * grid.height` packed `float
 raster order. The live `epsilon` uses one packed `float32` row.
 
 ```ts
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   GPUSinkhornDivergenceOperation,
@@ -223,11 +223,11 @@ declare const grid: GPURasterMetadata;
 declare const transportRadius: number | undefined;
 const graph = new GPUGraph();
 const cellCount = grid.width * grid.height;
-graph.addInput('source-masses', gpuGraph.vector('float32', {length: cellCount}));
-graph.addInput('target-masses', gpuGraph.vector('float32', {length: cellCount}));
-graph.addInput('solver-parameters', gpuGraph.vector('float32', {
-  length: GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH
-}));
+graph.addInput('source-masses', {type: 'vector', format: 'float32', length: cellCount});
+graph.addInput('target-masses', {type: 'vector', format: 'float32', length: cellCount});
+graph.addInput('solver-parameters', {
+  type: 'vector', format: 'float32', length: GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH
+});
 
 const crossPlan = {
   sourceLogMass: 'source-log-mass',
@@ -345,7 +345,7 @@ coupling reconstruction. The final word is positive zero and preserves the shade
 rounding order.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   getGPUPointCloudSinkhornParameterValues,

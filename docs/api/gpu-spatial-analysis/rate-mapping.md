@@ -24,7 +24,7 @@ validation; existing caller node-ID collisions, a graph already frozen by compil
 failures during final declaration are outside it. Supply unused recipe/resource IDs on a mutable graph.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   addExcessRiskRecipe,
   addSpatialRateRecipe,

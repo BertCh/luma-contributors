@@ -1,6 +1,35 @@
 
 # Raster analysis
 
+## Hydroclimate
+
+| Question | Workflow |
+| --- | --- |
+| How much water would reference grass lose today? | [Daily weather](./hydroclimate-weather.md) derives vapor pressure, radiation and reference evapotranspiration. |
+| How much water remains in snow and soil? | [Water accounting](./hydroclimate-water.md) partitions rain and snow, advances snow storage and crop depletion, and estimates irrigation demand. |
+| Where are vegetation and surface temperature unusual? | [Satellite indicators](./hydroclimate-satellite.md) compare pixels with historical ranges or estimate water use from thermal observations. |
+
+All 18 contributors operate on aligned float32 buffer bands. Use one packed value per cell and
+separate output buffers. A band can carry a uint32 validity mask, a raw no-data value and a
+scale and offset. Missing input invalidates all results at that cell. When chaining operations,
+pass the producer's validity to `makeGPURasterBand` with each derived field. Grid dimensions,
+band metadata and view bindings are fixed when the contributor is created. Values and masks can
+change between submissions. The largest binding must fit the device's storage limit. Larger
+grids can be tiled without overlap because no operation reads adjacent cells.
+
+## Rivers, water optics, landscape patterns and radar
+
+- [River hydraulics](./river-hydraulics.md) translates depth and speed into discharge and
+  shear estimates. Assess mobility, settling speed and sediment concentration profiles with
+  explicit grain and fluid properties.
+- [Water optics](./water-optics.md) works with calibrated spectral reflectance to correct
+  glint, estimate optical depth and map turbidity, chlorophyll and light penetration.
+- [Landscape windows](./landscape-windows.md) examines neighboring labels for fragmentation,
+  lacunarity, land-cover diversity and sources of disagreement between maps. Include the
+  specified halo when processing tiles.
+- [Radar deformation](./radar-deformation.md) checks phase closure and projects measured
+  displacements between ground coordinates and the satellite line of sight.
+
 ## Check alignment before extracting bands
 
 Retain the upstream `GPURaster({metadata, bands})` until alignment has been checked. A bare band
@@ -8,7 +37,7 @@ or extracted view does not carry enough grid metadata to detect a shifted acquis
 
 ```ts
 import {GPURaster} from '@luma.gl/graph/gpu-raster';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 
 export function createAlignedRaster(redView: GraphDataView<'float32'>, second: GPURaster) {
@@ -123,7 +152,9 @@ values usually belong in a renderer or shader module instead.
 
 - [Monocular depth](./monocular-depth.md)
 - [Multiview depth](./multiview-depth.md)
+- [Camera conditioning from sparse reconstruction](./multiview-depth.md#camera-conditioning-from-sparse-reconstruction)
 - [Calibrated plane-sweep depth](./plane-sweep-depth.md)
+- [Connected regions in an occupied volume](./occupied-volume-regions.md)
 
 - [Promptable image segmentation](./segment-anything.md)
 - [SAM 2.1 promptable image segmentation](./segment-anything-2.md)
@@ -209,7 +240,7 @@ center of a north-up 3 × 3 grid with 1 m cells.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUDistanceField, makeGPURasterMetadata, getGPUDistanceFieldParameterValues,

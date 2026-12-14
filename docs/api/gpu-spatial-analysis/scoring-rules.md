@@ -54,7 +54,7 @@ nodes.
 
 ```ts
 import {GPUEnsembleScores} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const ensemble: GraphDataView<'float32'>;
@@ -185,7 +185,7 @@ therefore retain zero even when their endpoint difference exceeds float32 range.
 
 ```ts
 import {GPUGaussianPredictiveScores} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const prediction: GraphDataView<'float32'>;
 declare const variance: GraphDataView<'float32'>;

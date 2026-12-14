@@ -244,7 +244,7 @@ needed after discarding an encoding. Use one active resumable execution per hand
 import {GPUStudyWindowPreparation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUStudyWindowPreparation>[0];
 const {positions: windowPositions, featureOffsets: windowFeatureOffsets, polygonOffsets: windowPolygonOffsets, ringOffsets: windowRingOffsets, spatialContext} = inputs;
-declare const windowSummary: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
+declare const windowSummary: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 
 const studyWindow = new GPUStudyWindowPreparation({
   positions: windowPositions,
@@ -382,7 +382,7 @@ kdeParameters.write(
 ```
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUKernelDensity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUClassBreaks,

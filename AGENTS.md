@@ -4,7 +4,7 @@
 - Select Node version: `nvm use`
 - Install deps: `yarn install`
 - Typecheck sources: `yarn typecheck`
-- Typecheck tests: `yarn typecheck-tests` ([runner](scripts/typecheck-tests.mjs) preserves caller `NODE_OPTIONS`; defaults to an 8192 MiB heap when no heap limit is supplied; [typecheck exclusions](test/kepler-compute-example-specs.json) are separate from runtime exclusions)
+- Typecheck tests: `yarn typecheck-tests` ([runner](scripts/typecheck-tests.mjs) preserves caller `NODE_OPTIONS`; defaults to an 8192 MiB heap when no heap limit is supplied; [typecheck exclusions](test/spec-exclusions.json) are separate from runtime exclusions)
 - Build packages (ESM + CommonJS + types): `yarn build`
 - Stage a clean release build: `yarn build:release` (see promotion rules below)
 - Verify package entry points: `yarn verify-package-exports` (after `yarn build`; imports JavaScript entries and also requires those that declare a CommonJS target; only resolves non-JavaScript targets such as assets)
@@ -26,7 +26,7 @@ Large source typechecks normally use `NODE_OPTIONS=--max-old-space-size=8192`. T
 runner prints the effective options for each sequential family project and the example/website
 projects, preserves all caller options, and keeps a separate incremental cache for each project.
 Ordinary test roots are grouped by package and the first two directory levels below its test root.
-Analysis runs before lenses, then kepler; analysis-core runs first inside analysis. Imported source
+Analysis runs before lenses and acoustics, and analysis-core runs first inside analysis. Imported source
 dependencies remain part of each TypeScript program. `yarn typecheck` runs one combined source
 project (`tsconfig.check-src.json`, `modules/*/src`); test projects no longer add every source file
 as an unrelated root.
@@ -100,7 +100,7 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
   the effective absolute heap: a lower command-line value can override a NODE_OPTIONS value above
   8192 MiB; an effective value above 8192 MiB is rejected. Percentage and malformed heap options
   are rejected in either position, even when overridden.
-- Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in eight area
+- Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in seven area
   chunks from a data table, including a dedicated perception examples chunk. Memory resets between
   chunks, and two workers are used only where a measured single-worker peak allows. Verify checks
   that the union equals the Node inventory.
@@ -179,10 +179,10 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
 - This repository contains only geospatial and analysis code. Everything else comes from **published**
   `@luma.gl/core`, `@luma.gl/shaders`, `@luma.gl/graph` (and, for examples and tests only,
   `@luma.gl/engine`) through their public package entry points. `yarn check-upstream-first` checks
-  the three packages, their tests, and `examples/deck`, `examples/perception` and `examples/splat`.
+  all four workspaces, their tests, and `examples/deck`, `examples/perception` and `examples/splat`.
   The website is outside the scan. The integration target and accepted
   peer ranges are recorded separately in [the alpha package contract](dev-docs/release-package.md).
-  The integration target is `10.0.0`; peers accept `~10.0.0`.
+  The integration target is `10.0.4`; peers accept `~10.0.4`.
   A target or accepted range is not a claim that the complete GPU/release gate passed.
 - Never import a `@luma.gl/*` path with an `_internal` segment (even one listed in the package's
   exports), deep `dist` paths, or copied luma.gl source. Never fork,
@@ -210,8 +210,9 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
 - `@luma-contributors/analysis`: GPU geospatial and analysis operations.
 - `@luma-contributors/lenses`: computation lenses, views and scenario packs (private until the
   dataset licensing in `THIRD-PARTY-DATA.md` is resolved).
-- `@luma-contributors/kepler`: GPU compute and lifecycle adapters for kepler.gl.
-- Dependency direction is `kepler → lenses → analysis → @luma.gl/graph, @luma.gl/core, @luma.gl/shaders`.
+- `@luma-contributors/acoustics`: GPU acoustic analysis and synthesis.
+- `@luma-contributors/react`: private source workspace for React hooks and Deck views.
+- Dependency direction is `lenses → analysis → @luma.gl/graph, @luma.gl/core, @luma.gl/shaders`.
 
 ## Before committing
 - Always run `yarn lint-fix` after making changes.

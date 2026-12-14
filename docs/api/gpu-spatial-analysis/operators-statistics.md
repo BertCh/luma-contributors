@@ -56,7 +56,7 @@ converted to f32 by one node, exact below 2^24, so the results equal those of an
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUGlobalSpatialStatistics, type GPUGlobalSpatialStatisticsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -340,7 +340,7 @@ and non-star), `Moran_Local`, `Geary_Local` and the statsmodels adjustments for 
 
 ```ts
 import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUNeighborSearch, GPUHotSpotAnalysis, GPULocalMoran,
@@ -622,7 +622,7 @@ Lives in `spatial-autocorrelation/gpu-rate-standardization`.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUAssuncaoReisStandardization, type GPUAssuncaoReisStandardizationProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -671,9 +671,9 @@ Definition (identical to `esda.smoothing.assuncao_rate`), over the `m` valid row
 Composition (no statistic code is duplicated):
 
 ```ts
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUAssuncaoReisStandardization, type GPUAssuncaoReisStandardizationProps, GPUGlobalSpatialStatistics, type GPUGlobalSpatialStatisticsProps, GPULocalMoran, type GPULocalMoranProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -800,7 +800,7 @@ The exported bound is `MAXIMUM_MULTIPLE_TESTING_EXACT_HARMONIC_TERMS = 64`.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUMultipleTestingAdjustment, type GPUMultipleTestingAdjustmentProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -825,7 +825,7 @@ graph.add(new GPUMultipleTestingAdjustment({
 ::lens{scenario=gpu-spatial-analysis.multiple-testing-adjustment rung=graph caption="Trace the hot spot p-values through counting, sorting, the cumulative minimum and scatter."}
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUMultipleTestingAdjustment, type GPUMultipleTestingAdjustmentProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -877,7 +877,7 @@ the valid cells and is not changed by a display mask. `method` is `'benjamini-ho
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPURasterFalseDiscoveryRateMask, type GPURasterFalseDiscoveryRateMaskProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -904,7 +904,7 @@ graph.add(new GPURasterFalseDiscoveryRateMask({
 {/* lens:GPURasterFalseDiscoveryRateMask */}
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPULocalMoran, GPULocalPermutationTest, GPUMultipleTestingAdjustment,
   type GPULocalMoranProps, type GPULocalPermutationTestProps,
@@ -1170,7 +1170,7 @@ exceedance count other than `GPU_LOCAL_PERMUTATION_NOT_TESTED`. Each supplied st
 overwritten every submission.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 declare const statusBuffer: Parameters<GPUCommandGraph<void>['createDataView']>[0];
 // statusBuffer has at least 20 bytes and a fitting aligned device binding range.
@@ -1314,7 +1314,7 @@ shuffle.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPULocalPermutationTest, type GPULocalPermutationTestProps, GPU_PERMUTATION_PARAMETER_LENGTH, getGPUPermutationParameterValues
@@ -2514,7 +2514,7 @@ Replacing a caller-owned candidate destination afterward cannot redirect publica
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUDBSCAN, type GPUDBSCANProps,
@@ -2690,7 +2690,7 @@ restart seed when reproducing a particular run.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUSpatialKMeans, type GPUSpatialKMeansProps,
@@ -2789,7 +2789,7 @@ index is at least 0.98. Membership probabilities, outlier scores, `allow_single_
 selection are not provided.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUHDBSCAN, type GPUHDBSCANProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -3095,7 +3095,7 @@ for provisional partitions, so inspect this evidence before presenting them as f
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUSpatialWeightsMinimumSpanningTree, type GPUSpatialWeightsMinimumSpanningTreeProps,
@@ -3230,7 +3230,7 @@ deviational ellipse and standard distance.
 - Sums are fixed-order, so results are bitwise reproducible.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUGroupGeometry, type GPUGroupGeometryProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -3420,7 +3420,7 @@ uncapped; GPU median overflow reports only that member limit, while upstream com
 flags explain suppressed input-dependent results.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUNeighborhoodSummary, type GPUNeighborhoodSummaryProps,
   computeNeighborhoodSummaryOnCPU, type CPUNeighborhoodSummaryInput
@@ -3498,7 +3498,7 @@ Sums are fixed-order two-level trees, so results are bitwise reproducible. Exclu
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUEmpiricalBayesRates, type GPUEmpiricalBayesRatesProps, GPUGlobalSpatialStatistics, type GPUGlobalSpatialStatisticsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -3572,7 +3572,7 @@ focus row is skipped, where esda would count it twice.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSpatialEmpiricalBayesRates, type GPUSpatialEmpiricalBayesRatesProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -3621,7 +3621,7 @@ The independent effect can have a nonzero mean. [Riebler, Sørbye, Simpson and R
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUBYM2ConditionalMode, getGPUBYM2ConditionalModeParameterValues,
@@ -3718,7 +3718,7 @@ mode reproduces lattice mode.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUEmergingHotSpots, type GPUEmergingHotSpotsProps,
@@ -3938,7 +3938,7 @@ a monotone axis:
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   addSpaceTimeHotSpotsRecipe, type GPUSpaceTimeHotSpotsRecipeProps,
@@ -4005,7 +4005,7 @@ or circleVertices. An empty output is invalid. Counts alone is a genuinely minim
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGeographicDistribution, type GPUGeographicDistributionProps}
   from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const graph: GPUCommandGraph<void>;
@@ -4045,7 +4045,7 @@ azimuthal-equidistant frame.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUGeographicDistribution, type GPUGeographicDistributionProps, GPU_GEOGRAPHIC_DISTRIBUTION_PARAMETER_LENGTH, getGPUGeographicDistributionParameterValues
@@ -4201,14 +4201,14 @@ use that slot.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPURegionStatistics, type GPURegionStatisticsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const graph: GPUCommandGraph<void>;
 declare const device: Device;
-declare const lasso: import('@luma.gl/graph/gpu-core').GraphDataView<'float32x2'>;
+declare const lasso: import('@luma.gl/graph/api').GPUGraphDataView<'float32x2'>;
 declare const lassoCount: GPUParameterBuffer<'uint32'>;
 declare const transform: GPUParameterBuffer<'float32'>;
 declare const positions: NonNullable<NonNullable<GPURegionStatisticsProps>['positions']>;
@@ -4327,7 +4327,7 @@ and difference adjacent CSR offsets. A weights-only join also requires top-level
 The caller-owned views below follow the [readback storage example](./operators-joins.md#readback-destinations-used-below).
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSpatialPredicateJoin, type GPUSpatialPredicateJoinProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -4374,7 +4374,7 @@ The fixed-station exposure example uses `feature-rows` and reduces each zone twi
 the population with a usable prediction and the total population. [Fixed stations to population exposure](./operators-density.md#fixed-stations-to-population-exposure)
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUZonalStatistics, type GPUZonalStatisticsProps
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -4490,7 +4490,7 @@ lon/lat cells that shrink with latitude) are the caller's concern.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUFocalStatistics, type GPUFocalStatisticsProps, getGPUFocalStatisticsParameterValues

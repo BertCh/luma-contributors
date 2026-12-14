@@ -6,7 +6,7 @@ source-polygon coverage and an ancillary raster. Targets own whole raster cells 
 interpolation, transfer and mass accounting on the GPU. It performs no readback or CPU fallback.
 
 ```typescript
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterFractionalCoverageProps} from '@luma-contributors/analysis/raster-analysis';
 import {addDasymetricRedistributionRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';

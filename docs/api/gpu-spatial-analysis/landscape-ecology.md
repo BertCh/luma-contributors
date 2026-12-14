@@ -72,7 +72,7 @@ background cell. Keep `patchClasses[0]` as the class for label 1. Incomplete nat
 the dependent measurements; preserve the input status when retrying.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {addLandscapeMetricsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -197,7 +197,7 @@ fitting labels and sufficient search coverage restores validity, count, measurem
 reconciliation; resubmission can reuse existing allocations when the new input fits them.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {addPatchProximityRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -623,7 +623,7 @@ without application-managed readback/upload glue.
 The CPU operation uses the construction-time `targetCount` to size its outputs and check the number of target IDs at execution.
 
 ```ts
-import {GPUGraph} from '@luma.gl/graph/gpu-core';
+import {GPUGraph} from '@luma.gl/graph/api';
 import {CPUPopulationSupportAlignmentOperation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Number of target analysis-unit rows, fixed when constructing this operation.
@@ -737,7 +737,7 @@ Pass generated or caller-supplied population tables to the deterministic two-gro
 `baseline` and `alignedFinal` population values on the same support:
 
 ```ts
-import type {GPUGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraph} from '@luma.gl/graph/api';
 import {
   GPUSegregationCounterfactualOperation,
   GPUTwoGroupSegregationChangeOperation

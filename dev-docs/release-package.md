@@ -7,21 +7,25 @@ licensing is unresolved in [THIRD-PARTY-DATA.md](../THIRD-PARTY-DATA.md).
 
 ## Tested dependencies and accepted peers
 
-The integration target is published luma.gl `10.0.0`. Analysis, lenses and kepler declare
-`~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`, and `>=21.2.0`
-for `apache-arrow`. The three packages declare `^5.0.5` for their math.gl dependencies.
-The workspace targets loaders.gl `5.0.3` and Apache Arrow `21.2.0`. Exact root dev
+The integration target is published luma.gl `10.0.4`. All four workspaces declare
+`~10.0.4` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`. Analysis, lenses and React also require `>=21.2.0`
+for `apache-arrow`. Analysis and lenses declare `^5.0.5` for their math.gl dependencies.
+The workspace targets loaders.gl `5.0.7` and Apache Arrow `21.2.0`. Exact root dev
 dependencies and resolutions align the installed luma.gl packages with the integration target.
 
+Use exact `10.0.4` versions with Deck `10.0.0-alpha.4`. The peer range also admits `10.0.5`,
+which removed graph entry points used by both analysis and Deck. See the
+[compatibility check](./upstream-workarounds.md#deck-and-lumagl-version-compatibility).
+
 "Tested with" identifies checks actually run against an exact version. Pins and accepted ranges
-state the intended compatibility contract. The API audit for the integration target is in
-[the workaround register](./upstream-workarounds.md#1000-public-api-audit).
+state the intended compatibility contract. The public entry changes and the earlier 10.0.0 audit are in
+[the workaround register](./upstream-workarounds.md#1004-integration).
 
 For a luma.gl bump, coordinate exact pins in the root manifest, the root `@deck.gl/core`
-10.0.0-alpha.3 patch resolution (the kepler-compute, spatial-analysis-explorer and
+10.0.0-alpha.4 patch resolution (the react-spatial-analysis, spatial-analysis-explorer and
 spatial-analysis-showcase examples all use the same deck.gl 10 form; `.yarnrc.yml` carries no package
-extension), and the manifests for the website, the kepler-compute, spatial-analysis-explorer
-and spatial-analysis-showcase examples, and the splat analysis lab. Review the three package
+extension), and the manifests for the website, the react-spatial-analysis, spatial-analysis-explorer
+and spatial-analysis-showcase examples, and the splat analysis lab. Review the four package
 peer ranges and regenerate the lockfile with the coordinated manifest changes.
 
 `apache-arrow` is a **required peer**, with range `>=21.2.0`. Partitioned Parquet scans need
@@ -33,7 +37,7 @@ to 21.2.0 for local integration. External installs resolve DuckDB's own declared
 Arrow data exchange with DuckDB in an isolated consumer before claiming that combination works.
 
 Analysis declares `@loaders.gl/core`, `@loaders.gl/scene` and `@loaders.gl/tables` as runtime
-dependencies at `~5.0.3`. Kepler declares core and tables at the same range. Analysis exposes
+dependencies at `~5.0.3`. Analysis exposes
 the public LAS and COPC declaration types through optional `@loaders.gl/pointclouds` and
 `@loaders.gl/tiles-3d` peers at `~5.0.3`. Install them when using those adapters' types.
 GTFS text preparation and Arrow IPC, GeoParquet and OBJ export load the relevant parser or
@@ -41,8 +45,8 @@ writer when called. The synchronous Overture adapter receives decoded Arrow tabl
 the shared GeoArrow conversion helpers.
 
 Published consumers get ordinary upstream loaders.gl. The root Yarn resolution stages a local
-5.0.3 tables patch for Parquet columns with comma path-key collisions and LIST wrappers with
-named elements such as `xy`. Qualify the Kepler fixtures against the unpatched release before
+5.0.7 tables patch for Parquet columns with comma path-key collisions and LIST wrappers with
+named elements such as `xy`. Qualify the Parquet fixtures against the unpatched release before
 claiming support for those inputs. Wave 2's GeoParquet exporter still requires Arrow IPC for
 attributes that the published Parquet writer can alter, including list, map, decimal and affected
 temporal values. [Parquet workaround register](./upstream-workarounds.md#loadersgl-parquet-in-the-development-workspace)
@@ -90,9 +94,9 @@ receipt.
 | `lint`, `check-upstream-first`, `check-contributor-contract` | Pass; the contract check reports no new findings. |
 | `typecheck`, `typecheck-tests`, `build`, `verify-package-exports`, `check-packed-consumer` | Pass in `yarn verify --from typecheck`; `typecheck-tests` checked all 249 stages with `--no-skip`. |
 | Node project | All seven area chunks pass: 2,981 spec files, 40,551 passed, 398 skipped, none failed. |
-| Headless project | All 2,083 default spec files pass (20,680 passing tests). Verify ran packed chunks 1 to 79; chunk 80 failed on empty suites in three Kepler host specs, a cross-file flake, so the remaining 187 files ran outside verify, 24 files per fresh browser, and pass. |
+| Headless project | All 2,083 default spec files pass (20,680 passing tests). Verify ran packed chunks 1 to 79; chunk 80 failed on empty suites in three retired host specs, a cross-file flake, so the remaining 187 files ran outside verify, 24 files per fresh browser, and pass. |
 
-Not covered: the Kepler example's browser driver scripts and most lens records captured before the
+Not covered: most lens records captured before the
 upgrade.
 
 ## Verify the packed bytes
@@ -200,7 +204,7 @@ fixtures distinguish those failure phases. Without
 `--package-directory` and `--dependency-directory` switches support isolated regression fixtures.
 The checker does not build: run it after a clean build so a stale `dist` cannot be mistaken for
 the current source. It does not replace the lead's source/test typechecks, GPU tests or package
-export checks across lenses and kepler.
+export checks across lenses and acoustics.
 
 ## Release metadata still owned by the maintainer
 
@@ -209,12 +213,12 @@ Confirm the canonical public repository URL before publication. Analysis metadat
 links must be absolute canonical URLs or resolve to files actually shipped in the tarball.
 
 Root README, AGENTS, changelog and roadmap statements about the integration target and publication
-status must agree with this contract. Do not copy an exclusion count into release prose: inspect `test/kepler-compute-example-specs.json`
+status must agree with this contract. Do not copy an exclusion count into release prose: inspect `test/spec-exclusions.json`
 and distinguish runtime exclusions (`excludedFromRuns`) from test-typecheck exclusions
 (`excludedFromTypecheck`). Counts can be obtained without running the tests:
 
 ```sh
-node --input-type=module -e "import {readFileSync} from 'node:fs'; const manifest = JSON.parse(readFileSync('test/kepler-compute-example-specs.json', 'utf8')); for (const key of ['excludedFromRuns', 'excludedFromTypecheck']) console.log(key, Object.keys(manifest[key]).length);"
+node --input-type=module -e "import {readFileSync} from 'node:fs'; const manifest = JSON.parse(readFileSync('test/spec-exclusions.json', 'utf8')); for (const key of ['excludedFromRuns', 'excludedFromTypecheck']) console.log(key, Object.keys(manifest[key]).length);"
 ```
 
 ## Typecheck measurement

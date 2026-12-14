@@ -29,7 +29,7 @@ normal magnitudes are `(1024 + fraction) * 2^(exponent - 25)` and subnormals are
 The decoder reads integer fields, preserving half-float subnormals without `shader-f16`.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterEmbeddingDequantize} from '@luma-contributors/analysis/raster-analysis';
 
 // Packed input has pixelCount * 128 / 4 words; output has pixelCount * 128 floats.
@@ -77,7 +77,7 @@ Encodes float32 vectors to the AlphaEarth int8 format, including vectors produce
 Finite components outside [-1, 1] saturate. The encoder does not normalize vectors.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterEmbeddingQuantize} from '@luma-contributors/analysis/raster-analysis';
 
 declare const pixelCount: number;

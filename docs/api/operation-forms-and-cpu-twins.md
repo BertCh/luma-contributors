@@ -10,15 +10,19 @@ your data lives and who should manage execution.
 
 | Form | Inputs and execution | When to use it |
 | --- | --- | --- |
-| GPU contributor, such as `GPUVariogramModelFit` | Takes caller-owned `GraphDataView`s and produces command nodes for a `GPUCommandGraph`. | Data is already on the GPU and you own allocation, submission and readback. |
+| GPU contributor, such as `GPUVariogramModelFit` | Takes caller-owned `GPUGraphDataView` instances and produces command nodes for a `GPUCommandGraph`. | Data is already on the GPU and you own allocation, submission and readback. |
 | GPU operation, such as `GPUVariogramModelFitOperation` | Takes names of `GPUGraph` values. Extends `GPUContributorOperation`, which resolves those names to views and builds the contributor. | You want the graph to plan intermediate vectors, including a contributor between CPU stages. It runs the same GPU algorithm. |
-| CPU twin, such as `CPUVariogramModelFitOperation` | Extends the published `GPUCPUOperation`. Takes the same operation props and reads and writes the same named values. | The work is small, serial or sensitive to precision, and moving its vectors across the CPU boundary is worthwhile. |
+| CPU twin, such as `CPUVariogramModelFitOperation` | Extends the analysis package's `CPUAnalysisOperation`. Takes the same operation props and reads and writes the same named values. | The work is small, serial or sensitive to precision, and moving its vectors across the CPU boundary is worthwhile. |
 
 Operation forms and twins are exported from their contributor's domain entry point.
-`GPUContributorOperation` and `getCPUOperationFloat32Rows` /
+`CPUAnalysisOperation`, `GPUContributorOperation` and `getCPUOperationFloat32Rows` /
 `getCPUOperationInt32Rows` / `getCPUOperationUint32Rows` come from
-`@luma-contributors/analysis/analysis-core`. luma.gl owns `GPUGraph`, `GPUCPUOperation`,
-`CPUVector` and `GPUVector`; see its [GPU Core documentation](https://luma.gl/docs/api-reference/experimental/gpu-core).
+`@luma-contributors/analysis/analysis-core`. luma.gl owns `GPUGraph`, `cpuCallback`,
+`CPUVector` and `GPUVector`. See its [GPU Core documentation](https://luma.gl/docs/api-reference/experimental/gpu-core).
+When mixing ESM and CommonJS, import `cpuCallback` alongside `GPUGraph` from the same
+`@luma.gl/graph/api` module and call `graph.add(cpuCallback, twin)`. This lets the graph's
+own executor construct the CPU stage. Direct `graph.add(twin)` requires a shared luma.gl
+module instance because the mixed executor checks the stage's constructor.
 When an existing class already uses the operation name, the wrapper is named
 `GPU<Name>GraphOperation`, for example `GPULocationAllocationGraphOperation`.
 
@@ -43,6 +47,14 @@ and [classified point-cloud surfaces](./pointcloud-analysis.md#gpupointcloudsurf
 | [Vecchia conditioning sets](./gpu-spatial-analysis/vecchia-likelihood.md#conditioning-sets-cpu-setup) or [longitude/latitude polygon preparation](./gpu-spatial-analysis/operators-geometry.md#gpulonlatpolygonpreparation) | The caller owns the Vecchia host arrays and uploads them separately. For polygon preparation, the caller owns the outputs and the graph owns scratch. | The caller submits the GPU work. | Reuse Vecchia arrays for the same conditioning sets. Polygon preparation runs as a regular graph stage. |
 | [Raster cost-distance](./gpu-raster/operations-analysis.md#gpucostdistance-and-gpucostdistancepath) or [terrain flow continuation](./gpu-terrain/operators.md#gputerrainflow) | The caller owns persistent state and working values. | The caller submits again and controls restart. | Carry the same bound state across submissions. |
 | [Network centrality continuation](./gpu-network/operators.md#gpunetworkcentralityschedulestep) | The runner owns compiled phase graphs. | The runner submits and reads progress between batches. | Reuse the runner across sequential batches. |
+
+## `CPUAnalysisOperation`
+
+From `analysis-core`, `CPUAnalysisOperation` is the base for CPU twins in a mixed `GPUGraph`.
+Its constructor takes the callback ID, named inputs and outputs, and an `execute` callback.
+Treat input chunks as borrowed for the duration of the callback. Return the declared output
+values and await graph execution before reading them. See the
+[variogram example](#the-same-fit-inside-a-graph).
 
 ## Choosing CPU or GPU
 
@@ -191,8 +203,7 @@ WebGPU device because it uses `GPUGraph`; the pure function above has no device 
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUCPUOperation, GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUData, CPUVector} from '@luma.gl/graph/gpu-data';
+import {CPUData, CPUVector, GPUGraph, cpuCallback} from '@luma.gl/graph/api';
 import {getCPUOperationFloat32Rows, getCPUOperationUint32Rows} from '@luma-contributors/analysis/analysis-core';
 import {
   CPUVariogramModelFitOperation,
@@ -212,7 +223,7 @@ export async function fitVariogramInGraph(
   const binValues: Record<string, Float32Array | Uint32Array> = bins;
   for (const [name, values] of Object.entries(binValues)) {
     const format = values instanceof Uint32Array ? 'uint32' : 'float32';
-    graph.addInput(name, gpuGraph.vector(format, {length: values.length}));
+    graph.addInput(name, {type: 'vector', format, length: values.length});
     inputs[name] = new CPUVector({
       format,
       data: [new CPUData({buffer: values, format, length: values.length})]
@@ -230,11 +241,12 @@ export async function fitVariogramInGraph(
   const fit = location === 'gpu'
     ? new GPUVariogramModelFitOperation(props)
     : new CPUVariogramModelFitOperation(props);
-  graph.add(fit);
-  graph.add(new GPUCPUOperation({
+  if (fit.type === 'cpu') graph.add(cpuCallback, fit);
+  else graph.add(fit);
+  graph.add(cpuCallback, {
     id: 'select-model',
     inputs: {parameters: 'parameters', status: 'status'},
-    outputs: {bestModel: gpuGraph.vector('uint32', {length: 1})},
+    outputs: {bestModel: {type: 'vector', format: 'uint32', length: 1}},
     execute({inputs}) {
       const parameters = getCPUOperationFloat32Rows(
         'select-model', inputs, 'parameters', 'float32x4'
@@ -253,14 +265,19 @@ export async function fitVariogramInGraph(
       // Equal residuals keep the first model; no acceptable fit returns the missing-key code.
       return {bestModel: Uint32Array.of(bestModel)};
     }
-  }));
-  const compiled = graph.compile<Record<string, CPUVector>>(device, {
-    outputs: ['bestModel', 'parameters', 'diagnostics', 'status'],
+  });
+  const compiled = graph.compile(device, {
+    outputs: {
+      bestModel: {type: 'vector', format: 'uint32'},
+      parameters: {type: 'vector', format: 'float32x4'},
+      diagnostics: {type: 'vector', format: 'float32x4'},
+      status: {type: 'vector', format: 'uint32'}
+    },
     outputLocations: {bestModel: 'cpu', parameters: 'cpu', diagnostics: 'cpu', status: 'cpu'}
   });
   try {
     const outputs = await compiled.run({inputs});
-    const selected = outputs['bestModel'].data[0];
+    const selected = outputs.bestModel.data[0];
     const bestModel = new Uint32Array(selected.buffer, selected.byteOffset, 1)[0];
     return {outputs, model: bestModel === 0xffffffff ? undefined : models[bestModel]};
   } finally {
@@ -360,7 +377,7 @@ The expected counts are `[2, 0, 1, 1]`, and the grid overflow flag is `0`.
 ```ts
 import {Buffer, luma} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
-import {GPUCommandGraph} from '@luma.gl/graph';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointDensity} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export async function runPointDensityExample() {

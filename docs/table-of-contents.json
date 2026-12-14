@@ -255,7 +255,8 @@
             "items": [
               "api/gpu-raster/README",
               "api/gpu-raster/operations",
-              "api/gpu-raster/operations-analysis"
+              "api/gpu-raster/operations-analysis",
+              "api/gpu-raster/occupied-volume-regions"
             ]
           },
           {
@@ -313,6 +314,13 @@
             "label": "Analyze time and transport",
             "items": [
               "api/gpu-raster/raster-time-series",
+              "api/gpu-raster/hydroclimate-weather",
+              "api/gpu-raster/hydroclimate-water",
+              "api/gpu-raster/hydroclimate-satellite",
+              "api/gpu-raster/river-hydraulics",
+              "api/gpu-raster/water-optics",
+              "api/gpu-raster/landscape-windows",
+              "api/gpu-raster/radar-deformation",
               "api/gpu-raster/raster-change-monitoring",
               "api/gpu-raster/raster-eof-analysis",
               "api/gpu-raster/raster-diffusion",

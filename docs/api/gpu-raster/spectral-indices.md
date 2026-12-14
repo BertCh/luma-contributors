@@ -9,7 +9,7 @@ scheduled differently from the four analysis recipes:
 
 ```ts
 import {GPURasterNDVI, type GPURasterNDVIProps} from '@luma.gl/graph/gpu-raster';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function addNDVI(graph: GPUCommandGraph, props: GPURasterNDVIProps): void {
   new GPURasterNDVI(props).addToGraph(graph);
@@ -21,7 +21,7 @@ selected channel and its validity before scheduling NDVI. `applyCalibration: tru
 texture band's scale/offset once; the gathered buffer bands below are already calibrated:
 
 ```ts
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPURasterNDVI, GPURasterTextureToBuffer, type GPURasterTextureBand} from '@luma.gl/graph/gpu-raster';
 
 export function addTextureNDVI(
@@ -152,7 +152,7 @@ index is implicitly clipped, so valid results can lie outside `[-1, 1]`. An opti
 
 ```typescript
 import {GPURasterEVI} from '@luma-contributors/analysis/raster-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 
 function addVegetationIndex(

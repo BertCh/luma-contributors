@@ -9,7 +9,7 @@ resource id.
 This lets measurements from two runs share a structural comparison without mixing their timings.
 
 The schema belongs to `@luma-contributors/analysis/computation-record` and does not promise external
-compatibility. The entry builds on the public `GPUCommandGraph` of `@luma.gl/graph/gpu-core`, which has
+compatibility. The entry builds on the public `GPUCommandGraph` of `@luma.gl/graph/api`, which has
 no recording hooks, so recording is done beside the graph by this entry's own recorder. Record
 construction and export operate on plain data without a GPU or DOM; the snapshot and mask-transfer
 helpers below execute GPU work explicitly.
@@ -108,7 +108,7 @@ separate scope stack while sharing nodes, resources and kernel recording with th
 concurrent tasks keep independent namespaces even when they interleave or throw.
 
 ```ts
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUComputationRecorder,
   createGPUComputationRecord,
@@ -145,8 +145,8 @@ For asynchronous graph authoring, prepare application nodes inside the callback 
 through its scoped recorder before compiling the graph. Await all tasks before compilation:
 
 ```ts
-import type {GPUCommandNode} from '@luma.gl/graph/gpu-core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUComputationRecorder} from '@luma-contributors/analysis/computation-record';
 
 // Each call prepares a node with its own unique graph ID.
@@ -196,7 +196,7 @@ replay. If it disagrees, retain the original record and resolve its provenance b
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   createGPUComputationRecord, createGPUComputationCaptures,
   describeGPUCommandGraph, getGPUComputationAdapter,
@@ -318,7 +318,7 @@ They retain their runtime parameter bindings and pipeline sharing; recording doe
 the shader or dispatch. Other hand-built kernels need an explicit registration to carry facts.
 
 ```ts
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {recordWGSLKernelNodes} from '@luma-contributors/analysis/analysis-core';
 import {GPUCubeLayoutTranspose} from '@luma-contributors/analysis/dataframe-analysis';
 import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
@@ -374,7 +374,7 @@ order does not matter. Supply all per-frame scalar settings in `parameters` and 
 `analysis-2026-11-18-review-1`; callers should pass their application/source revision and change it after
 correctness fixes. The library default must advance when library fixes invalidate old comparisons.
 New captures also record `dependencyRevision`, defaulting to the concrete integration target
-`@luma.gl/graph@10.0.0` from `dev-docs/release-package.md`. This is a source-controlled
+`@luma.gl/graph@10.0.4` from `dev-docs/release-package.md`. This is a source-controlled
 revision, not a runtime dependency lookup or the accepted peer range. It does not detect a supported
 peer upgrade in the capturing application: changing only the resolved graph package does not
 automatically change this default or its hash. Supply `dependencyRevision` for the actual capturing
@@ -420,17 +420,27 @@ invalid duration measurements are omitted. A duration alone does not invent begi
 Nodes without timing keep their CPU encode time. Conditional outcomes distinguish executed,
 skipped, and GPU-gated indirect work. The helper does not read timestamps from the GPU.
 
-`submitGPUCommandGraphWithTimings(device, compiled, encodeOptions, {timestamps?})` encodes and
-submits once. When the device has `timestamp-query` (and `timestamps` is not false) it profiles
-every pass through the command encoder's public `timeProfilingQuerySet`; `readTimings()` then
-returns the published timing report for `createGPUComputationMetrics` and frees the query set.
-Without timestamps `timestamped` is false and `readTimings()` resolves to `undefined`, so a record
-states no timing rather than zero.
+`submitGPUCommandGraphWithTimings(device, compiled, encodeOptions)` encodes and submits once,
+returning a submission synchronously. For WebGPU nodes that declare `requiresFrame`, use
+`await submitGPUCommandGraphWithTimings(device, compiled, encodeOptions, {checked: true})`.
+The checked path owns a dedicated `GPUGraphFrame` and waits for queue validation. Only then
+does it publish any `GPUGraphFrameHistory` reserved by the nodes. Encoding or validation failure
+rejects the promise and leaves the previous history in place. GPU execution can still be in
+progress when the promise resolves. Read the outputs and check the operator's status separately.
+
+Both forms use the command encoder's `timeProfilingQuerySet` when the device supports
+`timestamp-query`. Use `{timestamps: false}` to disable profiling. The
+[WebGPU limit of 4,096 queries](https://www.w3.org/TR/webgpu/#dom-gpudevice-createqueryset)
+allows 2,048 compute or render passes per submission, including conditional passes in the
+static estimate. Copy nodes need no timestamp pairs. Larger schedules still run with profiling
+disabled. Call `readTimings()` once to get the published report for `createGPUComputationMetrics`
+and free the query set. Without timestamps, `timestamped` is false and `readTimings()` resolves
+to `undefined`.
 
 The helper owns the query set through encoder creation, encoding, submission and encoder
 disposal. If any of these operations throws, the helper attempts to release the query set before
-propagating the error. If the query set remains live, the next timed submission on the same
-device retries its release before allocating a replacement. When more than one operation fails,
+propagating the error. The next timed submission on the same device retries cleanup of
+all outstanding query sets from failed submissions before allocating a replacement. When more than one operation fails,
 the `AggregateError` exposes the first error as `cause` and lists failures in order in `errors`.
 An encoder disposal error can occur after the device has received the commands. Once the helper
 returns, call either `readTimings()` or `destroy()` to release the query set.
@@ -609,7 +619,7 @@ copy ranges against their backing buffers. Taps end compute-pass coalescing, so 
 `GPUComputationEncodingFlags.taps` and do not present timings of a tapped run as production timings.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUSnapshotArena, GPUSnapshotTap} from '@luma-contributors/analysis/computation-record';
 
 // Reuse the 1,024-word view already written by the producer node `relax` in this graph.
@@ -652,7 +662,7 @@ detect arbitrary device submissions: marking the prefix is the caller's responsi
 `count` includes unsubmitted reservations until they are discarded.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUSnapshotArena} from '@luma-contributors/analysis/computation-record';
 
 declare const arena: GPUSnapshotArena;
@@ -677,7 +687,7 @@ if (keepFrame) {
 For example, reserve two encoders but submit only the first prefix initially:
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUSnapshotArena} from '@luma-contributors/analysis/computation-record';
 
 declare const arena: GPUSnapshotArena;

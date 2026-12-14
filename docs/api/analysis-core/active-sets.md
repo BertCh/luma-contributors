@@ -12,7 +12,7 @@ a suffix. An optional `requiredCount` destination receives the total before clam
 masks and zero-capacity outputs still write every supplied status destination.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUActiveSet, type GPUActiveSetOutput} from '@luma-contributors/analysis/analysis-core';
 
 declare const graph: GPUCommandGraph;
@@ -52,7 +52,7 @@ activates once two distinct orthogonal neighbors have activated. Newly activated
 first contribute in the following round. The operation uses index adjacency.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUActiveSetPropagation,
   type GPUActiveSetPropagationProps

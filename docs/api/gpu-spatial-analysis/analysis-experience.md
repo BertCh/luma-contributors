@@ -58,7 +58,7 @@ Read the logical view's offset and exactly its 2,176 bytes from the backing buff
 
 ```ts
 import type {Buffer} from '@luma.gl/core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_ANALYSIS_SPACING_SUMMARY_LENGTH,
   decodeGPUAnalysisSpacingStatistics
@@ -107,12 +107,9 @@ The composition packs its internal search bounds itself; there is no caller para
 `@luma-contributors/analysis/catalog` exports a host-neutral vocabulary for getting from
 "this is my data" to "this is a suitable analysis, with sensible settings, read correctly". It is plain
 TypeScript: types, tables and pure functions on the CPU. The optional `GPUAnalysisSpacing`
-contributor described above computes resident statistics for this vocabulary. The
-Kepler package builds its dataset profile, operation descriptors, suggestions and result reports on it
-(see `modules/kepler/README.md`); a website or another host can use it the same way.
+contributor described above computes resident statistics for this vocabulary.
 
-The design, the research behind it and its known limits are in
-`dev-docs/findings.md#analysis-experience-model`.
+See [workflow templates](../analysis-catalog.md#workflow-templates) for the shared descriptions and input slots.
 
 ## Questions
 
@@ -131,7 +128,7 @@ gives each a label as a user would ask it, a summary and examples.
 ## Data kinds
 
 Three vocabularies describe what a dataset is: the ontology's data kinds, the website's data types and
-the Kepler catalog's geometry kinds. `data-kind-vocabulary` translates between them
+catalog geometry kinds. `data-kind-vocabulary` translates between them
 (`getGPUAnalysisWebsiteDataTypes`, `getGPUAnalysisDataKindsForWebsiteDataType`,
 `getGPUAnalysisDataKindForCatalogGeometry`, `getGPUAnalysisCatalogGeometryForDataKind`) and
 `GPU_ANALYSIS_DATA_KIND_RECORDS` says which kinds a user can load.
@@ -265,8 +262,7 @@ validity of demand alone does not certify complete accessibility.
   1. Negative numbers, fractions, out-of-range integers and strings remain unrecognized;
   significance flags retain their exact code meanings.
   `normalizeGPUAnalysisClassValue(scheme, encoding, value)` supplies the same conversion to
-  publication encoders. Kepler uses it for row labels as well as legend tallies, so all three
-  nonzero flags in this example publish as `Valid`; significance codes remain distinct.
+  publication encoders.
 - `summarizeGPUAnalysisResult(template, facts)` writes one sentence from typed facts for each of
   `GPU_ANALYSIS_SUMMARY_TEMPLATES`.
 - `deriveGPUAnalysisCautions(facts)` and `getGPUAnalysisCautionText(caution, facts)` give the cautions

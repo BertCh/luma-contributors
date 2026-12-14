@@ -4,6 +4,74 @@ What reviews and measurements established that is still true. Open work lives in
 
 Conventions: device numbers come from one Apple M3 Pro (Metal 3) in headless Chromium unless stated; nothing here was reproduced on a second GPU vendor. "(unverified)" marks an important claim read from code or reasoned, not run. Source comments and specs cite the entries under [Rationale cited from code](#rationale-cited-from-code).
 
+## Environmental raster review
+
+Reviewed 2026-12-12. The [coverage matrix](./coverage-matrix.md#raster-and-remote-sensing)
+links all seven methods guides. Selection favored calculations with an existing raster producer
+or downstream consumer, a published equation and an independent check. The package already has
+climate anomaly and spell accumulators, terrain infiltration and runoff, spectral indices,
+patch metrics, wave-based bathymetry and interferometric coherence. Reuse them where applicable.
+
+| Candidate pool | Selected scope and discriminating check | Boundary |
+| --- | --- | --- |
+| Weather and crop water | [FAO-56 Example 18](https://www.fao.org/4/X0490E/x0490e08.htm) gives 3.88 mm/day at Uccle. The GPU pipeline passes vapor deficit and net radiation into Penman–Monteith and uses the result with [Example 37](https://www.fao.org/4/X0490E/x0490e0e.htm) soil properties. The combined scenario is synthetic. | Supplied bands describe the same local day. Water demand requires an explicit policy for negative daily reference ET. |
+| Snow and runoff | The [phase partition comparison](https://hess.copernicus.org/articles/24/4441/2020/) motivates a two-threshold ramp. Check asymmetric thresholds and melt limited to available snow. | Temperature-index melt omits the energy budget. Use a separate infiltration step before applying soil wetting. |
+| Vegetation and thermal stress | Compare both sensor and corrected [thermal radiance](https://www.usgs.gov/landsat-missions/using-usgs-landsat-level-1-data-product). At fixed calibration the two examples give 290.99 and 302.79 K. | Weekly condition needs matched climatology. Thermal ET needs actual surface temperature and local thermal limits. |
+| Rivers and coasts | Check critical flow against [USGS open-channel hydraulics](https://pubs.usgs.gov/of/1988/0707/report.pdf#page=80), settling in the fine-grain limit, [optical depth ratios](https://pubs.usgs.gov/publication/70122952) and turbidity at both wavelength switches. | Transport capacity alone cannot move bed mass. Optical estimates need calibration and independent observations. |
+| Landscape patterns | Compare windows with identical forest share and different [cardinal adjacency](https://grass.osgeo.org/grass-stable/manuals/addons/r.forestfrag.html). Test a right-edge foreground strip at the maximum 17 × 17 extent. | Four window operations require halos. Whole-patch connectivity and physical areas use other contributors. |
+| Radar deformation | Check [triangle phase closure](https://yunjunz.github.io/files/Yunjun-2019-mintpy.pdf#page=5) across the branch cut with cancelling 65,536-radian edges. Oblique projections of east 2, north 3, up 4 recover east 2 and up 4 given north 3. | Two looks leave one component unconstrained. The caller supplies north motion, reference phase and the sensor bearing convention. |
+
+### Code review and measurements
+
+The numerical and efficiency reviews led to these changes and regression cases.
+
+| Finding | Change | Evidence |
+| --- | --- | --- |
+| Binding a mask for each band could force a second dispatch even when the bands shared a view. | Deduplicate identical mask views and test the combined binding count. Capture inputs once and reject invalid storage at construction. | [Binding, snapshot and refusal tests](../modules/analysis/test/gpu-raster/hydroclimate/raster-cell.node.spec.ts) |
+| Large phases can cancel after the first sum has rounded away a small residual, changing the cycle count. | Carry the rounding error through the triangle sum. Explain sensor sign conventions separately from arithmetic. | [Phase closure and projection tests](../modules/analysis/test/gpu-raster/radar-deformation/radar-deformation.spec.ts) |
+| Either reflectance branch can approach a singularity. | Skip unused branches, reject saturated infrared inputs when active and subtract reflectance from the saturation limit before division. | [Optical boundary tests](../modules/analysis/test/gpu-raster/water-optics/water-optics.spec.ts) |
+| An isolated center may still have a valid forest pair elsewhere in its window. A cropped tile can lose such a pair. | Specify the pair criterion over the entire window and compare the halo-cropped output to direct enumeration. | [Window tests](../modules/analysis/test/gpu-raster/landscape-windows/landscape-windows.spec.ts) |
+
+The scalar kernels share band capture, storage checks, no-data handling, calibrated reads and
+one final store per output. Repeated masks share a binding. If all fields fit eight storage
+bindings, evaluation reads the masks directly. Wider inputs combine masks into the caller's
+validity plane first. A masked or nonfinite cell clears all outputs on replay. A landscape
+scan packs each binary row into bitsets for cardinal pairs and 2 × 2 box counts. A local
+land-cover histogram uses 16 counters. Every landscape window has at most 289 cells.
+
+The [benchmark](../modules/analysis/test/gpu-raster/hydroclimate/raster-cell-benchmark.spec.ts)
+ran in Chromium on one Apple Metal 3 adapter. The 1024 × 1024 precipitation tile had the same
+data and omissions in both layouts. Each of five warm samples includes CPU encode, submission
+and queue completion, excluding uploads and readback. All cells were checked before and after
+repeated submissions and a temperature update.
+
+| Mask storage | Dispatches | Inputs | Outputs | Graph scratch | Warm median and range |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One shared plane | 1 | 20 MiB | 12 MiB | 0 B | 1.1 ms (0.7–2.1) |
+| Four independent planes | 2 | 32 MiB | 12 MiB | 0 B | 0.8 ms (0.7–1.9) |
+
+The timing ranges overlap, so this run establishes the storage and command differences
+without resolving a speed difference. Graph scratch excludes driver allocations.
+
+The [forest benchmark](../modules/analysis/test/gpu-raster/landscape-windows/forest-fragmentation-benchmark.spec.ts)
+used the same adapter, tile size and measurement procedure. A checkerboard makes exactly
+half the centers eligible for a full scan. Inverting it on replay swaps the active half.
+Every cell was checked using the area and top-left color of its clipped window. Both
+radii used one dispatch, 4 MiB of input, 16 MiB of output and zero graph scratch.
+
+| Window | Maximum cells visited per eligible center | Warm median and range |
+| --- | ---: | ---: |
+| 3 × 3 | 9 | 1.6 ms (1.4–1.8) |
+| 17 × 17 | 289 | 5.6 ms (5.1–9.2) |
+
+The larger window increased elapsed time even with fixed buffer sizes. Forest density,
+mask distribution and device affect the result. Reproduce the two workloads separately.
+
+```sh
+yarn test-benchmarks modules/analysis/test/gpu-raster/hydroclimate/raster-cell-benchmark.spec.ts
+yarn test-benchmarks modules/analysis/test/gpu-raster/landscape-windows/forest-fragmentation-benchmark.spec.ts
+```
+
 ## API and naming design
 
 - Pre-alpha rule: one name per concept, no compatibility aliases. A rename removes the old name and migrates every in-repo caller in the same change; CHANGELOG lists it under "Breaking changes before the alpha". Serialized identifiers (lens scenario IDs, committed record names) are never renamed. All `@deprecated` aliases added in the 2026-11 passes (about 186 lines) were retired.
@@ -12,12 +80,36 @@ Conventions: device numbers come from one Apple M3 Pro (Metal 3) in headless Chr
 - Ports: declare each output's format, row domain and order, readable extent, tail policy and missing-value rule. `status.count` bounds a compact prefix; `...Rows` indexes a named source; `...Ids` carries application identities. Bind a distinct destination to every advertised optional port and require a writer, a declared pass-through, or rejection at construction.
 - One `GraphDataView<'uint32'>` is a feature row, an application ID, a keep-mask, a validity flag or a diagnostic code; brands do not help (a fresh view has none, and a brand at allocation would certify what a shader writes later). Use a separate named port per meaning (`neighborRows` beside `neighborIds`, `matchedMask` beside `alignmentCode`) and a decoder for packed codes (`decodeGPUAnalysisSpacingStatistics` is the model).
 - Handoff convention: a producer whose output a consumer needs publishes one readable result (`outputWeights`, `outputPairs`, `outputTopology`) carrying views, row domain, live extent, interpretation metadata and loss evidence; the consumer takes that object whole. Storage stays the caller's. Rebuilding the object from destinations loses evidence, row order, build horizon and vertical datum. Failed patterns: separate `topology` plus `nodedTopology`; a hand-built cost-table object; splat consumers copying a producer's status bit values and capacity; a rebuilt raster band dropping `verticalDatum`.
-- Entry points: one canonical import per task; the catalog is published only at `@luma-contributors/analysis/catalog` (source in `gpu-spatial-analysis/ontology`); a barrel may star another barrel, never an implementation file (1,234 declarations were public only through `export *` on an implementation file, 377 in splat; most are legitimate, so the fix is the rule, not removal by count). Applied 2026-12-01 (D5): 173 implementation wildcards became explicit lists of 1,538 names and 42 accidental exports were removed; kepler leaf wildcards became 973 explicit names. One source for limits: the constant or static `limits` descriptor, referenced by the catalog rather than copied as numbers. State experimental status once in the README, not per declaration. The package root `@luma-contributors/analysis` re-exports only `computation-record` (open: see roadmap).
+- Entry points: one canonical import per task; the catalog is published only at `@luma-contributors/analysis/catalog` (source in `gpu-spatial-analysis/ontology`); a barrel may star another barrel, never an implementation file (1,234 declarations were public only through `export *` on an implementation file, 377 in splat; most are legitimate, so the fix is the rule, not removal by count). Applied 2026-12-01 (D5): 173 implementation wildcards became explicit lists of 1,538 names and 42 accidental exports were removed. One source for limits: the constant or static `limits` descriptor, referenced by the catalog rather than copied as numbers. State experimental status once in the README, not per declaration. The package root `@luma-contributors/analysis` re-exports only `computation-record` (open: see roadmap).
 - Keep the low-level design: a contributor is a class with caller-owned views and one method `getCommandNodes(graph)`; a class gives a place to validate, expose `limits`/`getExecutionPlan` and own prepared state. Do not make contributors native luma.gl logical operations (that would impose names and planner limits on callers holding physical views); the adapter between `GPUCommandGraph` and `GPUGraph` is the seam. Keep also: one kernel builder; chunk planning separate from allocation; named scalar status with distinct causes (scalar status views may alias one packed allocation and be read once); `testing` as private support; CPU twins as independent float64 algorithms.
 - Main structural problem: one operator contract (ports, formats, lengths, word layouts, limits, defaults) is hand-written many times (output type, snapshot list, validation, GPU form, CPU form, packer, shader, catalog, API page, website); most defects are two copies disagreeing. Give one contract one owner where two copies are executed and can be tested against each other (operation forms first); a descriptor framework across all 129 form/twin pairs was rejected.
 - Three silent mechanisms to avoid: deriving shader routes by `.replace()` on reference shader text (use explicit parameters); snapshot helpers whose return type is the full props type but copy only listed fields (state what was copied, `captureConstructionFields`); builders that re-read caller binding descriptors at compile and encode (capture once, publish `node.kernel`).
 
 ## Contributor contract rationale
+
+- Construction and deferred binding must agree. Mutating the original geodesic output map could redirect
+  writes after alias validation. Reusing a terrain scale object could change the generated window
+  while the tile planner retained the original halo. Capture the declared fields, including nested
+  outputs and scales, and keep graph views by identity. Exercise both halves of the contract by
+  replacing the caller's records before graph creation and updating the original buffers between
+  submissions. Orientation flags must also stay disjoint from the feature offsets that the next
+  consumer reads, even though orientation itself only uses ring and polygon offsets.
+- The December 2026 review screened 908 top-level analysis classes with a constructor and
+  `getCommandNodes`. Of 77 that directly retained the first argument, 76 could still read caller
+  records when binding. They now capture the declared fields before validation. The remaining
+  class, `RasterSpectralIndex`, receives snapshots from all four concrete constructors. This
+  source screen can miss aliases and inherited implementations.
+- The [binding tests](../modules/analysis/test/analysis-core/kernel-audit/contributor-binding-snapshots.node.spec.ts)
+  pass temporary records with single-read getters, revoke them after construction and then
+  declare commands. This exercises nested ports, contexts, column lists and raster metadata.
+  The [sampling test](../modules/analysis/test/gpu-raster/raster-sampling/gpu-raster-sampling.spec.ts)
+  also changes the caller's grid, count and destination before binding. A single compiled graph
+  keeps the original bindings and reads updated GPU data on the next submission.
+- A packed float32 band with a live validity mask can skip conversion when scale, offset and nodata
+  are absent. A set mask bit still allows NaN or infinity in the buffer. Rank, fill and terrain
+  window readers check both the mask and the sample and respect the two view offsets separately.
+  Test uncalibrated and calibrated paths, missing neighbours, invalid centres and resubmission.
+  Keep conversion for readers that rely on invalid samples being replaced by a sentinel.
 
 - Forms: a contributor is one class per file, `implements GPUCommandNodeProducer`, with `getCommandNodes(graph)` and `output`. A recipe is a function composing contributors through the recipe builder, writing caller-owned outputs with per-stage status; raw kernels do not live in recipes. Three forms stay: contributor (host owns buffers, encodes a resident graph), operation form with CPU twin (named values, swappable twin), recipe (a question answered).
 - Parallel by construction: no kernel loops over a data-sized range in one invocation. Reductions, counts, argmax, convergence tests and compaction use the published primitives (`GPUReduction`, `GPUCompaction`, scan totals). A small exact algorithm that cannot comply is labelled `tier: 'reference'` with its maximum size, never presented beside million-row contributors unlabelled.
@@ -43,11 +135,18 @@ Conventions: device numbers come from one Apple M3 Pro (Metal 3) in headless Chr
 
 ## Float32 numerics and shader-compiler behaviour
 
+- Rank filtering accepts a JavaScript quantile. Rounding it to float32 before multiplication moves
+  values just below 1/3 or 1/2 across a rank boundary. At construction of the shader, enumerate
+  the at most 289 possible sample counts and encode the greatest `floor(q * n) / n` as an integer
+  ratio. Correct individual counts where binary64 multiplication rounds inconsistently. For example,
+  `(3 / 11) * 11` rounds to 3 while `(3 / 11) * 55` falls just below 15. This retains the specified
+  rank on the GPU without storing a per-pixel lookup table.
+
 - The dominant defect class is conditioning, not wrong formulas: raw normal equations, variance as a difference of sums, products overflowing near 3.4e38, absolute coordinates without a local origin, `floor(v + 0.5)` keys, equality of two rounded distances.
 - Centre before solving (regression, Whittaker, kriging); pre-scale before squaring (global G/Moran/Geary gave NaN at 40,000 values near 3e5).
 - Sums: fixed point with a data-derived unit (a fixed 1/65536 gave a 6.8% high mean at 1e-4 and zero below 7.6e-6), sorted segments, tiled or pairwise merges, `getAdditionRoundingError`. Float Kahan/Neumaier terms are erased by Metal fast math.
 - Never difference three float32 sums in a search objective (`e0'e0 - 2rho e0'e1 + rho^2 e1'e1` goes negative once `u'u` falls below about 1e-7 of `e0'e0`); form residuals per row. `(a - b) - c` with `b` a large mean needs `getRoundedDifference` (integer-bit barrier).
-- Snap and grid keys come from local-origin coordinates (absolute y = 3e6 with tolerance 1e-3 merged vertices 100 m apart). Exact predicates stay in exact integer WGSL; never compare rounded distances for equality. Wide grid bounds (x = 0 over +-3e38) mapped to column 0: wide bounds are scaled by a power of two in the grid coordinate kernels. Metal point density near extents of 2^126: rectangular counts and sums disagree with keys; Kepler rejects endpoints of magnitude 2^125 or more.
+- Snap and grid keys come from local-origin coordinates (absolute y = 3e6 with tolerance 1e-3 merged vertices 100 m apart). Exact predicates stay in exact integer WGSL; never compare rounded distances for equality. Wide grid bounds (x = 0 over +-3e38) mapped to column 0: wide bounds are scaled by a power of two in the grid coordinate kernels. Metal point density near extents of 2^126: rectangular counts and sums disagree with keys.
 - Float32 time: spacing 0.016 at 250,000 units; 0.125 s after three weeks of seconds, 2 s after a year. Rebase in float64 or use word timestamps. Time has no shared contract: three encodings (float32 relative, hi/lo float32, Int64 words), two layouts (cell-major cubes, period-major panels), unit dropped at upload.
 - Tail probabilities are evaluated in log space (Knox Poisson tail); relative-error fixtures.
 - Metal reciprocal division recurs as a defect source (PTS-109, DPC-109); a second vendor is the only real check.
@@ -92,17 +191,13 @@ Measured table: [extended-precision](#extended-precision).
 ## luma.gl 10 usage and adoption
 
 ### Versions and API changes
-- luma.gl core/engine/graph/shaders pinned `10.0.0`; package peers `~10.0.0`; math.gl `5.0.5`, loaders.gl `5.0.3`. Kepler example: deck.gl `10.0.0-alpha.3` (patched core), editable-layers `alpha.4`; explorer/showcase examples use the same deck.gl `10.0.0-alpha.3` as the root; upstream kepler.gl 3.3 (deck.gl 9.4.1, luma.gl 9 shadertools) is the only deck 9 consumer. Patches live in `.yarn/patches/`. Arrow is `>=17` (peer `~10.0.0` in the contract).
+- luma.gl core/engine/graph/shaders pinned `10.0.0`; package peers `~10.0.0`; math.gl `5.0.5`, loaders.gl `5.0.3`. The explorer/showcase examples use the same deck.gl `10.0.0-alpha.3` as the root. Patches live in `.yarn/patches/`. Arrow is `>=17` (peer `~10.0.0` in the contract).
 - Behaviour changes that bite callers: grouped `sum`/`mean` use a fixed-order tree over graph-owned partials (rounded results can differ from alpha.16, including zero-after-cancellation); without a budget they throw `sum partials exceed device limits` at the largest sizes and above 16,777,215 groups, so callers pass `maxReductionScratchBytes` bounded by device limits; node IDs are now `-aggregation-sum`/`-aggregation-finalize`. GPU SQL uses math.gl's parser: reserved words as column names must be double-quoted. Wider SQL plans are admitted (grouping, HAVING, ordering, paging), so publish result rows by the engine's live row identities, not by live-row count. `GPUVectorEvaluator.mapGPUData` keeps the input format after a format-changing transform and then throws `GPUVector data chunks must share the declared format`; workaround: pass `{format}` to `evaluate()`.
 
 ### Adoption: what delegates, what stays local
 - Rule: delegate to a published class only if an adversarial reviewer cannot produce an input that changes a caller's result or loses a supported size. No contributor class is replaceable by a published class; removals were 380 to 460 lines of helpers.
 - Kept local, each with a counterexample: weak-component labelling (zero preflight workload published vs one local; scratch name collides with caller IDs); `GPUCellGeometry` boundaries (H3 cell `0x8ff3ae556185a8e` gives -180 deg for two vertices vs +180 deg in h3-js; Quadbin has no decoder; S2 needs `atan2(0,0)` at a pole); max-p enclaves (192 vs 54 nodes; 2 GiB mask); `GPUSnapshotTap` (arena reservation per encode vs fixed output); DBSCAN centroid sums (stable-sort fixed tree); Louvain dispatch inference (annotation internal, only setter public); turn-table CSR; normalized-difference rounding; `alignTo(65,64)` is 68 upstream; `-0/+0` ordered keys; the Philox sampler; `GPUSnapshotArena` copies; `GPUJacobiPCG` for the resistance solve (declared nodes 51, 85, 153 at budgets 1, 2, 4; 34,833 nodes at 1,024 iterations exceeds the local 32,768 ceiling); graph algorithms for caller-owned live CSR with sentinels and completeness; segmented sort/batch sort/unique/run-length (need dense keys, global sort or GPU-produced segments).
 - Import rules: no `_internal`, deep `dist`, default/namespace imports or direct re-exports; usage census keys by (entry, name). Nine upstream names tagged `@internal` are imported from `@luma.gl/graph/gpu-core` (`getBoundedDispatchLayout`, `getViewBindingRange`, `validatePackedUint32View`, `validatePackedView`, `getBoundedInvocationIndexSource`, `doGraphDataViewsOverlap`, `createTransientVectorView`, types `GPUBoundedDispatchLayout`, `GPUExpression`). AGENTS.md forbids `_internal` paths, not `@internal` tags; `yarn check-upstream-first` reads tags from installed declarations and holds the 347 sites to a shrink-only baseline (`scripts/upstream-first-internal-baseline.json`). Untagged substitutes: `getViewBinding` + `getViewElementOffset` (need a buffer resolver), `GPUDataFrameAnalyticScalarFormat` for `GPUScalarFormat`. A patch release inside `~10.0.0` may remove the helpers.
-
-### deck.gl alpha.1 to alpha.3 and the Kepler example
-- Alpha.3 changed 98 core source files; 11 silent breaks, no type break, all fixed: editor stroke picking (alpha.3 `PathLayer` writes IDs and blends highlight itself; drop the local double blend; attribute-picking `z/w` red channel), effects (`PostProcessEffect` stores `definition`; Kepler `@luma.gl/effects` values are not adapted), `picking.highlightColor` vs `highlightedObjectColor`, redundant `pbrMaterial.dependencies` appends, obsolete `getSubdivisionStep` null.pos assertion.
-- The core patch keeps three upstream defects fixed (zero-viewport / zero-pickable early returns, `cursorState.isHovering` from `picked`, async readback outliving guide layers); still unpatched: same-ID layer replacement during a read, a stale previous-hover layer list, restoration after a rejected readback. Cases: [deck-picker-regression-cases](#deck-picker-regression-cases).
 
 ## Scale limits
 
@@ -115,29 +210,6 @@ Measured table: [extended-precision](#extended-precision).
 - Published `GPUGraph` + `GPUCPUOperation` + `GPUCPUExecution` (readback on first CPU need, upload on first GPU need). Limits: no textures/state vectors; `float32`/`sint32`/`uint32` x1 to x4; no null bitmaps/list offsets; outputs invocation-owned.
 - Contributors are `GPUCommandNodeProducer`s without contract; the bridge is `GPUContributorOperation` (`analysis-core/operations/gpu-contributor-operation.ts`); a twin is a `GPUCPUOperation` subclass over the same names (134 `cpu-*-operation.ts` exist). Twins are written independently in float64.
 - Survey of 512 rows: 60 CPU-preferred, 160 twin-useful, 292 GPU-only. CPU signals: serial (59 of 60), small by construction (35), needs f64 (24), CPU reference exists (22), unrolled rounds (16). CPU-preferred clusters: S2 covering/arc overlay; trajectory split/thinning/Kalman/staypoints; geometry refinement (skeletons, concave hull, CDT); small-cap network routing/Louvain/Tarjan; reference-tier regression/validation/Ward; terrain breach/depression hierarchy; cost-distance path, FIFO watershed.
-
-## Kepler host, workflows and analysis UX
-
-### Analysis-experience model
-- Principles: data speaks first (profile on load, short suggestion list); questions before techniques; one descriptor per operation drives suggestions, forms, template slots, workflow steps and assistant tools; defaults come from data and the result states the rule and value; check requirements before Run; one live page, not a wizard; results explain themselves and offer a next step; curated chains before automatic composition before any canvas. Five ways in over one descriptor: suggested-for-this-data, workflow gallery by question, browse/search/command palette filtered by the active dataset, result-card "Next", assistant.
-- Layering: vocabulary (questions, kinds, measurement levels, requirement ids, default rules, classes, sentences, cautions) in `modules/analysis/src/gpu-spatial-analysis/ontology/analysis-experience/`; profile, descriptors, presentation, curated templates and suggestion engine in `modules/kepler/src/{profile,descriptors,presentation,curated}`; UI in the host. Docs: `docs/api/gpu-spatial-analysis/analysis-experience.md`.
-- Requirements evaluate once, against the profile and bound roles, to `passed | failed | unknown` plus an evidence source (profile statistic, user declaration, GPU validator, not checkable); no per-row or per-frame CPU validation. Many preconditions (valid weights, disjoint coverage) stay `unknown` until a GPU check. Twelve analysis questions (`what-is-at-each-place` added); one data-kind vocabulary replaces three (binding geometry kinds, ontology kinds, website types) with a published mapping.
-- Suggestion engine is a pure function, no model: hard rules (input kinds, satisfiable roles, capacity) make an item `blocked` (visible, greyed, states what is missing); soft weighted rules rank (templates over single ops, uses more of the data, measurement level matches, cheaper first, question diversity, at most one third of slots per family); states `ready | needs-mapping | blocked`; reasons shown; 5 to 8 shown, the rest behind "Browse all that fit"; pair rules when two datasets are loaded. Each of the eight gallery samples yields its expected analysis in the top three.
-
-### Workflow document and workbench
-
-Code: `modules/kepler/src/workflows/`; host `examples/deck/kepler-compute/src/workflow/`.
-
-- One serialisable DAG of steps with typed ports; list, canvas, assistant draft and JSON/TS export are views. Every node is a step; data enters via source steps (`source-dataset` all/selection, `source-geojson`, `source-drawing`); inputs are always connections; positions live on the step; no stored provenance. An unknown `operationId` loads disabled so saved documents survive catalog change.
-- Execution unit is a step (fusion inside a step, as recipes do); hand-off is CPU tables (`WorkflowData`) within the consuming binding's declared row/vertex capacity, checked before each step with the port and limit named. Resident-native hand-off with a fusion planner is the seam, not built. Whole-workflow fusion was rejected: it loses per-step cancel, memory admission and engine mixing, and each contributor has a 32,768 command-node cap.
-- Status is derived from content keys, not stored: key = hash of operation+version, normalised parameters, engine (GPU-capable ops only), source external revision, upstream keys; stale = holds a result for an older key; undo returns steps to done with no rerun; label/note/position/display flags never invalidate. Use a 128-bit content hash (the 32-bit FNV-1a catalog invocation hash is too weak for cache identity).
-- Persistence is host-only `settings.extensions.workflows` (strict whole-member validation). Kepler's Save Map drops unknown top-level keys (`schema-manager.js` `getConfigToSave` iterates registered schemas), so share links and the standalone viewer do not carry workflows.
-
-### Kepler host integration
-
-Sandbox review of 2026-10-28 against Kepler 3.3.0-alpha.18.
-
-- Reliability rules: native consumers assume CPU rows or index arrays and the resident bridge clears them, so give each consumer bounded async access or explicit materialisation, and never let an empty index array mean empty. Resident layer wrappers delegate normal datasets to native classes and show unsupported reasons. Bind controls to a stable filter identity (dataset, field, type), not a positional index. Preserve every category when merging categorical domains. Tag every result with source/control revisions; label stale values; distinguish empty, pending, unsupported, failed. Split/swipe views need device identity per view.
 
 ## Splat family
 
@@ -161,7 +233,7 @@ Sandbox review of 2026-10-28 against Kepler 3.3.0-alpha.18.
 - A narrowly scoped final review converges (2026-12-02): open-ended adversarial reviews of the status rules kept finding new accessor and Proxy variants each round (rounds 3 to 5), while a final review limited to regressions against the pre-pass base and to first-party callers produced a closed list. Scope late reviews that way; record adversarial-accessor cases as roadmap rows.
 - The public export pin classifies value availability through the entry module's type, so `export type *` and type-only named edges are pinned as `type Name`; `UPDATE_EXPORT_INVENTORY=1` rewrites it.
 - Verify always runs typecheck without skipping: TypeScript 6.0.3's incremental hash drops a last line that looks like a source-map comment (TI-09), and review reproduced false-green skips (moved module resolution). A warm full typecheck is only about 5 of 90 minutes. Rejected for verify: persistent browser, `--shard` on one machine, browser `isolate: false`, one two-worker Node invocation. Node area chunks use `isolate: false` per area, so one whole-project Node comparison after landing is recommended.
-- Final gate of the release quality pass (2026-12-02): a headless pre-run of every packed chunk, run without stopping at the first failure, found the stale specs (two in 128 chunks) before the 90-minute gate. The gate then stopped only at kepler chunk 81 with `Browser connection was closed while running tests` and no crash report. The same 24 files fail that way in about half the runs at base bed78b077 too, while either 12-file half passes alone, so it is a cross-file interaction, not a regression (TI-KEPLER-PAGE-CLOSE). The remaining chunks 82 to 128 were run with the plan's file lists. The `scan-phase-contract` digests were already stale at base, although the contract text was byte-identical; they were refreshed in this pass.
+- Final gate of the release quality pass (2026-12-02): a headless pre-run of every packed chunk, run without stopping at the first failure, found the stale specs (two in 128 chunks) before the 90-minute gate. The gate then stopped only at a retired host chunk with `Browser connection was closed while running tests` and no crash report. The same 24 files fail that way in about half the runs at base bed78b077 too, while either 12-file half passes alone, so it is a cross-file interaction, not a regression. The remaining chunks 82 to 128 were run with the plan's file lists. The `scan-phase-contract` digests were already stale at base, although the contract text was byte-identical; they were refreshed in this pass.
 
 ## Packaging and release
 
@@ -173,7 +245,7 @@ Sandbox review of 2026-10-28 against Kepler 3.3.0-alpha.18.
 
 ## Documentation and catalog
 
-- Catalog identity is `{package, exportName}` (entry-point subpath plus export name; two recipes in one npm package collide on a bare export name); family membership is derived from records; "unknown" is an explicit value for status, readback and tier (not `[]`, `'none'` or `'scale'`); records are frozen. Records carry `stability: 'stable' | 'experimental'` (default experimental; nothing is stable until the admission rule, which includes a second GPU vendor, is met); unaudited records read `'unknown'` in the all-entry catalog. Kepler discovery enumerates `getGPUAnalysisOperatorCatalog()` once.
+- Catalog identity is `{package, exportName}` (entry-point subpath plus export name; two recipes in one npm package collide on a bare export name); family membership is derived from records; "unknown" is an explicit value for status, readback and tier (not `[]`, `'none'` or `'scale'`); records are frozen. Records carry `stability: 'stable' | 'experimental'` (default experimental; nothing is stable until the admission rule, which includes a second GPU vendor, is met); unaudited records read `'unknown'` in the all-entry catalog.
 - Do not inherit family facts (`coordinateModels`, `outputBound`, tier) as per-operator claims; use `unknown`/`unspecified` where no operator-level evidence exists (but do not blank coordinate models that have evidence). Availability, evidence, stability and route stay separate.
 
 ## Reference implementations and licensing
@@ -187,6 +259,24 @@ Sandbox review of 2026-10-28 against Kepler 3.3.0-alpha.18.
 ## Candidate future contributors
 
 - Built since the 2026-11-11 survey: `GPUForestInference`, `GPUAdamStep`/`GPUFittingGradientSums`, `GPUGaussianRandomField`, `GPURasterContrastEqualization`. Kept as options (decision 2026-11-20): LRN-06, EMB-03, EMB-04, SIM-03. Other LRN, EMB, SIM, CART and ENC rows were deleted.
+
+## Acoustics
+
+Established by Node specs in `modules/acoustics/test` (run 2026-12-07 after the independent review fixes, 100 files, 631 tests; CPU numbers from one Apple laptop). Each figure below is checked against an independent reference (analytic formula, cited literature value or a different numerical method); checks that only guard the implementation are labelled as regressions in the specs and are not listed here. Open work is roadmap ACO.
+
+- **Radiation units.** `ModalModel.radiationWeights` is far-field pressure per unit modal velocity (`radiationWeightUnits` marks relative and string bridge-force weights). The earlier ω² weights were multiplied by velocity, rendering FEM and plate models +6 dB/octave too bright. The simply supported plate (1,1) weight now matches the analytic compact monopole within 1 % (was a factor 2πf off), and the bank's mode-2/mode-1 level matches the monopole/dipole formula within 0.5 dB (`radiation-units.node.spec.ts`, `modal-resonator-bank.node.spec.ts`). Thin-body dipole radiation (strip added mass, propagation phase) matches Lamb's rigid strip within 0.02 % and a 3D FDTD radiation reference for bar modes 1–3 within +0.05, −0.32 and −0.83 dB (`thin-body-radiation`, FDTD spec). Axisymmetric orders ≥ 2 integrate the finite-wavelength ring far field and get nonzero radiation damping, matching direct surface quadrature to 1e-9 relative (`axisymmetric-radiation.node.spec.ts`).
+- **Contact.** The half-sine Hertz pulse now carries the collision impulse (0.100000 against an RK4 Hertz integration of 0.100000 N·s; it was 0.116979, 17 % high). Dynamic contact is the default for mallets; its contact time matches the RK4 Hertz solution within 0.2 % at 1 and 4 m/s (`hertz-momentum.node.spec.ts`).
+- **Marimba.** Timoshenko beam elements match the exact Timoshenko simply supported and free-free (Huang) frequencies within 0.02 %. With 55 × 20 mm rosewood stock tuned per key, a Richardson-extrapolated 3D T10 solve of the same bars gives fundamentals −1.9, −4.3 and −12.3 cents and ratios 1 : 4.006 : 9.96, 1 : 4.008 : 9.90 and 1 : 4.008 : 9.62 at MIDI 48, 60 and 72; Euler–Bernoulli tuning gave −6.8, −14.7 and −32.1 cents and f₃/f₁ down to 9.21 (`marimba-solid-reference.node.spec.ts`). The remaining treble gap is 3D behaviour of a short, deeply cut bar that a beam model does not represent (ACO-9).
+- **Solid elements.** Linear tetrahedra overestimate the bending fundamental of a bar by 61 % (coarse) and 21 % (refined); quadratic tetrahedra are within 0.56 % of Euler–Bernoulli and agree with Huang's Timoshenko correction (`solid-modes.node.spec.ts`). The sparse Lanczos solver uses a backward-error criterion; 31.6k- and 52.2k-DOF undercut bars converge at about 5e-12 backward error (the old 1e-8 relative residual stalled at 3.3e-7).
+- **Timpani air loading.** Mode-specific baffled added mass on both faces gives (2,1)/(1,1) = 1.467 and (3,1)/(1,1) = 1.917 against measured about 1.50 and 1.98 (Christian et al. 1984, reported, not asserted); the kettle is not modelled (ACO-3).
+- **Church bell.** The built-in profile is a tune-to-target inverse design, not a published casting. Its axisymmetric solve gives hum/prime/tierce/quint/nominal 0.4953/1/1.1828/1.4984/2.0132 (mesh change < 0.09 %), and an independent 3D T10 solve of the same geometry agrees within 0.64 % after two-mesh extrapolation (`church-bell.node.spec.ts`). These ratios are a regression of the tuning, not evidence that the solver reproduces a real bell.
+- **Violin body.** Orthotropic T10 elasticity (Wood Handbook spruce and maple) matches a Timoshenko-corrected orthotropic beam within 0.5 % and the Kirchhoff orthotropic plate within 2 %. With free plates, flexible ribs, bass bar and sound post, free top plate modes 2/5 are 150/327 Hz and back 170/342 Hz (Curtin and Hutchins tap-tone ranges); the first structure-dominated corpus modes are 484, 502 and 550 Hz on the refined mesh (7 % mesh sensitivity; mode identities CBR/B1−/B1+ unverified), against 1.7–2.7 kHz for the earlier clamped isotropic plates. A0 is 247 Hz (`violin.node.spec.ts`).
+- **Stiff strings.** Piano partials 1–10 at A0, C4 and C7 agree with an independent finite-difference stiff string built from the same physical parameters within 0.11 cent (zero stiffness would be 17–415 cents off). The modelled B (2.0e-4, 4.1e-4, 6.2e-3) compares with published 1.6–1.9e-4, 4.2e-4 and 7.7e-3. The dispersion-filtered waveguide holds 15 partials within 3.6 cents of f_n = n f₀ √(1 + B n²) (was 55 cents at partial 15). The FDTD stiff string matches its discrete dispersion law to 1.3e-9 and conserves discrete energy to 7e-8, now asserted at about 10× those values.
+- **Winds.** Sounding pitch emerges from the physical bore length and the radiation filter's phase. Against an acoustic FEM tube with the Levine–Schwinger open end, clarinet notes are +1.1 to +3.7 cents and flute notes −0.3 to −0.7 cents (the flute was −26 to −178 cents before); removing the end correction moves the reference by 17–247 cents (`wind-bore-reference.node.spec.ts`). Piano bass hammer contact (9.2 ms at A0) remains longer than measured (about 4 ms).
+- **Room acoustics.** A specular image-source decay matches an independent direction-quadrature reference (−22.07 against −22.58 dB); a diffuse fixed-flight transport reference decays at the Eyring rate (0.295 s, Sabine 0.408 s). The diffuse tail matches the 4πc/(V·sr) energy theory per octave within 0.5 dB (was −3.5 to −9.6 dB), with 125 Hz seed spread 0.5 dB (was 2.4 dB). The hybrid FDTD branch uses a differentiated-Gaussian source: mean/RMS 2e-4 (was 1.0, a DC pedestal), and its 63/125 Hz octave levels are within 0.15 dB of converged image sources. FDTD walls invert the Paris random-incidence integral; the low-frequency FDTD T60 (1.375/0.379 s at α = 0.1/0.3) matches a weak-loss modal reference within 8 % but is 26 % and 17 % longer than Eyring in the small non-diffuse test room. Analysis octave filters reject the neighbouring band centre by 39 dB (was 14–16 dB) and recover band-dependent T30 within 3 % (was +70 % at 250 Hz). Air absorption follows the ISO 9613-1 formulas (29.4 dB/km at 3981 Hz, 20 °C, 50 %; the old table value was 32.8).
+- **Signal processing.** `estimateFundamentalFrequency` is within 0.3 cent at −30 dB SNR; `estimatePartialFrequency` is within 0.0001 cent and 1e-6 relative amplitude on an off-bin 0.5 s sine at 48 kHz. FFT convolution of 10 s by 2 s at 48 kHz takes 94 ms. The worklet mix has a default output limiter (a 3.0 peak becomes 0.983) and recycles transferred modal-frame buffers.
+- **GPU synthesis** (`modules/acoustics/test/gpu-synthesis`, headless specs on Apple Metal). The float32 modal twin matches `ModalResonatorBank` with dynamic Hertz contact to 4.9e-7 relative over 0.5 s (contact peak, duration and momentum within 0.001 %), and `GPUModalBank` matches the twin to 2.9e-6 over 22 blocks with per-element tiled reduction (no per-mode scratch). Stiff-string partials 1–5 are within 0.005 cents of the scheme's discrete dispersion and the fundamental within 0.1 cents of f₀√(1+B); partial decay within 5 % of b₁ + b₃f²; slow-load bridge reaction within 1 %. Square membrane modes are within 0.003 cents of discrete dispersion; the 64² circular staircase is about 15 cents flat (ACO-18). String and membrane GPU output is within 4× the twin's own float32-vs-float64 error (WGSL may fuse multiply-adds). The mixed GPU engine matches the CPU engine to 4e-5 of emitter peak, including a GPU-to-CPU state handoff; 512- and 4096-frame blocks are bit-identical on the CPU. GPU MIMO convolution matches direct convolution to 7e-7 of output peak. GPU ms per 512-frame block (benchmarks): 256 strings + 64 bodies + 64² membrane + 128 × 128 modes 4.8 (budget 10.67); convolver 32 inputs × 2 outputs, 2 s responses 1.1. The CPU fallback renders that mixed 64² scene at 0.27× real time (ACO-19). Clip parity: the GPU modal bank and GPU engine match `ModalResonatorBank` / `ElementStemRenderer` clips for marimba (with tube), bell and timpani to ≤ 5e-5 (twin) and ≤ 1e-4 (GPU) of peak with zero onset lag, under both radiation laws; a modal strike sounds on its own frame. The harp (FD string, one-way body) differs from the waveguide clip by up to 2.5 cents in partials 1–5 and 1.9 dB first-second RMS until two-way coupling (ACO-17). With `radiationLaw: 'acceleration'` (q̈/ω), the resonant level is within 0.03 % of the velocity law, 0.3 f_mode drive radiates 0.2999×, and the tube keeps its tube-on/off gain within 0.7 %. A long yarn contact on a 554 Hz bar (5 ms, 2.75 periods) leaves a thump 34 dB over the tone (25 dB with the acceleration law); per-pitch mallets fix it. After a WebGPU map/unmap, per-element loops over SharedArrayBuffer-backed arrays in that isolate ran 2.1× slower in Chromium 151; ordinary typed arrays were unaffected.
+- **Render speed** (seconds of audio per CPU second): marimba MIDI 60 with dynamic contact 978× (half-sine 852×), piano C4 49×, clarinet C4 342×, flute C4 180×.
 
 ## Spatial perception parity with Molmo 3
 
@@ -394,7 +484,66 @@ Reproduce named controls with `node scripts/experiments/vertical-slice-controls.
 - Quality: pre-fix `recipe-hot-spot-lattice` with BH flagged 39 of 220 pattern-free datasets (17.7%); after fix 2 of 220 (0.91%); uniform points with `multipleTesting: none` flagged 9.6% of cells.
 
 ### Performance
-- Kepler analysis journeys (baseline 2026-11-14, headless Chromium 151, M3 Pro; script lower bounds): gallery sample to first result 8 to 9 actions; point hot spots 11 (default field) / 12 (meaningful field); catalog operation on built-in sample to published layer 6; about 1 s per journey. Targets not met or qualified: live parameter change within 500 ms (Liu and Heer 2014); profile of 1,000,000 points x 8 columns: metadata same frame, column stats within 1 s, spacing within 10 s.
+
+- Shared WGSL and chunk-group kernels resolve each logical view on every encode. When the
+  physical resources stay the same, the JavaScript binding record and its ranges are reused.
+  Rebinding one resource copies the record and preserves the other ranges. This makes no
+  assumption about device bind-group reuse.
+- Computation-record validation indexes IDs by their first occurrence and checks alias lifetimes
+  within each allocation. Ordered, disjoint reuse skips earlier intervals. Unordered overlaps
+  still produce one issue per conflicting pair. On a synthetic graph with 2,048 nodes, one
+  binding per node and 2,048 single-node lifetimes cycling over 64 allocations, the local Node
+  22.23.4 median fell from 296 ms to 1.4 ms over nine alternating runs after warmup.
+  This measures host validation only. A thousand generated cases with repeated IDs, invalid
+  endpoints, retained buffers and unordered lifetimes produced identical diagnostics.
+- Complete-case PCA can share column extrema because each column uses the same accepted rows.
+  At 16 columns and 1,048,576 input rows, the first extent pass needs 8 records per tile instead
+  of 136, reducing its scratch from 17 MiB to 1 MiB. Pairwise Pearson correlation still needs
+  separate extents for each pair because the accepted rows can differ.
+- Temporal means and extrema stream each cell's observations once. Only the median needs the
+  sorted value and date arrays. Spatial rank filters at quantiles zero and one likewise keep a
+  single extremum. Interior quantiles still sort the bounded window.
+- Sparse network cost tables reset only reached distance labels between sources. They sort
+  reached targets when that costs less than scanning all nodes, preserving ascending CSR output.
+  Dense source rows still use a linear scan. The GPU cost-table and cost-weights prefix scans
+  use two alternating banks, trading 1 KiB of workgroup storage for eight fewer barriers per
+  256-lane chunk.
+
+#### Contributor measurements (2026-12-12)
+
+These are isolated CPU medians on Node 22.23.4. The fixtures have different sizes and
+costs, so they do not support a library-wide speedup. Some measure the inner algorithm
+with common validation excluded from both runs.
+
+| Fixture | Before (ms) | After (ms) | Runs |
+| --- | ---: | ---: | ---: |
+| Computation record, 2,048 nodes and 64 rotating allocations | 295.87 | 1.41 | 9 |
+| Kernel bindings, 200,000 resolutions of eight stable buffers | 21.66 | 16.24 | 9 |
+| Network cost table, 6,000-node ring with cutoff 2 | 52.96 | 1.93 | 7 |
+| Visvalingam line simplification, 10,000 rows | 153 | 3.25 | 5 |
+| Nested interpolation validation, 400 rows and six candidates | 200.94 | 38.08 | 9 |
+| Balanced sampling, 4,096 unweighted draws from 8,192 rows | 124.9 | 17.1 | 3 |
+| D8 flow, 384 × 384 geographic grid | 348 | 88 | 7 |
+| Voxel means, 250,000 rows in a 32³ grid | 106.65 | 6.26 | 5 |
+| Hard box suppression, 512 boxes | 5.05 | 1.35 | 25 |
+| S2 cover, 4,096 level-6 cells reduced to 2,048 | 2.13 | 1.09 | 35 |
+| Spectrogram, 256 Hann-windowed frames of 1,024 samples | 13.60 | 6.27 | 7 |
+| Lens comparison, 128 × 128 raster | 32.87 | 0.66 | 9 |
+
+The raster and spatial validation benchmarks also checked 30 WebGPU workloads on
+one Apple Metal adapter in Chromium. Each case checked the first execution, warm
+replays and changed inputs on the same graph. The medians below include encoding,
+submission and queue completion. They exclude input upload and output readback.
+There was no pre-change WebGPU timing run.
+
+| Workload | Five warm runs (ms) | Three runs after input update (ms) |
+| --- | ---: | ---: |
+| Temporal mean, 512 cells × 31 slices | 0.5 | 0.5 |
+| Region graph, 128 × 128 cells and 32 regions | 1.9 | 1.0 |
+| Seasonal break, 32 cells × 64 slices | 9.3 | 9.4 |
+| Nested interpolation, 256 rows and two candidates | 2.6 | 2.4 |
+
+Run these fixtures with `yarn test-benchmarks raster-performance-benchmark.spec.ts spatial-validation-performance-benchmark.spec.ts`.
 
 ### Scale and size of the library (snapshots)
 
@@ -413,15 +562,14 @@ Decision, then reason. Open maintainer decisions are in [roadmap.md](./roadmap.m
 - Alpha held until one full uninterrupted gate passes on the committed tree plus a clean `build:release` (unpublished-state integrity over speed). Promotion needs the verified archive and unchanged inputs.
 - Stable/experimental catalog tiers, default experimental, until the second-vendor admission rule is met (avoids unearned stability claims). Five journeys after alpha.
 - luma.gl: land first, assess alphas with `scripts/upstream/diff.mjs`, bump separately from numerical changes (now 10.0.0). Delegate to published API only when an adversarial reviewer cannot break it. Keep `@internal` imports behind a shrink-only baseline (no untagged equivalent exists). Do not adopt unpublished reusable-compilation unification.
-- Deleted the 5,060-line lens chart kit and an orphan helper (no importer; the showcase has its own charts). Removed intermediate node IDs stay; default node IDs and order are not a compatibility surface (maintainer, 2026-12-01). The Kepler wide sort is one SQL query since 2026-12-01: it admits every size the old programs did (more above about 2.08 million rows). Views that are not word-aligned are refused, as published luma.gl 10.0.0 refuses them, and Kepler falls back to DuckDB. Backed out exact-key grid offsets, sparse-key SQL grouping and direct Markov period views (cost or wrong results).
+- Deleted the 5,060-line lens chart kit and an orphan helper (no importer; the showcase has its own charts). Removed intermediate node IDs stay; default node IDs and order are not a compatibility surface (maintainer, 2026-12-01). Backed out exact-key grid offsets, sparse-key SQL grouping and direct Markov period views (cost or wrong results).
 - Keep local `GPULocalFrameProjection` (published route more accurate, 6.5 to 29x slower). Fill holes: do not adopt published components until `iterationCount` meaning is chosen. Twins via `GPUContributorOperation`; the packed-transfer speedup is upstream work. Fork code is reference; ports go upstream.
 - Vecchia: exponential and Matern 3/2, nugget floor 1e-3, a failed site NaNs the total. Hawkes: floor = smallest normal float32, pairwise tile merge. fp64: published `fp64arithmetic` only through `createWGSLKernelNode` with the integer variant forced; fixed point for sums, local exact kernels for predicates. Sporadic hot spot follows current ArcGIS. Probit `tolerance` above 1e-2 is rejected. Contract section 11 and `upstream-workarounds.md` section 6 are the standing numeric policy and register.
 - Test tiers: selection never certifies a merge; static symbol graph, not `vitest related`; slow-manifest threshold 8 s in and under 5 s twice to leave, unmeasured files default fast (prevents churn); verify always typechecks without skipping.
-- Kepler analysis-experience choices (ratified 2026-12-01, D11; previously provisional): vocabulary in analysis, adapters in kepler, UI in host; roles guessed but never blocking; synthetic samples only; host router assistant; no significance from sampled previews; CPU-table hand-off; host-only workflow persistence; a stale result stays visible and is marked; assistant draft-only.
 - Decided 2026-12-01: the catalog is published at `@luma-contributors/analysis/catalog` and the package root exports its lookups (the recorder stays at `computation-record`); compatibility paths survive only where committed records read them (none did: lowering key and callback, one-argument input getter, removed-prop diagnostics and compatibility URLs removed); the section-7 names changed without aliases (`sceneRows`, `extractionCellIndices`, `'first-surface'`/`'maximum-weight'`, `neighborCount`, `GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT`, `'single-ring-polygons'`).
 - Lead decisions of 2026-12-01 (release quality pass; delegated by the maintainer, "good clean bug free code nice interfaces"; evidence in the pass's T3 decision review):
   - D1 space-time cube occupancy: an event lattice with no declared analysis mask defaults `occupiedCellsOnly` to true (Esri create-cube includes only locations with data in some step); `false` opts out; caller locations or an explicit study-area mask keep their domain.
-  - D2 speed outliers (MOB-03 / FX-08): point-centred detection is the default in the recipe and the Kepler binding; `step` stays explicit.
+  - D2 speed outliers (MOB-03 / FX-08): point-centred detection is the default in the recipe; `step` stays explicit.
   - D3 lag ML rejection (DEC-LAG): the CPU twin matches the GPU on a rejected stationarity candidate: table and fit summary cleared, row count and defined diagnostics kept, status 3, `converged = 0`.
   - D4 splat statistics (design-review decision 6): downstream statistics are over retained, eligible scene rows; documented with a simplify-to-statistics fixture.
   - D5 public surface (design-review decision 7, DR-14): third-party contributor authoring is outside the first-release compatibility promise. `/analysis-core` and every area barrel use explicit export lists; `export *` is allowed only for a subdirectory `index` barrel, never an implementation file (an AST rule and a pinned inventory enforce it). Accidental exports (42 names) were removed.
@@ -429,8 +577,8 @@ Decision, then reason. Open maintainer decisions are in [roadmap.md](./roadmap.m
   - D7 validity names: `validity` on a band, `output.validity` inside a result, `outputValidity` only on flat signatures; `seedMask`, `conditionResult` and Hampel flags keep their meaning.
   - D8 statistic names, scope: statistic reduction outputs (`minimum`, `maximum`, `mean`, `sum`, `range`, `variance`, `standardDeviation`, `median`, `weightSum`) are singular per row in raster cell, raster zonal, point zonal, group, temporal, value-cube, fractional-zonal and cell table/pyramid outputs. Their counts are named by population: `cellCount` (assigned cells), `validCount` (accepted values), `rowCount` (assigned input rows), `pointCount` (assigned points), `count` (unqualified cardinality). One destination offering both estimators says `sampleVariance` / `populationVariance`; otherwise the property doc states the divisor. Rule: per-row count columns of other kinds (`classCounts`, `vertexCounts`, `pairCounts`, `levelCounts`, `neighborCounts`) keep their plural names; packed bundles (`GPUColumnProfileOutput.counts`, global statistics `counts`) keep name and layout; fixed-point and float encodings of one sum are `fixedPointSum` and `sum`.
   - D9 raster affine (raster-fields-05 / STD-06): the frame affine is authoritative for contours, bands, rings and LIC output; `extent` and `outputPlacement` are removed and callers no longer reverse rows.
-  - D10 Kepler General G negative-value diagnostic (FX-05), zonal distribution overlap metadata (`lowest-row`), and capture fails on work still pending at the deadline (LUM-34).
-  - D11 settled by keeping current behaviour: FX-03/FX-05 analysis behaviour, HDBSCAN `minimumSamples` 32, the walking-cost GRASS rounding (the spec allows four ULPs), the documented raster variance divisors, no new Arrow-copy consumers, the fill-holes border flood (LUM-09), dataframe-10 numerical ties, the provisional Kepler/AX decisions, discovery hints (design-review decision 4), declined LR-19 references, INT-08, S2 covering winding (FIX-S2COV).
+  - D10 General G negative-value diagnostic (FX-05), zonal distribution overlap metadata (`lowest-row`), and capture fails on work still pending at the deadline (LUM-34).
+  - D11 settled by keeping current behaviour: FX-03/FX-05 analysis behaviour, HDBSCAN `minimumSamples` 32, the walking-cost GRASS rounding (the spec allows four ULPs), the documented raster variance divisors, no new Arrow-copy consumers, the fill-holes border flood (LUM-09), dataframe-10 numerical ties, discovery hints (design-review decision 4), declined LR-19 references, INT-08, S2 covering winding (FIX-S2COV).
   - Still blocked: DEC-PACKAGE, DEC-SECOND-GPU, the WEB-INT-16 font licence reading, real-data admission (AX-31, LR-20, SPL-08), and the R `splancs` fixture for dataframe-10 (R is not installed; the Python port stays).
   - Scope: LR-D1 holds; new operator families and L-size capabilities wait until after the alpha.
 - Line integral convolution determinant limit (2026-12-01): construction and the packer reject a packed float32 normalized determinant `|ae - bd| / (|ae| + |bd|)` below 2^-12 (`GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT`). In the determinant study, Metal degraded at about 1.9e-9. The CPU oracle and WGSL interpreter agreed at 1, 2^-4, 2^-8, 2^-11 and just above 2^-12 at three axis scales. The 2^-12 threshold leaves about 11 significant bits through cancellation, a margin of about 2^17. The study replaced compensated Dekker arithmetic for the determinant with rejection and preserved the ordinary words. The separate velocity correction checks each adjugate numerator for cancellation, aligns the exact 48-bit products in up to 50 bits and subtracts them before rounding. An exact zero can replace a spurious ordinary residual. Power-of-two scaling protects the sampled norm when a significant square can underflow or the sum of squares can overflow. The upper guard can also select the scaled path for a finite squared norm near overflow. Bilinear interpolation precedes the guard, so subnormal weighted terms can flush to zero even when the stored velocities and the exact interpolated speed are normal. The scaled norm can round to a nearby finite speed or positive infinity at the float32 overflow rounding boundary.
@@ -529,7 +677,7 @@ Method: in-file wall seconds (the sum of per-file `endTime - startTime` from the
 
 Cited by: `dev-docs/upstream-proposals.md` (deck core picker proposal), `dev-docs/roadmap.md` (L10-07).
 
-Proposal: the async ID draw snapshots the effective data reference of each leaf and its composite ancestors; a hit moves to a matched live layer only if the sampled data references and composite chain still match, for both point readbacks and rectangle reads, before resolving the feature object. In-place edits that retain the same data reference have no reliable generation marker. Keep the sync and async early no-hit paths, the cursor's `info.picked` check and live draw filtering from the existing patch; restore every affected live layer in `finally`. Fixture: installed ESM DeckPicker and the draw/readback fixture in `modules/kepler/test/deck-editor-picking-lifecycle.node.spec.ts`. Six regression cases (each fails on the current patch):
+Proposal: the async ID draw snapshots the effective data reference of each leaf and its composite ancestors; a hit moves to a matched live layer only if the sampled data references and composite chain still match, for both point readbacks and rectangle reads, before resolving the feature object. In-place edits that retain the same data reference have no reliable generation marker. Keep the sync and async early no-hit paths, the cursor's `info.picked` check and live draw filtering from the existing patch; restore every affected live layer in `finally`. Fixture: installed ESM DeckPicker and the draw/readback fixture in `modules/analysis/test/analysis-core/deck-editor-picking-lifecycle.node.spec.ts`. Six regression cases (each fails on the current patch):
 1. Same ID, changed data during ID read: the stroke's `getCurrentLayer()` returns a replacement with the same ID, new `props.data` and separate spies; expect no hit, no feature callback, no second draw, no disabled index on either instance (current patch resolves and disables on the captured stroke).
 2. Same ID, changed data during Z read (float depth framebuffer, `unproject3D: true`): expect no hit, no sampled depth in `emptyInfo`, no disabled index; repeat with a changed parent data reference and a shared child data reference.
 3. Same ID and unchanged data during ID read: expect the hit, feature callback and temporary exclusion on the replacement only; a following draw uses the replacement and its exclusions are restored once (current patch uses the outdated layer).

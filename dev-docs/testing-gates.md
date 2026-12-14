@@ -4,7 +4,7 @@ The workspace-only helpers in `modules/analysis/src/testing` are not published p
 
 CI builds all three workspace packages before any package-backed typecheck. Both the main test
 job and the separate website job run `yarn build` after dependency installation, with an 8192 MiB
-heap. The example checks cover showcase, explorer and kepler-compute; the website keeps its own
+heap. The example checks cover showcase, explorer and the React workbench; the website keeps its own
 unchanged project configuration. A source-only checkout has no usable analysis package declarations
 until that build completes. `ci-app-typechecks.node.spec.ts` guards the per-job build order and
 the four application commands.
@@ -114,7 +114,7 @@ and recipe headings against their entry exports. A guide can explicitly name ano
 entry for cross-family contributors. Missing pages, empty inventories and zero checked headings
 fail. The runtime gate walks runtime imports and re-exports, including dynamic imports and
 `require`, and rejects visualization, host-package and private testing dependencies with an import
-chain, including `@kepler.gl`, the analysis-test alias and literal backtick dynamic imports.
+chain, including the analysis-test alias and literal backtick dynamic imports.
 Type-only dependencies do not count. Kernel contributor discovery includes `analysis-core`
 and inherited producer methods; the existing fitting cases serve both the focused suite and
 library-wide coverage. Non-contributor core classes have explicit helper classifications.
@@ -145,7 +145,7 @@ wholly inside one command; run on a quiescent checkout. Successful partial captu
 changed-input evidence in `inputChanges` and remain partial without failing solely because their
 requested outputs changed inputs.
 
-Node runs in eight area chunks from a data table in `scripts/verification-policy.mjs`, including a
+Node runs in seven area chunks from a data table in `scripts/verification-policy.mjs`, including a
 dedicated chunk for the perception examples. Each chunk has a fresh JSON report and its recorded
 worker count (two only where a measured single-worker peak
 allows; `VITEST_MAX_WORKERS`/`VITEST_MIN_WORKERS` are removed from the child environment). The union
@@ -192,11 +192,9 @@ the wrapper and descendants, and excludes OS/driver GPU allocations. The existin
 Verification and release staging use the same identity helper. It records HEAD, a SHA-256 over
 Git-listed working-tree file names and bytes plus recursively inventoried modules, examples, test
 helpers, scripts and website inputs regardless of Git ignore rules, the independent `yarn.lock`
-SHA-256, resolved dependency versions and Node/Yarn/npm versions/platform/architecture. Ignored
-optional cached Kepler Arrow/config fixtures are included when present, and their addition/removal
-changes the identity. Generated `dist`, `.typecheck`, compiler caches, `.git` and `node_modules` are
+SHA-256, resolved dependency versions and Node/Yarn/npm versions/platform/architecture. Generated `dist`, `.typecheck`, compiler caches, `.git` and `node_modules` are
 excluded from the source digest; installed versions are recorded separately, including package-local
-peer resolution for analysis/lenses/kepler. Same-name source edits and test edits change the
+peer resolution for analysis/lenses/acoustics. Same-name source edits and test edits change the
 identity. The tool list includes `@vis.gl/dev-tools` and the Playwright/playwright-core versions
 resolved from the browser adapter, with available Chromium build metadata. Missing installed
 versions are explicit nulls, never inferred from a peer range. An exported source tree without Git

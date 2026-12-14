@@ -42,7 +42,7 @@ and `overflow` guards, the last three as in `GPURasterRegionMeasurements`.
   touching labels, so `'merge'` is meant for segmentation label rasters.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURasterPatchMetrics, GPURasterSieve, getGPURasterSieveParameterValues} from '@luma-contributors/analysis/raster-analysis';
@@ -90,7 +90,7 @@ Raster labels use zero for background and IDs `1..N`; the legacy `patches` prop 
 zero-based patch rows, so passing the raw raster labels under that name changes membership.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterPatchLabels} from '@luma-contributors/analysis/raster-analysis';
 import {addLandscapeMetricsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
@@ -382,7 +382,7 @@ metadata nodata values. Omitting a setting in the packer disables that compariso
 unsigned value and validity masks apply in either route.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   GPUTileSeamReconciliation,
@@ -567,7 +567,11 @@ the missing class `0xffffffff`. Set `classAgnostic: true` to compare across clas
 
 Hard non-maximum suppression walks detections by descending score, breaking ties by
 lowest input row. A kept box suppresses later boxes only when intersection over union
-(IoU) is strictly greater than `intersectionOverUnionThreshold`. The GPU builds a
+(IoU) is strictly greater than `intersectionOverUnionThreshold`. Equality keeps the
+later box. Near the cutoff the GPU recomputes areas from the original endpoints
+with double-single arithmetic and compares the intersection area directly with the
+threshold times the union area. This limits rounding errors when distinct boxes
+have the same rounded width and height. The GPU builds a
 pairwise bitmask and accumulates suppression from the kept rows. With
 `suppression: 'linear'`, overlap at or above the threshold decays the score by
 `1 - IoU`. With `suppression: 'gaussian'`, positive overlap decays it by

@@ -101,7 +101,7 @@ positions in the same native units as the range. Use this `design` with the exis
 training and testing outputs.
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUSpatialValidationDesign} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 declare const predictionPositions: GraphDataView<'float32x2'>;
@@ -373,7 +373,7 @@ rows must be the interval query rows. CSR offsets/indices are slot/calibration-r
 not caller IDs; weights and `selfWeight` use the same dimensionless kernel scale.
 
 ```ts
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUNeighborSearch,
   GPUGeoConformalPredictionIntervals,

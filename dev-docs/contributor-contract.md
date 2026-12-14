@@ -19,7 +19,7 @@ shared typecheck ownership and oracle execution requirements.
 ## 1. Shape
 
 - A contributor is a class that declares `implements GPUCommandNodeProducer`. One class per file; the file is named after the class (`GPUTerrainBreach` in `gpu-terrain-breach.ts`). Props are a `GPU<Name>Props` type; outputs are a `GPU<Name>Output` type.
-- A recipe is an `add<Name>Recipe` function that composes contributors through `RecipeBuilder`, takes caller-owned outputs and returns a `GPURecipeResult` with per-stage status. A function made of raw kernels is a contributor and is written as a class.
+- Expose a recipe as `gpu<Name>Recipe` for `graph.add(definition, props)`. Use `defineAnalysisCommand` in the domain's `command-definitions` folder to bind the existing `add<Name>Recipe(graph, props)` builder. It composes contributors through `RecipeBuilder`, takes caller-owned outputs and returns a `GPURecipeResult` with per-stage status. If the result owns resources, pass its cleanup to the definition. Keep the builder as the catalog identity and direct-call form. A function made of raw kernels is a contributor and is written as a class.
 - Package roots hold only `index.ts`. Helpers shared inside a family live in that family's directory; helpers shared across families live in `analysis-core`.
 - Use distinct contributor IDs within a graph and derive new scratch resource IDs under
   `<contributor-id>-internal-`. Use `createContributorTransientView` for analysis-owned views and
@@ -69,6 +69,7 @@ allowances and citations of enforced bounds.
 - A numeric prop that does not change a buffer shape or a loop bound is read from a parameters view filled by a `getGPU<Name>ParameterValues` packer (hosted in a `GPUParameterBuffer`), so changing it does not recompile.
 - Row counts, capacities, slice counts, and which optional views exist are compile-time. The class documentation lists each prop under "per-frame" or "compile-time".
 - Snapshot compile-time scalars, options and nested port maps before validating them at construction. Keep the identities of GPU views and buffers so their contents remain per-frame inputs; later mutation of the caller's props must not change validated shapes or bindings. The chunk-contributor authoring fixture in `modules/analysis/test/analysis-core/graph-chunk-dispatch.test-utils.ts` demonstrates this for options.
+- For a complete props record, `captureContributorProps(input, defaultId, fields)` reads the ID once and checks that the rules cover optional fields and every union alternative. Use `true` for scalars and live resources, nested rules for port maps and a capture function for arrays, grids and other domain records. Use `captureWritableStatusFields` in the status rule so unsupported destinations are checked before the record is copied. Validate and bind from the returned `props`.
 - Pass a literal tuple of keys (or a key constant declared `as const`) to the internal `captureConstructionFields` helper. The inferred return type exposes only the selected keys. When the key list is genuinely computed at run time, use `captureConstructionFieldSubset`, whose result types every selected field as optional. Never cast a selection back to the whole props type. Keep that type through validation and deferred graph factories. Select and copy nested option and output maps explicitly. Retain graph views and buffers by identity.
 
 Mesh heat geodesics and `GPUMeshHelmholtzHodge` (including its named graph operation) capture
@@ -186,6 +187,12 @@ measurements and candidates, and the roadmap for open work (CPU items). Import
 through luma.gl's built-in command-operation lowerer. Read input ports with `getView(port, format)` or a readonly tuple of accepted
 formats; the one-argument overload reads output ports and checks their declared format.
 
+- **Fixed ports.** When formats are fixed and output capacity follows an input,
+  a `GPUGraphOperation` can bind named ports directly. See
+  [great-circle pairs](../modules/analysis/src/gpu-spatial-analysis/geometry-measures/gpu-great-circle-pairs.ts).
+  Its lowering uses the existing contributor, preserves the packed dispatch and delegates
+  aligned chunks to the contributor's chunk plan. This contributor has no persistent resources.
+  For a contributor that owns resources, retain its explicit lifecycle.
 - **Operation form.** `GPU<Name>Operation extends GPUContributorOperation`, in
   `gpu-<name>-operation.ts` beside the contributor. Where `GPU<Name>Operation` is already an
   exported name, use `GPU<Name>GraphOperation` (`GPULocationAllocationGraphOperation`). Its
@@ -197,14 +204,16 @@ formats; the one-argument overload reads output ports and checks their declared 
   in a family directory as required by section 1. The operation keeps a contributor that owns GPU
   resources and destroys it when the next run replaces it. Call the operation's `destroy()` after
   destroying the compiled graph.
-- **CPU twin.** `CPU<Name>Operation extends GPUCPUOperation`, in `cpu-<name>-operation.ts`, built from the same `<Name>OperationProps`. It reads and writes the same graph values as the operation form: the same formats, lengths and layouts, including status words, counts and missing-value codes. A props object that builds one builds the other.
+- **CPU twin.** `CPU<Name>Operation extends CPUAnalysisOperation`, in `cpu-<name>-operation.ts`, built from the same `<Name>OperationProps`. It reads and writes the same graph values as the operation form: the same formats, lengths and layouts, including status words, counts and missing-value codes. A props object that builds one builds the other.
+  Use `getContributorOutputDeclarations` from `analysis-core/operations/contributor-output-declarations`
+  inside analysis to convert the validated output ports to graph descriptors shared by both forms.
 - **The computation is a function.** The twin's `execute` calls an exported pure function `compute<Name>OnCPU` in the same file, which takes and returns typed arrays and can be used without a graph. An existing public CPU function (such as `fitVariogramModel`) is called, not copied.
 - **When to write a twin.** When the contributor is serial by nature, capped at a few thousand rows, unrolls rounds into command nodes, or needs precision the shader lacks, and its inputs and outputs are plain vectors. Not for raster or texture work, and not for large data-parallel work: a CPU stage pays a readback and an upload (measured on the test GPU through luma.gl 10.0.0-alpha.12: 0.7 ms for 1,000 rows of `float32x2`, 11 ms for 100,000, 90 ms for one million).
 - **Float64 inside, one rounding at the output.** The twin computes in float64 and rounds to the output format once. It keeps the output contract of sections 7 to 9: `count` clamped to the output length, `requiredCount`, `overflow`, `validity`, `0xffffffff` for a missing key.
 - **Limits and input checks.** A twin validates its props at construction with the helpers of section 10. `compute<Name>OnCPU` also checks the arrays it is given as it reads them (lengths that must agree, offsets that must be nondecreasing and in range) and throws an `Error` that names the argument. This is not the per-row CPU validation that AGENTS.md rules out for contributors: the rows are already on the CPU. Where the GPU contributor defines a result for such input (a clamp, a status), the twin returns that result instead of throwing. It keeps a limit of the contributor only where the output layout needs it; a limit that existed for the GPU's sake (a per-thread array, a command node budget) is dropped, and the class documentation says so.
 - **Differences are documented.** The documentation of `compute<Name>OnCPU` has a list headed "What differs from the GPU contributor": tolerance, tie-breaking, statuses the twin never sets, inputs the GPU refuses and the twin accepts. An empty list is stated as "Nothing".
 - **Two specs.** A `.node.spec.ts` checks `compute<Name>OnCPU` against an oracle that is not the same code: a committed fixture, a closed form, a hand-computed case or a different algorithm. A test reference that was promoted into the twin no longer counts as its oracle. A headless spec runs both operations on the same inputs through `runOperationGraph` (`test/utils/mixed-execution-test-utils.ts`) and compares every output with a stated tolerance, on ordinary input and on one edge case (empty, overflow or invalid input).
-- **Current execution support.** The workspace integration target is luma.gl **10.0.0**;
+- **Current execution support.** The workspace integration target is luma.gl **10.0.4**;
   see [the package contract](./release-package.md#tested-dependencies-and-accepted-peers) for the
   accepted peer range. Mixed execution and the local adapters have different boundaries:
 

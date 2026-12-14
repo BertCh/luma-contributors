@@ -113,8 +113,8 @@ import {
   GPUTerrainDerivatives,
   getGPUTerrainDerivativesParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -231,8 +231,8 @@ import {
   getGPUTerrainLineOfSightParameterValues,
   getGPUTerrainCurvatureCoefficient
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -1427,14 +1427,14 @@ only when the source is known to be noisy.
 
 ```ts
 import {GPUTerrainRGBDecode, GPUTerrainSpikeRepair} from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   makeGPURasterMetadata,
   makeGPURasterBand
 } from '@luma-contributors/analysis/raster-analysis';
 import type {Buffer, Device} from '@luma.gl/core';
-import type {GraphTextureView} from '@luma.gl/graph';
+import type {GPUGraphTextureView as GraphTextureView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 const width = 256,
@@ -1556,8 +1556,8 @@ application metadata if absolute heights are needed.
 
 ```ts
 import {GPUTerrainPeakProminence} from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 
 declare const graph: GPUCommandGraph;
@@ -1861,8 +1861,8 @@ import {
   GPUTerrainCurvature,
   getGPUTerrainCurvatureParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -1986,8 +1986,14 @@ per-frame setting: `maximumRadius` (compile time, default 1) sizes `requiredHalo
 and selects the direct square sum (`maximumRadius` below 3) or the separable row and column passes
 (from 3), and `getGPUTerrainVectorRuggednessParameterValues({radius}, grid)` picks any integer in
 `[1, maximumRadius]` per frame with the same pipelines. An omitted radius uses `maximumRadius`, the
-packer throws for a value that is not an integer of at least 1, and a larger word written to the
-buffer by other means clamps to `maximumRadius`.
+packer requires a positive integer exactly representable in float32, and larger radius words
+clamp to `maximumRadius`. A failed pack leaves the destination unchanged.
+
+Both ruggedness operators, topographic position and Weiss landforms can reuse packed float32
+elevations with a uint32 validity mask when scale, offset and nodata are absent. Nonfinite
+elevations remain invalid even when their mask is set. The constructor captures the grid,
+elevation views, window settings and output destinations. Buffer contents may change between
+submissions.
 
 #### `GPUTerrainRuggedness`
 
@@ -2024,7 +2030,7 @@ Parameter-buffer settings packed by `getGPUTerrainVectorRuggednessParameterValue
 | Field | Type | Description |
 |---|---|---|
 | `zFactor` (optional) | `number` | Elevation multiplier converting elevation units into ground units. Defaults to 1. |
-| `radius` (optional) | `number` | Window half-width in pixels: the window is `(2 * radius + 1)` square. Integer in `[1, maximumRadius]`. Defaults to `maximumRadius`. The packer throws for a value that is not an integer of at least 1; a value above `maximumRadius` written to the buffer by other means is clamped to `maximumRadius` by the kernel. |
+| `radius` (optional) | `number` | Window half-width in pixels: the window is `(2 * radius + 1)` square. Integer in `[1, maximumRadius]`. Defaults to `maximumRadius`. The packer requires a positive integer exactly representable in float32. The kernel clamps larger words to `maximumRadius`. |
 
 {/* /parameters */}
 
@@ -2048,6 +2054,10 @@ are off by 5.4 m. Elevations are instead quantized (`quantum`, default 1/256) in
 relative to the centre cell in integer arithmetic. Measured: TPI within 2.2 mm (the quantization)
 and DEV within 2.4e-4 of the float64 definition, and within 4.6e-6 m / 7.3e-7 of the quantized
 oracle. Windows are clipped to the raster and to valid cells.
+
+For topographic position and Weiss landforms, choose a power-of-two `quantum` from `2^-126`
+through `2^126` so both the step and its reciprocal are normal float32 values. Window radii
+must allow the largest pixel coordinate plus the radius to fit in a signed 32-bit integer.
 
 Both contributors accept at most `getGPUTerrainSummedAreaMaximumCellCount(device)` (11184810, a hard constructor cap, about 3344 × 3344 on a default device) cells: the table keeps 12 bytes per cell in one storage binding, and its scans and
 transpose run over the whole grid, so a 4096 × 4096 grid must be split into tiles with a halo of the
@@ -2076,8 +2086,8 @@ packed per-frame parameters remain updateable.
 
 ```ts
 import {GPUTerrainTopographicPosition} from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 
 declare const graph: GPUCommandGraph;
@@ -2321,8 +2331,8 @@ import {
   GPUSolarShadowMask,
   getGPUSolarShadowMaskParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -2432,8 +2442,8 @@ import {
   getGPUSolarIrradianceParameterValues,
   GPUSolarIrradiance
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -3588,8 +3598,8 @@ import {
   GPUTerrainStreamOrder
 } from '@luma-contributors/analysis/gpu-terrain';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 
 declare const graph: GPUCommandGraph;
@@ -3637,8 +3647,8 @@ import {
   GPUTerrainFlow,
   getGPUTerrainFlowParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -4003,8 +4013,8 @@ import {
   GPUTerrainStreamOrder,
   GPUTerrainHydrologicIndices
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {
   makeGPURasterMetadata,
@@ -4235,8 +4245,8 @@ import {
   GPUTerrainFlowField,
   getGPUTerrainFlowFieldParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';

@@ -19,9 +19,10 @@ invalidates the image. RGB values must be in [0, 1].
 | `model` | `IMAGE_GEOMETRY_SMALL_MODEL` | MoGe-2 ViT-S normal topology. Match this to the supplied weights. |
 | `tokenBudget` | `1200` | Target encoder patch count from 1 to 3600. Aspect-ratio rounding limits the realized count to 4096 before the class token. |
 | `maximumIterations` | `28` | Maximum ternary camera refinements after the fixed coarse search, from 0 to 64. |
+| `executionMode` | `'reference'` | Use `'optimized'` to fuse projection epilogues, use Winograd decoder convolutions where their scratch fits, and compute final head logits directly. Both modes use float32. |
 
 Each axis accepts 1 to 1024 pixels. Device limits can lower the usable dimensions, model size or
-token budget. Grid, device, model, budgets, weight layout and view topology are fixed at
+token budget. Grid, device, model, budgets, execution mode, weight layout and view topology are fixed at
 construction. RGB, masks and weight buffer contents can change between submissions.
 
 ### Output views
@@ -33,8 +34,8 @@ row-major pixel order. XYZ uses a local camera frame with X right, Y down and Z 
 | --- | --- |
 | `output.pointMap` | `float32x3` per pixel. The model estimates a metric scale for the image. |
 | `output.depth` | `float32` per pixel. The Z component of `pointMap`. |
-| `output.normals` | `float32x3` per pixel. Unit camera-space normals on valid pixels, zero otherwise. |
-| `output.validity` | `uint32` per pixel. One for finite, positive-depth geometry that passes the learned mask and has a finite learned normal of length at least `1e-12`. |
+| `output.normals` (optional) | `float32x3` per pixel. Unit camera-space normals on valid pixels, zero otherwise. Omit this view to skip the normal decoder and its intermediate allocations. |
+| `output.validity` | `uint32` per pixel. One for finite, positive-depth geometry that passes the learned mask. When normals are requested, valid pixels also require a finite learned normal of length at least `1e-12`. |
 | `output.fieldOfView` | One `float32x2` row with horizontal and vertical angles in degrees for a centered, undistorted pinhole camera. |
 | `output.cameraBoundary` | One `uint32` row. One when a settled camera fit selects a shift-domain endpoint. |
 | `output.status.complete` | One when the camera converges within its bounds, at least one pixel is usable and publication has no numerical failure. |
@@ -45,9 +46,12 @@ row-major pixel order. XYZ uses a local camera frame with X right, Y down and Z 
 
 Each status view holds one `uint32`. Missing XYZ and depth are NaN, missing normals are zero,
 and both field-of-view angles are NaN when the camera cannot be identified. Every submission
-rewrites all views. A mask-passing pixel with a shorter normal yields missing XYZ and depth and
-a zero normal, and clears `complete`. A best-effort fit remains readable at a domain endpoint or when the
-refinement limit is reached. Consumers can require `complete` before using the geometry.
+rewrites all supplied views. When normals are requested, nonfinite normals count as numerical
+failures, as do normals shorter than `1e-12` on mask-passing pixels. A numerical failure makes
+that pixel's XYZ and depth missing and clears `complete`. Omitting normals allows otherwise
+usable geometry to be published at those pixels. A best-effort fit remains readable at a domain
+endpoint or when the refinement limit is reached. Consumers can require `complete` before using
+the geometry.
 
 ### Encoder and camera recovery
 
@@ -58,9 +62,28 @@ heads. The decoder combines projected features from blocks 6 and 12 with normali
 coordinates. It has separate point, normal and mask heads. The class token supplies a log metric
 scale. The heads are resized before geometry remapping.
 
+`'reference'` uses the float32 blocked convolution, matrix and transposed-convolution kernels
+that preceded the optimized path. In the transposed convolution, the matrix kernel adds bias
+after accumulation. `'optimized'` changes the order of float32 arithmetic. It shares key and
+value tiles across attention queries when the head shape and workgroup storage permit. It also
+uses 4 × 4 Winograd tiles for eligible 3 × 3 decoder layers and folds each head's final 1 × 1
+projection into the two preceding linear branches. The high-resolution branches then compute one
+mask or three geometry channels per location. Selected encoder projections use wider tiles with
+float32 accumulators. Decoder matrices use the 32 × 32 blocked kernel. The final head convolutions
+fold the half-pixel bilinear taps into four filters on
+the lower-resolution grid and apply the final learned bias after adding the two branches. Both modes retain the
+same interpolation grid, camera fit and buffer layout. The optimized checkpoint regression test
+requires the same validity mask and at most 0.5% relative depth error per valid pixel on its
+256 × 192 input at token budgets of 300 and 400. Other inputs can put logits closer to the mask threshold or
+make camera recovery more sensitive to rounding. Use `'reference'` to reproduce its float32 results.
+Winograd combinations can overflow float32 for unusually large custom weights or activations even
+when direct convolution is representable. Use `'reference'` for that numerical range.
+
 Camera recovery uses a fixed 64 × 64 nearest sample on the GPU with source index
 `floor(sampleIndex * inputSize / 64)` on each axis. The camera fit and publication share the
 binary32 sigmoid mask predicate. The first accepted float32 logit has bit pattern `0x33c00001`.
+Optimized mode stages the normalized samples once and scores the 25 coarse trial distances in
+parallel. It retains the order for selecting a probe, the fallback search and the refinement bounds.
 
 The fitter minimizes pinhole reprojection error. A fixed 64-lane reduction solves focal length
 for each trial shift. The positive-depth domain spans normalized distances from `1e-6` to `128`
@@ -84,17 +107,18 @@ triangles that cross depth discontinuities and keep the camera and validity stat
 ## `GPUImageGeometryEstimateOperation`
 
 Use `GPUImageGeometryEstimateOperation` when composing a `GPUGraph` with named values. Supply
-the same grid, model, budgets and shard layout. Each RGB entry names its `values` and optional
-`validity` input. `weights.buffers` lists graph value names in layout order. Name all output and
-status ports with the same nesting as the contributor. The operation declares the formats and
-row counts listed above.
+the same grid, model, budgets, execution mode and shard layout. Each RGB entry names its `values` and optional
+`validity` input. `weights.buffers` lists graph value names in layout order. Name the required
+output and status ports with the same nesting as the contributor. Supply `output.normals` to
+declare the optional normal output. The operation uses the formats and row counts listed above.
 
 ### Weights and resource limits
 
 Use `getImageGeometryWeightLayout(model, maximumShardBytes)` to compute shard sizes and each
 tensor's slot. The default shard limit is 16 MiB. Tensors start on 256-byte boundaries. Dense
 matrices use [input, output] order, convolution retains OIHW and transposed convolution retains
-IOHW. The default nine shards use 140,417,536 packed bytes, including alignment padding.
+IOHW. The default nine shards use 140,417,536 packed bytes, including alignment padding. The
+weight layout is the same when `output.normals` is omitted.
 
 The offline converter packs the [MoGe-2 ViT-S normal checkpoint](https://huggingface.co/Ruicheng/moge-2-vits-normal)
 for the [Microsoft MoGe implementation](https://github.com/microsoft/MoGe). Both declare MIT.
@@ -112,7 +136,20 @@ Construction preflights tensor shapes, aligned nonoverlapping ranges, binding si
 dimensions and peak logical live activation bytes. The peak excludes weights, caller ports and
 allocator slack. The GPU spec compares intermediate stages and outputs with an independent
 NumPy reference. Set `VITE_MOGE_WEIGHTS` to the extracted directory to opt in to its checkpoint
-comparison.
+comparison. With the same setting, `yarn test-benchmarks gpu-image-geometry-estimate-bench.spec.ts`
+runs `MOGETIME` at 256 × 192 with a token budget of 300. It compares the reference and optimized
+modes with and without normals and isolates the selected encoder matrix tiles and camera fit for the no-normal
+case. It interleaves configurations and reports median and range across warmed submissions. GPU
+timestamps, when available, come from separate submissions. Decoder categories cover every pass
+in each profile, including an `other` category for passes such as generating neck inputs.
+
+To exercise mask agreement on camera imagery, place an optional `held-out-camera.jpg` next to the
+local weight layout. The browser spec decodes the 1550 × 2048 frame to 384 × 512 and applies
+the perception demo's centered crop and bilinear sampling to its 192 × 256 working grid.
+It requires both valid and invalid pixels. The local validation frame is Argoverse 2 Sensor
+validation log `02678d04-cc9f-3148-9f95-1ba66347dff9`, camera `ring_front_center`, timestamp
+`315969908349927213`. The dataset is CC BY-NC-SA 4.0. The frame is a local test input and is excluded
+from the package. [Argoverse 2 Sensor](https://www.argoverse.org/av2.html)
 
 ## `GPUImageHeightSurface`
 

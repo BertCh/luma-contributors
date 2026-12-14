@@ -153,7 +153,7 @@ Set `model.output.kind` to `'logit'` and `model.output.dtype` to `'float32'`. Th
 layout, prediction placement and class names describe the synthesized logit tensor.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUModelMaskDecoder,
   type GPUModelMaskDecoderNearestClassMean,

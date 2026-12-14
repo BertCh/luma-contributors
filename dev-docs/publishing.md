@@ -5,8 +5,7 @@
 ### Propose a change during the breadth freeze
 
 Use the existing roadmap ID in your issue or pull request. For a new finding, describe the
-smallest failing case, the named consumer affected (an operation, recipe, example, lens or Kepler
-workflow), and the expected result. Name the reference that establishes it, such as a published
+smallest failing case, the named consumer affected (an operation, recipe, example, lens or workflow), and the expected result. Name the reference that establishes it, such as a published
 method, an independent implementation or a hand calculation. LR-D1 freezes new operator families
 and large new capabilities until after the alpha. Focus on correctness, interface cleanup and
 hardening existing operators for named consumers. Keep proposals for new families on the
@@ -47,7 +46,7 @@ record the adapter, backend, result and skips. Mark these checks as pending in t
 Use one name per concept. Remove the old name and migrate its callers in the same change, with
 no compatibility alias. Trace the name through explicit exports and manifest subpaths, including
 the packed ESM, CommonJS and declaration imports. Update catalog entries, API headings, generated
-Parameters, examples and Kepler adapters or workflow metadata that use the old name. Check
+Parameters, examples and workflow metadata that use the old name. Check
 committed computation and lens records for affected fields or references. Recapture changed
 graphs or layouts on a GPU runner and review the record data with the caller. See
 [recorded decisions](./findings.md#decisions), [packed-consumer checks](./release-package.md#verify-the-packed-bytes)
@@ -60,7 +59,7 @@ and the [lens capture walkthrough](./authoring-walkthrough.md#10-make-lens-cover
   expected and observed outputs or status, and the basis for any tolerance. Add an ordinary-input
   control when a fix changes a numerical boundary or backing-buffer layout.
 - List exact checks run and their results. Include skipped, deferred and outstanding checks with
-  the evidence a second runner needs. Point to any affected exports, docs, Kepler callers or records.
+  the evidence a second runner needs. Point to any affected exports, docs, callers or records.
 
 For a small bug-fix pull request, take the JavaScript caller that passes a `float32` view as
 `output.counts` to `GPUPointCloudVoxelMerge`, which requires `uint32` counts. Exercise the public
@@ -93,8 +92,7 @@ tier and portability claims wait. See [stability decisions](./findings.md#decisi
 2. Set the approved name, version and release metadata in the
    [analysis manifest](../modules/analysis/package.json). Align the exact analysis dependency pins
    in the [lenses manifest](../modules/lenses/package.json) and
-   [Kepler manifest](../modules/kepler/package.json). If their workspace versions also change,
-   update both manifests and the Kepler pin to lenses accordingly. If the public name changes,
+   [acoustics manifest](../modules/acoustics/package.json). If the public name changes,
    update workspace references, package imports, documentation and any build or verification
    tooling that assumes the provisional name. Regenerate [the lockfile](../yarn.lock) with
    `yarn install` and review the resulting workspace resolutions.
@@ -154,7 +152,7 @@ receipt or archive changes, stop and re-establish matching evidence before publi
    and byte length as the local archive identity. Inspect the dist-tags and confirm the approved
    tag points to the exact version and that `latest` has the expected value or remains absent.
 2. In a clean project outside the checkout, install that exact version from the registry with
-   `@luma.gl/core`, `@luma.gl/graph` and `@luma.gl/shaders` at `~10.0.0`, and `apache-arrow` at
+   `@luma.gl/core`, `@luma.gl/graph` and `@luma.gl/shaders` at `~10.0.4`, and `apache-arrow` at
    `>=17.0.0`. Record the resolved versions. Load the root and relevant public subpaths with native
    ESM `import` and CommonJS `require`, and typecheck `.mts` and `.cts` consumers with NodeNext.
    Use the installed package without workspace links or path aliases. See the
@@ -179,6 +177,6 @@ receipt or archive changes, stop and re-establish matching evidence before publi
 
 ### What stays private
 
-`@luma-contributors/lenses`, `@luma-contributors/kepler`, the examples and the website stay private.
+`@luma-contributors/lenses`, `@luma-contributors/react`, the examples and the website stay private.
 Lenses contains extracts with unresolved dataset licensing. Packages bundling CC BY-NC or ODbL
 datasets must not be published. See the [third-party data notice](../THIRD-PARTY-DATA.md#must-resolve-before-merge).

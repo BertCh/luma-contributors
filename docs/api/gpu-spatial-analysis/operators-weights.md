@@ -260,7 +260,7 @@ one-word uint32 arrays under `status.overflow`, `status.requiredCount` and
 those diagnostics.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUContiguityWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUContiguityWeights>[0];
@@ -585,7 +585,7 @@ For an affine change of values `y' = a*y + b`, the raw lag becomes
 positive included weight sum; zero-sum rows stay zero, subject to float32 rounding.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUContiguityWeights, GPUSpatialWeightsTransform, GPUSpatialLag} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUContiguityWeights>[0];
@@ -654,7 +654,7 @@ own neighbor; pass `queryPositions` for a cross join. It writes a `GPUSpatialWei
   offsets remain monotonic after a uint32 carry, preserving the output prefix and setting overflow.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import type {Device} from '@luma.gl/core';
 declare const device: Device;
@@ -973,7 +973,7 @@ Both forms also require distinct named output values: reusing a name for final a
 is rejected before either diagnostic can be overwritten.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUSpatialWeightsAlgebra} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: Extract<ConstructorParameters<typeof GPUSpatialWeightsAlgebra>[0], {left: unknown; right: unknown}>;
@@ -1067,7 +1067,7 @@ the union of both patterns whose weights differ or that are present in one only,
 twice and 0 means `W = W'`. Reference: libpysal 4.15 (no deviations; the check is exact by default).
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUSpatialWeightsTranspose} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUSpatialWeightsTranspose>[0];
@@ -1168,7 +1168,7 @@ chunk transforms and transpose status inheritance capture these fields by name; 
 alone does not decide whether a declared port or loss flag exists.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUSpatialWeightsValidation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUSpatialWeightsValidation>[0];
@@ -1218,7 +1218,7 @@ the whole-CSR contract in global row order. Dispatch count is linear in the chun
 results do not depend on the chunking. Read the aggregate invalid count before consumers.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUChunkedSpatialWeightsValidation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUChunkedSpatialWeightsValidation>[0];
@@ -1259,7 +1259,7 @@ The packed-output form below remains supported. For independently partitioned ou
 use the caller-owned `output.chunks` layout in that guide, including a status port per chunk.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUChunkedSpatialWeightsTranspose} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUChunkedSpatialWeightsTranspose>[0];
@@ -1316,7 +1316,7 @@ ranges of one buffer, including in-place row normalization; overlapping source/d
 across chunks are refused when they would clobber a later read.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUChunkedSpatialWeightsTransform} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: ConstructorParameters<typeof GPUChunkedSpatialWeightsTransform>[0];
@@ -1357,7 +1357,7 @@ on every submission, including recovery. Lattice and fuzzy-contiguity producers,
 bounded intermediate stage, overwrite a requested candidateOverflow with zero each submission.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import {GPUChunkedSpatialWeightsAlgebra} from '@luma-contributors/analysis/gpu-spatial-analysis';
 declare const inputs: Extract<ConstructorParameters<typeof GPUChunkedSpatialWeightsAlgebra>[0], {left: unknown; right: unknown}>;
@@ -1442,7 +1442,7 @@ They retain those scalar inputs and apply the same per-frame suppression and rec
 including preserving `iterationCount` on incomplete inputs.
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph<void>;
 import type {Device} from '@luma.gl/core';
 declare const device: Device;

@@ -126,7 +126,7 @@ import {
   GPUPointCloudStatisticalFilter
 } from '@luma-contributors/analysis/pointcloud-analysis';
 import type {GPUPointCloudNeighborhoodsProps} from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // Fragment inputs: caller-owned, separately allocated views on graph.
 declare const graph: GPUCommandGraph;
@@ -638,7 +638,7 @@ submission. Use a distinct `id` for each partition filter on a graph. Omit `para
 
 ```ts
 import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPointCloudStatisticalFilter,
   mergePointCloudStatisticalFilterPartitions,
@@ -759,7 +759,7 @@ consumers. Use a fixed grid when supplying `elevationRaster`.
 
 ```ts
 import {GPUPointCloudSurfaces} from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 // Example points [105,205,7], [105,215,0], [115,210,5], classes [1,2,2].
@@ -831,7 +831,7 @@ of the stored float32 grid. Share both settings with point-cloud stages that use
 
 ```ts
 import {GPUPointCloudSurfacesOperation} from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUGraph;
 // cloudXYZ and cloudClasses are named graph inputs.
@@ -1126,7 +1126,7 @@ graph.add(new GPURasterSampling({
 Read compact polygon match IDs through the published match count. Those IDs index the attribute
 table identified by `points.sourceIds`. If the input XYZ was gathered from a parent table,
 compose its row map with the split's source rows using `GPUGather` from
-`@luma.gl/graph/gpu-core` and pass the composed map as `points.sourceIds`. Raster samples are
+`@luma.gl/graph/api` and pass the composed map as `points.sourceIds`. Raster samples are
 already aligned with source rows. The raster sampler's mask is for raster pixels. The split's
 NaN XY marks invalid query rows. For point aggregations that accept a point mask, use
 `output.validity` with the packed XY.
@@ -1592,7 +1592,7 @@ diagnostics distinguish a budget-exhausted miss from a short input with zero mem
 - Construction captures `targetGrid`, `origin` and the fallback `initialTransform`. The constructor
   and parameter packer both require all 16 finite entries when an initial matrix is supplied.
 - `maximumIterations` fixes the graph passes and history length. The producer accepts 1–100
-  and defaults to 20. Kepler's `pointcloud-icp` binding accepts 1–30 and defaults to 10.
+  and defaults to 20.
 - Outputs: `transform` (16), `history` (exactly `maximumIterations` resolved `float32x3` rows),
   `inlierMask`, `status` (1 row).
 - Status codes (values, not bits): 0 `..._ICP_STATUS_CONVERGED`, 1 `..._ITERATION_LIMIT`,
@@ -2169,7 +2169,7 @@ Their mean is 11/3, so query validity `[0,1,1]` must become source validity `[1,
 import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
 import {GPUPointCloudSMRF} from '@luma-contributors/analysis/pointcloud-analysis';
 import type {GPUPointCloudSMRFProps} from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const queryRows: GraphDataView<'uint32'>; // [2,0,1], indices into smrfProps.positions
@@ -2276,7 +2276,7 @@ parameter buffers remain the per-frame inputs.
 import {GPUPointCloudSurfaces, GPUPointCloudHeight, GPU_POINT_CLOUD_COVERAGE_GROUND}
   from '@luma-contributors/analysis/pointcloud-analysis';
 import type {PointCloudRasterGrid} from '@luma-contributors/analysis/pointcloud-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 // Fragment inputs: caller-owned views, with raster outputs sized width * height.
 declare const graph: GPUCommandGraph;
@@ -2408,8 +2408,7 @@ supplies the quaternion; the existing eigenvalue-gap degeneracy check and status
 
 Allocate `transform: float32[16]`, `history: float32x3[maximumIterations]`, `inlierMask: uint32[sourceCount]`,
 and `status: uint32[1]`. Set the construction budget with `maximumIterations` (1–100 inclusive,
-default 20). History must have exactly that many rows. The Kepler `pointcloud-icp` host binding
-defaults to 10 and accepts 1–30, using the same resolved budget for execution and history.
+default 20). History must have exactly that many rows.
 Iterations are emitted as graph passes;
 there is no intermediate host readback. The GPU freezes updates after convergence or failure.
 History records pre-update support, RMSE, and translation step length. Final inlier flags are
@@ -2812,29 +2811,8 @@ new binary test has **not been executed** here. The existing upstream golden evi
 distinct from local binary execution. GPU confidence uses sample variance; PDAL reports population
 variance, and the executable test checks PDAL's convention directly.
 
-## Kepler catalog bindings
-
-The Kepler contributor catalog binds the following eleven point-cloud operations through
-`modules/kepler/src/analysis/catalog-pointcloud-bindings.ts`. Operation IDs use the `pointcloud-`
-prefix: `ground`, `smrf`, `surfaces`, `height`, `neighborhoods`, `features`, `statistical-filter`,
-`normal-scale`, `icp`, `change` and `voxel-merge`. Import `GPUPointCloudHeight` from the public
-`@luma-contributors/analysis/pointcloud-analysis` entry point; it computes height above explicit
-class-2 terrain support. The ground
-binding first runs GPUPointCloudSurfaces with every point eligible to prepare the unclassified
-cell minima and coverage consumed by GPUPointCloudGround; original LAS classes are kept separate
-for the final classification pass. The catalog preserves finite covariance and converged
-eigenvalues for adequately supported collinear neighborhoods while publishing null normals and
-shape descriptors. Voxel-merge centering ignores zero-count entries, retaining their slots with
-local zero coordinates so arbitrary empty-cell placeholders cannot reduce occupied-centroid precision.
-
-These GPU-only host adapters consume bounded XYZ Point inputs, preserve source row identity and
-altitude, and publish Arrow columns through native Sources for point color/size/altitude styling.
-Geographic inputs use the catalog local metric frame and a shared binary64 origin; planar inputs
-keep their Cartesian unit. The host form exposes a bounded subset of each contributor's options,
-not a new numerical implementation. Voxel merge requires sufficient statistics, identical voxel
-IDs/grid and explicit disjoint ownership; it is not raw-point voxel downsampling. See the
-[Kepler example contract and output table](https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/README.md#point-cloud-contributor-catalog)
-for input aliases, capacities, output columns, publication steps and remaining form limitations.
+See the [point cloud exports](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/pointcloud-analysis/index.ts)
+for the complete list of operations and types.
 
 ## COPC point-cloud pages
 

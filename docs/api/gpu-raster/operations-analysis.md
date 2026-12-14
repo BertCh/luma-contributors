@@ -75,7 +75,7 @@ bounds storage but does not carry the entire grid into a bare-view consumer.
 ```ts
 import {GPURaster} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
-declare const allocation: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
+declare const allocation: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 declare const second: GPURaster;
 const grid = makeGPURasterMetadata({width: 2, height: 2, cellSize: 30, origin: [100, 200]});
 const first = new GPURaster({metadata: grid, bands: [makeGPURasterBand(allocation, grid, {id: 'red'})]});
@@ -100,7 +100,7 @@ matching width and height alone does not establish alignment.
 ## Quick start
 
 ```ts
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUDistanceField,
@@ -1510,7 +1510,7 @@ import {GPURasterZonalStatistics} from '@luma-contributors/analysis/raster-analy
 declare const grid: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['grid']>;
 declare const zones: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['zones']>;
 declare const featureCount: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['zoneCapacity']>;
-declare const values: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 declare const polygonOverflow: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['producerOverflow']>;
 declare const validCount: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['validCount']>;
 declare const mean: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['mean']>;
@@ -1596,10 +1596,10 @@ For cost-plus-polygon composition, include cost nonconvergence as well as polygo
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURasterZonalStatistics, makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 declare const grid: import('@luma.gl/graph/gpu-raster').GPURasterMetadata;
-declare const costs: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
-declare const zones: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
-declare const polygonOverflow: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
-declare const costIterationLimitReached: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
+declare const costs: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const zones: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const polygonOverflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const costIterationLimitReached: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const featureCount: number;
 declare function publishZoneStatistics(result: {
   mean: Float32Array;
@@ -1660,10 +1660,10 @@ Alternatively, combine the flags with a single `GPUMask` OR node and pass its re
 loss check for consumers that accept one status word:
 
 ```ts
-import {GPUMask} from '@luma.gl/graph/gpu-core';
-declare const polygonOverflow: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
-declare const costIterationLimitReached: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
-declare const incompleteInput: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
+import {GPUMask} from '@luma.gl/graph/gpu-primitives';
+declare const polygonOverflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const costIterationLimitReached: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const incompleteInput: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 graph.add(new GPUMask({
   id: 'cost-zone-loss', operation: 'or',
   inputs: [costIterationLimitReached, polygonOverflow], output: incompleteInput
@@ -2346,9 +2346,9 @@ import {GPURasterReclassify, getGPURasterReclassifyParameterValues} from '@luma-
 const compactParameters = getGPURasterReclassifyParameterValues({breakCount: 3});
 // Exact-count route: breaks must have at least breakCount allocated rows.
 const breakCount = 16_777_217;
-declare const breaks: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
-declare const values: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
-declare const classes: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
+declare const breaks: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const classes: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 const parameters = new GPUParameterBuffer(device, {id: 'classify', format: 'float32', length: 4});
 const activeBreakCount = new GPUParameterBuffer(device, {id: 'classify-count', format: 'uint32', length: 1});
 parameters.write(getGPURasterReclassifyParameterValues({breakCount: 0, closed: 'left'}));
@@ -3173,6 +3173,9 @@ on each submission. Use one imported graph handle per physical writable buffer. 
 writable views may share a handle. Use separate backing buffers for point density and
 occupancy.
 
+For [connected regions](./occupied-volume-regions.md), add `output.regions`. Each region
+view needs a separate buffer. The graph uses nonzero density to label occupied cells.
+
 | Input | Required views and budget | Voxel rule |
 | --- | --- | --- |
 | `extruded-polygons` | Packed `float32x2` XY positions, three zero-based GeoArrow offset tables, a packed `float32x2` height interval per feature and `crossingCapacity` per feature. | Polygon rasterization determines half-open even-odd coverage at each XY center, including holes. Fill where the Z center belongs to the scene-space interval `[base, top)`. Overlapping features form a union. Density is binary. |
@@ -3245,6 +3248,7 @@ from `getGPUVolumeOccupancyFusionParameterValues` for the inverse-sensor setting
 | `output.logOdds` | Imported `sint32` buffer with one word per cell. Divide by `GPU_VOLUME_OCCUPANCY_FUSION_LOG_ODDS_SCALE` (1024) for natural-log odds. |
 | `output.validity` | Imported `uint32` buffer with one word per cell. Zero means unobserved. Among observed cells, negative log odds means free and zero or positive means occupied. |
 | `output.status` | Separate one-row `uint32` views named `invalidCount`, `invalidParameters`, and `complete`. |
+| `output.regions` | Optional [connected regions](./occupied-volume-regions.md) of observed cells with nonnegative log odds. Check convergence and capacity alongside frame completeness. |
 
 Cells are half-open along each axis, with flat index `x + width * (y + height * z)`. A surface
 return gives occupied evidence to the cell that owns the endpoint. Other cells crossed for a

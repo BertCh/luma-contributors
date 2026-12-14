@@ -34,6 +34,10 @@ calibration, nodata and view/mask identities. Declared fields are read by proper
 inherited and non-enumerable values on both the band and its storage descriptor. Mutating the caller's
 descriptors does not change the measurement read by a wired graph; update the captured GPU contents
 or rebuild the contributor.
+
+Rank filtering and nodata fill can read packed float32 values and a uint32 validity mask directly
+when `scale`, `offset` and `noDataValue` are all absent. Each read checks the live mask and
+excludes NaN and infinities. Supplying calibration or a nodata sentinel keeps the conversion pass.
 The surface-preparation recipe validates the texture, target graph and caller-provided output
 boundary, including each supplied view's format, packing and exact row count, before allocating
 default outputs. A rejected texture or invalid output can be corrected and retried on the same
@@ -49,6 +53,10 @@ graph with the same recipe ID.
   triangulation (C04, C10, C24). [Reprojection](#gpurasterreprojection) covers C23.
 
 ## Operations and contracts
+
+For `n` usable samples, the zero-based rank is `Math.min(Math.floor(q * n), n - 1)` using
+the supplied JavaScript quantile. A value just below 0.5 still selects the lower middle sample
+in a four-sample window even if it rounds to 0.5 in float32.
 
 The rank filter's optional `output.changed` is one where a valid result differs from its
 calibrated input center, zero for an unchanged or invalid center. Omitting it still computes
@@ -66,7 +74,7 @@ required results.
 | Proposal | Public API | Contract and current boundary |
 | --- | --- | --- |
 | C04 | `GPURasterFractionalCoverage`, `GPURasterFractionalZonalStatistics` | Triangulates polygons including holes, clips every triangle to affine raster cells, and emits compact `(zoneId, cellId, fraction)` tuples. Overlapping features retain separate tuples. Coverage candidates are explicitly capped at 4,194,304 zone/cell pairs; positive pairs are compacted in parallel (flag, scan, scatter) in zone-major, cell-ascending order. Weighted aggregation distinguishes extensive cell totals from density/intensive area integrals. |
-| C05 | `GPURasterFillNoData` | Disk search of original valid donors, with nearest or all-donor inverse-distance interpolation. Radius 1–256 pixels. Preserves observed calibrated values; returns filled mask, validity and the remaining invalid count in `status.invalidCount`. The IDW method is **not** GDAL's four-quadrant method. |
+| C05 | `GPURasterFillNoData` | Searches original valid donors within 1–256 pixels. Choose `nearest`, `inverse-distance` for all donors, or `gdal-four-quadrant` for quadrant selection without smoothing. Preserves observed calibrated values and returns the filled mask, validity and optional remaining invalid count in `status.invalidCount`. |
 | C06 | `GPURasterRankFilter` | Square footprints with radius 0–8. Quantile selects `min(floor(q*n),n-1)` (upper middle for an even median). Clamp or nodata borders. Missing neighbors propagate by default or can be ignored. Invalid centers stay invalid. |
 | C07 | `GPUTerrainFlowDistance` | D8 paths stop at streams or terminal cells. Defaults to planar affine distance; explicit nonnegative transition costs support other units. Cycles, unresolved directions/stream masks, numerical overflow and budget exhaustion remain unresolved. |
 | C08 | `GPUTerrainStreamNetwork` | Compact polylines between headwaters, junctions and outlets, with source/target raster cell IDs, vertex offsets, affine cell-center positions and lengths. Valid D8 stream paths only. Reach order is source-cell order. Stream order can be gathered from the source-cell IDs. |

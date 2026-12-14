@@ -362,7 +362,7 @@ for this epoch; preserve `timesMetadata` rather than inventing an integer-second
 After explicitly importing the arrays, use either binding (with the other required Kalman props):
 
 ```ts
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {prepareGPUTrajectoryObservations} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 const prepared = prepareGPUTrajectoryObservations({
@@ -613,7 +613,7 @@ import {
   getGPUNetworkDeltaSteppingRoutingParameterValues,
   type GPUNetworkDeltaSteppingRoutingProps
 } from '@luma-contributors/analysis/gpu-network';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 type RoutingProps = GPUNetworkDeltaSteppingRoutingProps;

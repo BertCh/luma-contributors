@@ -43,7 +43,7 @@ relates to itself.
 - `denseBoxShortcut` is rejected with `times`, because a dense box proves spatial closeness only.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUTimeWordsRelative} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUDBSCAN, getGPUDBSCANParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -119,7 +119,7 @@ separation the same distance as two meters. Zero gives spatial distances while s
 non-finite times. There is no hard time window.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 import type {GPUTemporalContext} from '@luma-contributors/analysis/analysis-core';
 import {

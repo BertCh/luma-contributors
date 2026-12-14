@@ -60,7 +60,7 @@ construction. Removing or replacing a caller-map field later cannot change the v
 the contents of the retained buffers remain dynamic.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUSegmentIntersection} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // Fragment inputs: all views belong to graph; pair/attribute capacities agree.
@@ -111,17 +111,7 @@ certify the unsupported checks listed below. **Breaking (2026-11-17):** rename `
 `output.issueCode`; feed `output.validity` to downstream input masks.
 Diagnostic and status output ranges must not overlap one another or retained geometry inputs.
 Supplied `status.overflow` and `status.intersectionCount` scalars are reset to zero on every
-point/line submission because those kinds do not perform intersection checks. Kepler marks
-zero-issue rows `incomplete` when polygon intersection overflow persists after retries. The
-explorer counts published `validity` rows, including advisory-only rows, and withholds its valid
-polygon count while checks are incomplete.
-The website hover and showcase map use the published usability rows too: an unobserved structural
-defect is not a pass. With zero issue code and usability zero they show an incomplete check;
-observed structural defects remain visible. The showcase withholds “all valid” on overflow.
-The website preserves issue bit 256 as `uncertain` in hover text and uses a separate “uncertain
-predicate” class. It does not label an uncertifiable predicate as a repeated vertex.
-The geometry-validity result view explicitly selects the `resultParks` polygon capture; full
-results retain `overflow` and `intersectionCount` as separate scalar diagnostics below the map.
+point/line submission because those kinds do not perform intersection checks.
 
 The bits of `GPU_GEOMETRY_VALIDITY_BIT` are `nonFinite` 1, `unclosedRing` 2 (explicit closure only),
 `shortRing` 4 (fewer than 3 vertices once a closing duplicate is dropped; rows are counted, so `A, B, B, A` does not set it and fails through `selfIntersection` instead), `repeatedVertex` 8, `selfIntersection` 16, `crossingRings`
@@ -156,7 +146,7 @@ multipolygon, and rings that leave the shell only through boundary vertices. Rep
 although OGC accepts them. Hole containment tests one off-boundary vertex per hole.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUGeometryValidity,
   type GPUGeometryValidityProps

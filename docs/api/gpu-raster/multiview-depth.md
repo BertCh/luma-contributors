@@ -100,6 +100,64 @@ extrinsics are learned predictions in input view order, with centered output pri
 points. Depth and translations retain the model's relative scale. DA3 API preprocessing,
 similarity alignment and ray-derived pose recovery are separate from this graph.
 
+## Camera conditioning from sparse reconstruction
+
+`prepareMultiviewDepthCameras(reconstruction, imageIds, grid, translationScale = 1)`
+maps [luma.gl](https://github.com/visgl/luma.gl) sparse camera estimates to the RGB
+stack's view order. The upstream pinhole model uses half-integer pixel centers.
+The adapter subtracts 0.5 from both principal coordinates, keeps the OpenCV
+world-to-camera rotations and multiplies translations by the supplied positive scale.
+Calibrate and match on the processed grid. If starting with integer-centered analysis
+matches, add 0.5 to both pixel coordinates and both principal coordinates before estimation.
+
+This runnable ES module projects synthetic landmarks into three cameras, registers
+and refines the cameras, and prepares the CPU data for the depth graph. The fourth
+image has no matches. Its RGB slot stays in the stack with a zero camera mask.
+
+```js
+import {estimateMultiViewReconstruction, refineSparseReconstruction} from '@luma.gl/graph/gpu-sfm';
+import {prepareMultiviewDepthCameras} from '@luma-contributors/analysis/raster-analysis';
+
+const grid = {width: 336, height: 252};
+const cameras = ['first', 'second', 'third', 'absent'].map(imageId => ({
+  imageId, intrinsics: [220, 224, 168, 126]
+}));
+const landmarks = Array.from({length: 32}, (_, row) => [
+  Math.sin(row * 1.7), Math.cos(row * 2.3), 4 + Math.sin(row)
+]);
+const pixels = [0, 1, -0.5].map(center =>
+  landmarks.map(([x, y, z]) => [168 + 220 * (x - center) / z, 126 + 224 * y / z])
+);
+const pairs = [1, 2].map(right => ({
+  imageIds: ['first', cameras[right].imageId],
+  matches: pixels[0].map((pixel, row) => [pixel, pixels[right][row]])
+}));
+const seed = estimateMultiViewReconstruction(cameras, pairs);
+const {reconstruction} = refineSparseReconstruction(seed);
+const imageIds = ['third', 'absent', 'second', 'first'];
+const {cameraConditioning, cameraPoseValues} = prepareMultiviewDepthCameras(
+  {...reconstruction, unregisteredImageIds: seed.unregisteredImageIds},
+  imageIds,
+  grid
+);
+console.log([...cameraConditioning.mask], cameraPoseValues.length); // [1, 0, 1, 1] 27
+```
+
+Pass `grid`, `viewCount: imageIds.length` and `cameraConditioning` to
+`GPUImageMultiviewDepth` with the camera encoder weights. For replay, upload
+`cameraPoseValues` to the optional `cameraPoseParameters` view. Only enabled views
+contribute nine-word pose records. IDs must be unique. An ID missing from the
+registered cameras must appear in `unregisteredImageIds` to avoid silently masking
+a typo. The helper accepts a subset of a larger reconstruction.
+
+Sparse estimation and refinement above run on the CPU. For real images,
+`reconstructImages` performs matching on WebGPU and registration on the CPU.
+`refineSparseReconstructionOnGPU` evaluates projection Jacobians on WebGPU and
+solves the Schur system on the CPU. Keep these steps outside graph replay.
+The initial reconstruction uses a unit seed baseline. Scale translations and
+any landmarks used alongside them consistently when a physical baseline is known.
+The depth model still predicts relative depth.
+
 ## Weights and resource limits
 
 Use `packMultiviewDepthSafetensors(bytes, maximumShardBytes)` to validate and pack the

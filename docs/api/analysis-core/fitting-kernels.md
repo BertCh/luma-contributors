@@ -312,7 +312,7 @@ port, including each status word and any replacement bindings used during encodi
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPU_ADAPTIVE_TIME_STEP_PARAMETER_LENGTH,
   GPUAdaptiveTimeStep,

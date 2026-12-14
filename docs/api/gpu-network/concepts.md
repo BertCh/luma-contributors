@@ -133,7 +133,7 @@ kilometers alike.
 
 ```ts
 import {addNetworkDisruptionRecipe} from '@luma-contributors/analysis/gpu-network';
-import type {GPUCommandGraph} from '@luma.gl/graph';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const props: Parameters<typeof addNetworkDisruptionRecipe>[1];

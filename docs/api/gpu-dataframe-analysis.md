@@ -37,8 +37,8 @@ A graph-resident count of present nonzero values can feed another node without a
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
+import type {GPUVector} from '@luma.gl/graph/api';
 import {GPUWideNumericScan} from '@luma-contributors/analysis/dataframe-analysis';
 
 declare const device: Device;
@@ -69,7 +69,7 @@ For an explicit CPU summary, use the one-shot path and await its readback:
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {GPUVector} from '@luma.gl/graph/api';
 import {aggregateInteger64OnGpu} from '@luma-contributors/analysis/dataframe-analysis';
 
 declare const device: Device;
@@ -117,7 +117,7 @@ with this checked function.
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph';
+import {GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUTimeWindowFilter, getGPUTimeWindowFilterParameterValues,
@@ -314,9 +314,9 @@ included), so the rows are exactly those the mask path accepts.
 import {GPUTimeWindowFilter} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 declare const compactOutput: import('@luma-contributors/analysis/dataframe-analysis').GPUTimeWindowFilterOutput;
-declare const sortedInstants: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const rowRange: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const drawInstanceCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const sortedInstants: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const rowRange: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const drawInstanceCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const window: GPUParameterBuffer<'float32'>;
 graph.add(new GPUTimeWindowFilter({
   sorted: true,
@@ -330,11 +330,11 @@ graph.add(new GPUTimeWindowFilter({
 import {GPUTimeWindowFilter, getGPUTimeWindowFilterParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 declare const compactOutput: import('@luma-contributors/analysis/dataframe-analysis').GPUTimeWindowFilterOutput;
-declare const drawCountView: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const segmentStarts: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const segmentEnds: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const fadeWeights: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const clipFractions: import('@luma.gl/graph').GraphDataView<'float32x2'>;
+declare const drawCountView: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const segmentStarts: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const segmentEnds: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const fadeWeights: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const clipFractions: import('@luma.gl/graph/api').GPUGraphDataView<'float32x2'>;
 declare const now: number;
 declare const trailLength: number;
 declare const window: GPUParameterBuffer<'float32'>;
@@ -353,12 +353,12 @@ window.write(getGPUTimeWindowFilterParameterValues({start: now - trailLength, en
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {type GraphDataView} from '@luma.gl/graph';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 declare const departureValues: BigInt64Array;
-declare const uploadedDepartureWords: import('@luma.gl/graph/gpu-data').GPUData<'uint32x2'>;
+declare const uploadedDepartureWords: import('@luma.gl/graph/api').GPUData<'uint32x2'>;
 declare const output: import('@luma-contributors/analysis/dataframe-analysis').GPUTimeWindowFilterOutput;
 declare const playheadMs: number;
-import type {GPUData} from '@luma.gl/graph/gpu-data';
+import type {GPUData} from '@luma.gl/graph/api';
 import {
   GPUTimeWindowFilter,
   GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH,
@@ -551,21 +551,21 @@ or filter change recolours the map without a CPU round trip.
 ```ts
 import {GPUColumnQuantiles, GPUClassBreaks, GPUColorScale, getGPUColumnQuantilesParameterValues, getGPUClassBreaksParameterValues, getGPUColorScaleParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const mask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const quantileParameters: GPUParameterBuffer<'float32'>;
-declare const quantiles: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const outputMask: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const filterBounds: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const quantiles: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const outputMask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const filterBounds: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 declare const breakParameters: GPUParameterBuffer<'float32'>;
-declare const breaks: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const classCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const classCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const palette: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const breaks: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const classCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const classCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const palette: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const scaleParameters: GPUParameterBuffer<'float32'>;
-declare const colors: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const classIndices: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const colors: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const classIndices: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 graph.add(new GPUColumnQuantiles({
   values, mask, quantileCount: 3,
   parameters: quantileParameters.importToGraph(graph),
@@ -600,7 +600,7 @@ byte offset; it does not copy or reset the view to offset zero.
 ```ts
 import {GPUClassBreaks} from '@luma-contributors/analysis/dataframe-analysis';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
-import {getViewBindingRange, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {getViewBindingRange, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 declare const graph: GPUCommandGraph;
 declare const device: Device;
@@ -866,7 +866,7 @@ for (const rationalProbabilities of [undefined, ratios]) {
     keeps the coarse allocation and is refined locally only.
     The previous implementation snapped breaks to bin edges (an error up to `range / 1024`) and
     cost `O(k B^2)` for the cost table and the layers.
-- `GPUColorScale`: `linear`, `sqrt`, `pow`, `log` (kepler's `logFloor` for `v <= 0`), `symlog`,
+- `GPUColorScale`: `linear`, `sqrt`, `pow`, `log` (`logFloor` for `v <= 0`), `symlog`,
   `quantize`, `threshold`/`quantile` (binary search over the active edges), and `ordinal` (a
   `uint32` code column). Scale, domain, palette, `clamp`, and `'step'`/`'linear'` interpolation are
   per frame. A multi-stop domain with as many stops as palette entries is piecewise linear, like a
@@ -1083,53 +1083,6 @@ The solver reuses a tile-winner binding of up to 16 MiB across class layers. Dev
 workgroup and command budgets still apply. Interactive performance at the combined row and class
 limits has yet to be measured.
 
-#### Tiled exact Jenks in the Kepler compute example
-
-Open the example with `?jenksMethod=tiled-exact`, or set `jenksMethod: 'tiled-exact'` on
-`NativeStyleRuntime`. For a resident Jenks color scale, the host reads the source or selection
-in chunks and packs valid, finite Float32 observations in the column's units. The worker uses
-`GPUClassBreaks` with only `natural-breaks` compiled, `naturalBreaksMode: 'exact'`, and
-`naturalBreaksExactStorage: 'divide-and-conquer'`. A request can hold up to 16,384 packed values
-and ask for 1–128 classes, subject to device limits and the session memory budget. Resident
-Kepler palettes take 1–63 colors.
-
-The worker returns strictly increasing interior thresholds. Each is the inclusive lower bound
-of an upper class and can equal the maximum observation if it starts the final class. Equal
-observations stay together, and the number of distinct values caps the number of classes. An
-empty population returns zero thresholds. The resident style uses one palette color per
-published interval and assigns values equal to a threshold to the upper interval.
-
-The host takes the source ID, revision and Arrow columns from the typed dataset snapshot. The
-returned controls carry the source, column, requested class count and selection revision when
-applicable. Tiled controls identify the objective as
-`fisher-jenks-tiled-exhaustive-double-single`. The search compares every eligible split and
-prefers the lower last split on a score tie. Float64 scoring can produce different thresholds
-when it rounds close scores differently.
-
-The default `native` method uses Kepler's pinned seeded search, preserves its repeated
-thresholds and uses its CPU fallback when browser workers are unavailable. Tiled exact needs
-a dedicated module worker with WebGPU for nonempty requests. Worker creation or GPU execution
-failures surface as errors.
-
-The example-local `computeJenksBreaksInWorker` borrows and snapshots tiled inputs by default.
-The native browser client transfers a whole `ArrayBuffer` by default. Set `transferValues: false`
-to borrow or `transferValues: true` to offer ownership. Partial views and shared backing buffers
-are copied, and the native CPU fallback snapshots its input. The style host transfers its own
-freshly packed buffer.
-
-Masked requests become eligible once the host acknowledges submission for the encoded scope.
-The reader aligns values, validity and mask by logical row across different chunk boundaries,
-decodes physical byte strides and checks the generation before and after each chunk read. It
-discards stale results. Obsolete requests are invalidated even while replacement columns or
-geometry are being prepared. Column-only editor lookup returns thresholds when the matching
-derived requests have completed and agree on the controls.
-
-The host reserves GPU scratch before dispatch for the planned class-breaks graph, sort and scan,
-worker buffers and staging readback. On cooperative cancellation, the tiled worker waits for
-submitted GPU work and destroys its resources before sending its terminal acknowledgement. The
-host keeps the GPU reservation through that acknowledgement and retains borrowed source buffers
-until pending reads settle. Native worker cancellation can terminate the worker immediately.
-
 {/* parameters: GPUClassBreaks generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPUClassBreaks` parameters
@@ -1277,7 +1230,7 @@ Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` 
 | `extrapolate` (optional) | `boolean` | Extrapolate continuous scales along the first/last palette segment, saturating color bytes. Default false; clamp true takes precedence. Ignored by discrete scales. |
 | `logMode` (optional) | `'positive-floor' \| 'domain-sign'` | Log transform: legacy positive floor (default), or native same-sign positive/negative domain. Native mode ignores logFloor and requires finite nonzero same-sign domain stops. |
 | `noDataColor` (optional) | `number` | Packed `rgba8` colour (`r \| g << 8 \| b << 16 \| a << 24`) for no-data rows. Default `0`. |
-| `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale, as kepler does with a small positive floor. `NaN` treats such rows as no-data. Default `1e-5`. |
+| `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale. `NaN` treats such rows as no-data. Default `1e-5`. |
 | `exponent` (optional) | `number` | Exponent of the `pow` scale. Default `1`. |
 
 Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleResidentThresholdSettings`:
@@ -1290,7 +1243,7 @@ Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` 
 | `extrapolate` (optional) | `boolean` | Extrapolate continuous scales along the first/last palette segment, saturating color bytes. Default false; clamp true takes precedence. Ignored by discrete scales. |
 | `logMode` (optional) | `'positive-floor' \| 'domain-sign'` | Log transform: legacy positive floor (default), or native same-sign positive/negative domain. Native mode ignores logFloor and requires finite nonzero same-sign domain stops. |
 | `noDataColor` (optional) | `number` | Packed `rgba8` colour (`r \| g << 8 \| b << 16 \| a << 24`) for no-data rows. Default `0`. |
-| `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale, as kepler does with a small positive floor. `NaN` treats such rows as no-data. Default `1e-5`. |
+| `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale. `NaN` treats such rows as no-data. Default `1e-5`. |
 | `exponent` (optional) | `number` | Exponent of the `pow` scale. Default `1`. |
 | `scale` | `'threshold'` | Selects threshold lookup, which derives `k + 1` edges from a positive class count `k` in the GPU `classCount` view. |
 | `domainCount` (optional) | `never` | Forbidden for this settings branch. |
@@ -1358,23 +1311,23 @@ Profile several columns at once: counts, nulls, extent, moments, histogram and d
 
 ::lens{scenario=gpu-dataframe.column-profile rung=result caption="Median household income has 19 suppressed tracts; the three rate columns have 3 each (CPU check)."}
 
-A dataset statistics panel (kepler.gl / Foursquare Studio field summaries) for several columns of
+A dataset statistics panel for several columns of
 one table, recomputed on the GPU every frame so it follows filters and brushes without readback
 of the rows.
 
 ```ts
 import {GPUColumnProfile, getGPUColumnProfileParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-declare const fare: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const vendorCodes: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const fare: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const vendorCodes: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const mask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const domainParameters: GPUParameterBuffer<'float32'>;
-declare const statistics: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const counts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const histograms: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const hyperLogLogRegisters: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const topCategories: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const topCategoryCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const statistics: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const counts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const histograms: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const hyperLogLogRegisters: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const topCategories: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const topCategoryCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 graph.add(new GPUColumnProfile({
   columns: [
     {values: fare}, // float32, numeric
@@ -1455,26 +1408,26 @@ Groups rows by a key and computes count, mean, variance and median of a value co
 
 ::lens{scenario=gpu-dataframe.group-statistics rung=result caption="Mean tract poverty runs from 7.4 percent in community area 12 to 70.2 percent in area 37 across 77 areas (CPU check)."}
 
-Groups rows by a 32- or 64-bit key and computes kepler-style statistics per group and value column on the GPU: count, sum, mean, minimum, maximum, variance, standard deviation, skewness, kurtosis, median, percentiles, mode, unique count and a per-row group z-score. Use it for "aggregate this column by that key" panels, choropleth values keyed by a region id or an H3 or Quadbin cell, and per-group outlier styling.
+Groups rows by a 32- or 64-bit key and computes statistics per group and value column on the GPU: count, sum, mean, minimum, maximum, variance, standard deviation, skewness, kurtosis, median, percentiles, mode, unique count and a per-row group z-score. Use it for "aggregate this column by that key" panels, choropleth values keyed by a region id or an H3 or Quadbin cell, and per-group outlier styling.
 
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
-declare const keys: import('@luma.gl/graph').GraphDataView<"uint32x2" | "uint32">;
-declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const variance: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const median: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const quantiles: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const modes: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const zScores: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const groupKeys: import('@luma.gl/graph').GraphDataView<"uint32x2" | "uint32">;
-declare const groupCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const count: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const overflow: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const requiredCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const keys: import('@luma.gl/graph/api').GPUGraphDataView<"uint32x2" | "uint32">;
+declare const mask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const mean: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const variance: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const median: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const quantiles: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const modes: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const zScores: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const groupKeys: import('@luma.gl/graph/api').GPUGraphDataView<"uint32x2" | "uint32">;
+declare const groupCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const count: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const overflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const requiredCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 const fractions = new GPUParameterBuffer(device, {id: 'fractions', format: 'float32', length: 3});
 graph.add(
   new GPUGroupStatistics({
@@ -2069,7 +2022,7 @@ at the smallest matching right row index and aggregates use all matching right r
 
 ```ts
 import {GPUKeyLookup} from '@luma-contributors/analysis/dataframe-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph;
 declare const leftKeys: GraphDataView<'uint32'>; // [2, 9, 1, 2]
 declare const rightKeys: GraphDataView<'uint32'>; // [2, 2, 1]
@@ -2193,8 +2146,8 @@ table can omit a real event key. In this example both gather routes share the sa
 
 ```ts
 import {GPUKeyLookup} from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUGather} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph';
+import {GPUGather} from '@luma.gl/graph/gpu-primitives';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph;
 declare const table: {
   keys: GraphDataView<'uint32'>; rowCount: GraphDataView<'uint32'>;
@@ -2240,9 +2193,9 @@ and the response to be usable; OLS also excludes nonfinite inputs.
 
 ```ts
 import {GPUKeyLookup, GPUCubeLayoutTranspose} from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUGather, GPUMask} from '@luma.gl/graph/gpu-core';
+import {GPUGather, GPUMask} from '@luma.gl/graph/gpu-primitives';
 import {GPUOrdinaryLeastSquares, type GPUOrdinaryLeastSquaresOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 export function addGroupedFits(
   graph: GPUCommandGraph, leftKeys: GraphDataView<'uint32'>,
   table: {keys: GraphDataView<'uint32'>; meansX: GraphDataView<'float32'>;
@@ -2681,13 +2634,13 @@ distortion is negligible, or use a projected CRS.
 ```ts
 import {GPUVariogram, getGPUVariogramParameterValues, fitVariogramModelWithDiagnostics} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-declare const positions: import('@luma.gl/graph').GraphDataView<'float32x2'>;
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const positions: import('@luma.gl/graph/api').GPUGraphDataView<'float32x2'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 declare const parameters: GPUParameterBuffer<'float32'>;
-declare const semivariances: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const pairCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const meanDistances: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const pairOverflow: import('@luma.gl/graph').GraphDataView<'uint32'>; // one word
+declare const semivariances: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const pairCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const meanDistances: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const pairOverflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>; // one word
 declare const bounds: readonly [number, number, number, number];
 declare const distances: Float32Array;
 declare const semivarianceReadback: Float32Array;
@@ -3200,11 +3153,11 @@ Validation runs before the destination write and leaves a reusable target unchan
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPU_COMPOSITE_SCORE_PARAMETER_LENGTH, GPUCompositeScore, getGPUCompositeScoreParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
-declare const indicators: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const score: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const columnStatistics: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const loadings: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const principalComponentSummary: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const indicators: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const score: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const columnStatistics: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const loadings: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const principalComponentSummary: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 const parameters = new GPUParameterBuffer(device, {
   id: 'composite-parameters',
   format: 'float32',
@@ -3411,7 +3364,7 @@ construction-time budget from 0 to 1024 and defaults to the smaller of 64 and th
 
 ```ts
 import type {Device} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUParetoRanking, getGPUParetoRankingParameterValues, type GPUParetoRankingOutput
@@ -3526,7 +3479,7 @@ exclusions preserve it. Convert stratum area fractions to the desired area unit 
 multiplying by total study area.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUAreaAdjustedAccuracy,
   type GPUAreaAdjustedAccuracyOutput,
@@ -3716,21 +3669,21 @@ Reduces timestamped rows into one record per (cell, coarse time bucket) so a scr
 ```ts
 import {GPUTemporalReduction, getGPUTemporalReductionParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-declare const cellIds: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const timestamps: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const cellIds: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const timestamps: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const mask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const bucketParameters: GPUParameterBuffer<'float32'>;
 declare const cellCount: number;
 declare const bucketCount: number;
-declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const minimum: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const maximum: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const first: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const last: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const ids: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const count: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const overflow: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const validCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const minimum: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const maximum: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const first: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const last: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const ids: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const count: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const overflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const width: number;
 declare const origin: number;
 graph.add(
@@ -3809,10 +3762,10 @@ Quadbin, H3 or S2 cells).
 ```ts
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUCalendarBuckets, getGPUCalendarBucketsParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
-declare const timestamps: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
-declare const hour: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const weekday: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const hourWeekdayCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const timestamps: import('@luma.gl/graph/api').GPUGraphDataView<'uint32x2'>;
+declare const hour: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const weekday: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const hourWeekdayCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 const parameters = new GPUParameterBuffer(device, {id: 'calendar', format: 'sint32', length: 2});
 graph.add(
   new GPUCalendarBuckets({
@@ -3908,14 +3861,14 @@ The period index is the adapter between `GPUCalendarBuckets` (or raw Int64 words
 import {GPUCalendarBuckets, GPUPeriodIndex} from '@luma-contributors/analysis/dataframe-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 declare const temporalContext: import('@luma-contributors/analysis/analysis-core').GPUTemporalContext;
-declare const timestamps: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
-declare const parameters: import('@luma.gl/graph').GraphDataView<'sint32'>;
-declare const year: import('@luma.gl/graph').GraphDataView<'sint32'>;
-declare const month: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const dayOfMonth: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const periods: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const fixedPeriods: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const timestamps: import('@luma.gl/graph/api').GPUGraphDataView<'uint32x2'>;
+declare const parameters: import('@luma.gl/graph/api').GPUGraphDataView<'sint32'>;
+declare const year: import('@luma.gl/graph/api').GPUGraphDataView<'sint32'>;
+declare const month: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const dayOfMonth: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const periods: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const invalidCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const fixedPeriods: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const nanosecondContext: import('@luma-contributors/analysis/analysis-core').GPUTemporalContext;
 declare const origin: number;
 // Calendar axis: 52 weeks from Monday 2024-01-01, from the calendar columns of the same times.
@@ -3965,10 +3918,10 @@ GPU vectors `timestampVector`, `maskVector` and `periodVector` with those same o
 ```ts
 import {GPUPeriodIndex} from '@luma-contributors/analysis/dataframe-analysis';
 declare const temporalContext: import('@luma-contributors/analysis/analysis-core').GPUTemporalContext;
-declare const timestampVector: import('@luma.gl/graph/gpu-data').GPUVector<'uint32x2'>;
-declare const maskVector: import('@luma.gl/graph/gpu-data').GPUVector<'uint32'>;
-declare const periodVector: import('@luma.gl/graph/gpu-data').GPUVector<'uint32'>;
-declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const timestampVector: import('@luma.gl/graph/api').GPUVector<'uint32x2'>;
+declare const maskVector: import('@luma.gl/graph/api').GPUVector<'uint32'>;
+declare const periodVector: import('@luma.gl/graph/api').GPUVector<'uint32'>;
+declare const invalidCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 declare const origin: number;
 graph.add(
   new GPUPeriodIndex({
@@ -4009,10 +3962,10 @@ The space-time hot spot cube is cell-major (`cell * periodCount + period`); Mark
 
 ```ts
 import {GPUCubeLayoutTranspose} from '@luma-contributors/analysis/dataframe-analysis';
-declare const cube: import('@luma.gl/graph').GraphDataView<"float32" | "uint32">;
+declare const cube: import('@luma.gl/graph/api').GPUGraphDataView<"float32" | "uint32">;
 declare const cellCount: number;
 declare const periodCount: number;
-declare const periodMajorCube: import('@luma.gl/graph').GraphDataView<"float32" | "uint32">;
+declare const periodMajorCube: import('@luma.gl/graph/api').GPUGraphDataView<"float32" | "uint32">;
 graph.add(
   new GPUCubeLayoutTranspose({
     values: cube, // GraphDataView<'uint32'> or <'float32'>, cellCount * periodCount values
@@ -4044,10 +3997,10 @@ Several contributors read relative `float32` times (`GPUKnoxTest`, `GPUMantelTes
 
 ```ts
 import {GPUTimeWordsRelative} from '@luma-contributors/analysis/dataframe-analysis';
-declare const timestamps: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
+declare const timestamps: import('@luma.gl/graph/api').GPUGraphDataView<'uint32x2'>;
 declare const temporalContext: import('@luma-contributors/analysis/analysis-core').GPUTemporalContext;
-declare const timeValidity: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const relativeTimes: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const timeValidity: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const relativeTimes: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
 declare const origin: number;
 const relative = new GPUTimeWordsRelative({
   mask: timeValidity, // Arrow validity: 0 writes NaN
@@ -4091,14 +4044,14 @@ Dense (cell, period) cube of count, sum and mean of a value column.
 import {GPUValueCube} from '@luma-contributors/analysis/dataframe-analysis';
 declare const cellCount: number;
 declare const periodCount: number;
-declare const cells: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const periodIndexOutput: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const filterOutputMask: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const sum: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const cells: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const periodIndexOutput: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const filterOutputMask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const validCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const sum: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const mean: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const invalidCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 graph.add(
   new GPUValueCube({
     cellCount,
@@ -4140,19 +4093,19 @@ A dense cube needs a cell index below `cellCount`; a DGGS has billions of possib
 
 ```ts
 import {GPUCellPeriodKeys, GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
-declare const cellKeys: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
-declare const periodIndexOutput: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const packedKeys: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
-declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const sum: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const groupKeys: import('@luma.gl/graph').GraphDataView<"uint32x2" | "uint32">;
-declare const groupCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const count: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const overflow: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const cellKeys: import('@luma.gl/graph/api').GPUGraphDataView<'uint32x2'>;
+declare const periodIndexOutput: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const mask: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const packedKeys: import('@luma.gl/graph/api').GPUGraphDataView<'uint32x2'>;
+declare const invalidCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const values: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const sum: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const mean: import('@luma.gl/graph/api').GPUGraphDataView<'float32'>;
+declare const groupKeys: import('@luma.gl/graph/api').GPUGraphDataView<"uint32x2" | "uint32">;
+declare const groupCounts: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const count: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
+declare const overflow: import('@luma.gl/graph/api').GPUGraphDataView<'uint32'>;
 graph.add(
   new GPUCellPeriodKeys({
     cells: cellKeys, // GraphDataView<'uint32x2'>, little-endian (low, high) words
@@ -4299,7 +4252,7 @@ complete-case filtering; this space-time route additionally requires both values
 Fit only after complete readbacks, using the same maximum lags as the parameter buffer:
 
 ```ts
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSpaceTimeVariogram,
   getGPUSpaceTimeVariogramBinLags,

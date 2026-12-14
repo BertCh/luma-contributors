@@ -7,8 +7,8 @@ Nothing here has been filed upstream. Ready-to-file bodies for the first four fi
 [packed CPU/GPU transfers](./upstream-drafts/01-packed-cpu-gpu-transfer.md), then
 [typed buffer imports and CPU vector construction](./upstream-drafts/04-typed-buffer-and-cpu-vector.md).
 
-The integration target is luma.gl `10.0.0`, with math.gl `5.0.5` and deck.gl `10.0.0-alpha.3` in the
-Kepler example. The [10.0.0 audit](./upstream-workarounds.md#1000-public-api-audit) records the
+The integration target is luma.gl `10.0.4`, with math.gl `5.0.6` and deck.gl `10.0.0-alpha.4` in the
+Deck examples. The [10.0.0 audit](./upstream-workarounds.md#1000-public-api-audit) records the
 public replacements and remaining gaps per capability. Public means exported from an installed
 package entry point, not merely declared under `dist`. Device measurements apply to the stated
 version and adapter (headless Chromium WebGPU on Apple Metal). Evidence labels: `spec` is committed
@@ -27,7 +27,7 @@ These requests are satisfied and are not to be filed. The register rows reflect 
 - **Fixed buffer capture**: `GPUBufferCapture` records a copy at an explicit graph position to a fixed output; per-encode arena reservations and submission/discard handling keep `GPUSnapshotTap` local.
 - **Opt-in kernel metadata**: `compile({kernelMetadata: 'layout' | 'source'})` fills `preflight.nodes[].kernel` for nodes that declare it (scan nodes, including nested in radix sort); typed resource links, constants and formula/provenance remain separate requests.
 - **Private bitmap font atlas ownership**: `buildBrowserFontAtlas` from `@luma.gl/engine/text-fonts` (15.4).
-- **Dispatch geometry setter**: `setGPUComputeDispatchWorkgroups` is public; the reader is proposal 24.
+- **Dispatch geometry setter** was exported in 10.0.0. See proposal 24 for the change in 10.0.4.
 - **Fixed-K iteration batches**: `GPUIterationBatch` (section 3).
 - **Caller-CSR degree, weak components and modularity** accept packed views (partly; proposal 2).
 
@@ -38,7 +38,7 @@ private query shader-plan or predicate-pass helpers.
 
 ## 1. Summary for the maintainer
 
-1. **Kernel-node authoring factory.** `createWGSLKernelNode` has about 2,500 call sites against 12 `new Kernel`. One binding list should produce WGSL declarations, offsets, resource uses, bounded dispatch and limit checks. 10.0.0 supplies `Kernel`, `createGPUComputeCommandNode`, `getGPUVectorWGSLLayout` and `getBoundedDispatchLayout` (tagged `@internal`, proposal 27), but no typed packed accessor/node factory (proposal 36).
+1. **Kernel-node authoring.** In 10.0.4, `@luma.gl/graph/api` supplies `getGPUVectorWGSLLayout` and declarative dispatches with owned constant buffers. The remaining requests cover aligned binding ranges (27), typed WGSL accessors and bounded dispatch planning from logical row counts (36).
 2. **Caller CSR with masks and one self-loop rule** (proposal 2, draft 03).
 3. **64-bit and multi-key keys** throughout: `GPUSort` takes one key of up to 32 bits (proposals 9, 11).
 4. **Exact and deterministic sums**: grid weighted sums and weighted modularity still use float compare-exchange (proposals 13, 14).
@@ -192,26 +192,6 @@ For `GPUGallopingSearch`, the explicit-input lower-bound contract exists: sorted
 | `GPUReduction` and sort kernels | Runtime chunk, recursion-level and input-size bounds instead of per-size shader specialization | Profile, statistics and tiled aggregation contributors |
 | `GPUCommandGraph` | Measure scratch lifetime with existing `dependsOn` before requesting memory-aware scheduling (historical CSR visibility planned 35.7 GB while independent centrality batches stayed live; explicit dependencies bounded them) | Network centrality batches |
 
-### 15. Kepler port items (luma.gl 10.0.0; deck.gl 10.0.0-alpha.3)
-
-Found while porting `examples/deck/kepler-compute` onto published packages (KE-PORT in [roadmap.md](./roadmap.md)). Paths: luma.gl under `node_modules/@luma.gl/<package>/dist`, deck.gl under `node_modules/@deck.gl/core`. Local code each item would retire is in [upstream-workarounds.md](./upstream-workarounds.md).
-
-**15.1 Export three helpers that remain unexported.** `walkTextGlyphs` (with `TextGlyphWalkOptions`, `TextGlyphVisit`, `TextRowMetrics`) is declared in `engine/dist/text/fonts/atlas/text-glyph-walker.d.ts` but not exported by the `@luma.gl/engine/text` entries; `alignGraphVectorViews` and `getGraphVectorData` are declared in `graph/dist/gpu-core/graph-vector-view-utils.d.ts` but not exported by `@luma.gl/graph/gpu-core` (`reading`; proposal 43 gives the cross-format case). An `_internal` or deep `dist` import is forbidden. Retires `walkKeplerLabelGlyphs` and `alignKeplerGraphVectorViews`.
-
-**15.2 A typed out-of-memory error.** `@luma.gl/core` exports no `OutOfMemoryError`; an asynchronous WebGPU out-of-memory arrives through the uncaptured-error path as a plain `Error`, and `Device.pushErrorScope` does nothing outside debug mode (`reading`). The fork's typed error and scope balancing (`modules/core/src/api/utils/out-of-memory-error.ts` at `e0ed33791`) are the reference. Kepler uses `KeplerDeviceOutOfMemoryError` and a raw-handle scope in `binding5-device-oom-scope.ts`.
-
-**15.3 Resource planning before compile.** `GPUCommandGraph.planResources()` and `compilationStats` are absent, so Kepler admits after compile (`MeteredCommandGraph`). The fork's `planResources()` returns a frozen plan equal to the compiled allocation without allocating or compiling.
-
-**15.4 Text atlas mipmaps.** `GPUTextResourcesProps` has `fontAtlas` and `id` only; the atlas texture is a one-level `2d-array` with linear min/mag filters and no `mipmapFilter` (`spec`: `modules/kepler/test/gpu-layers/gpu-point-label-layer.spec.ts`). Reproduction: build a bitmap atlas at 64 px, draw labels at 15 to 24 px, compare with deck.gl 10 `TextLayer`: about 290 of 360 painted pixels differ (max channel error 167). A `DynamicTexture` with `mipmaps: true`, `mipLevels: 'auto'`, `mipmapFilter: 'linear'` brings it to 12 pixels, error at most 12, in cartesian and geographic views. Private bitmap ownership is delivered (`buildBrowserFontAtlas`); the remaining request is `mipmaps` on `GPUTextResourcesProps`.
-
-**15.5 Geometry, polygon-contiguity and trip preparation.** The fork's engine arrow module prepared native GeoArrow, WKB and JSON geometry for GPU rendering, globe cutting, timed trips and fp64 residuals; the port re-homed it as 22 Kepler-prefixed symbols in `examples/deck/kepler-compute/src/geometry-preparation/`. Request: a public geometry-preparation module in engine or graph/arrow. One `@math.gl/arrow` finding (`spec`: `modules/kepler/test/resident-select-geometry.node.spec.ts`) concerns an unnamed three-component fixed-size list.
-
-**15.6 Three hunks against deck.gl (yarn patch of `@deck.gl/core`).** (1) Scene depth on the effect input is now supplied by deck.gl alpha.3 and its patch hunk was removed. (2) Hover clear on canvas leave: `DeckPicker.pickObject`/`pickObjects` return `{result: [], emptyInfo}` early with no viewports, without `processPickInfo`, so `onHover` is never called with a cleared info; fix: run `processPickInfo` with `pickedColor: null, pickedObjectIndex: -1` there. (3) `Deck._onPointerMove` sets `isHovering = result.length > 0`, but a cleared layer's info has `picked: false`; fix: `result.some(info => info.picked)`. Evidence: `reading` plus Node regressions (`deck-hover-leave.node.spec.ts`); not exercised in a browser. Asynchronous gaps are proposal 26.
-
-**15.7 Flow particle spawn region (frozen pending measurement).** `FlowParticleSimulation` (`@luma.gl/graph/experimental-simulation`) has `setField`, `reset` and `step` only; the fork's `setSpawnRegion(region)` added a normalized `spawn` rectangle. Zoomed to a tenth of the field, a uniform distribution puts roughly a hundredth of particles on screen. The Kepler example adapts viewport concentration locally; the API request stays frozen until measured.
-
-**15.8 deck.gl 10 WGSL `PathLayer` on a globe, non-billboard paths.** `core/src/shaderlib/path/path.wgsl.ts` (lines 149 to 152) writes `deltaA3 = rotationResult.transform * deltaA3`, while the GLSL layer multiplies from the left (`deltaA3 * rotationMatrix`, the transposed product), so the tangent-frame rotation of the segment deltas is inverted in WGSL. Measured in the port's headless run (not committed as a spec).
-
 ## 3. GPU-resident iteration (PLAT-04)
 
 Public compute nodes accept `condition: {source: 'gpu', mode: 'indirect', buffer, byteOffset}`; local `createWGSLActiveCountDispatch` and `createWGSLDispatchGate` use it. **Partly delivered in 10.0.0:** `GPUIterationBatch` (`@luma.gl/graph/gpu-core`) caches a graph for fixed K, compiles a shorter tail and uses one convergence readback per batch. The caller owns persistent state; the host chooses a batch instance or run budget at a boundary, with no callback to change K inside a run. Its gate needs annotated compute nodes with direct dispatch and cannot wrap existing conditions, so centrality's conditioned frontier, phase transitions and actual iteration status stay local. Verify state carry and early convergence before adopting batches. `GPULoopOperation` still unrolls `maximumIterations` copies; `GPUNetworkCentrality` rejects over 32,768 command nodes (NW-CENT), so exact betweenness around 15,000–20,000 nodes needs sampled pivots. A continuation would replace that expansion.
@@ -263,7 +243,7 @@ Propose a concrete `GPU_GRAPH_BUILD_REVISION` export on the public graph entry, 
 
 ### 20. Infer the mapped GPUVector format after a cast
 
-`GPUVectorEvaluator.mapGPUData()` (`@luma.gl/graph/gpu-simple-graph`) retains the source format of a fixed-width vector even when every mapped chunk changes format (alpha.16 inferred it). Reproduction with `@luma.gl/graph/gpu-simple-graph-cpu` registered for `'null'` on a `NullDevice`: a `sint32` vector with chunks `[-2,4]` and `[3]`, `fromGPUVector(vector).mapGPUData(chunk => castData(chunk, {inputFormat: 'sint32', outputFormat: 'float32'}))` and `evaluate` without a format override throws `GPUVector data chunks must share the declared format`; a `uint32` source with `[2,4]` and `[3]` behaves the same. Change: infer the result format from the mapped chunks unless supplied; both casts return `float32` with the original chunk boundaries and converted values; keep explicit overrides, reject mixed-format outputs, cover a same-format map. Kepler's chart measure widening passes `{format: 'float32'}`; its integer style widening still calls `evaluate(device)` without the override.
+`GPUVectorEvaluator.mapGPUData()` (`@luma.gl/graph/gpu-simple-graph`) retains the source format of a fixed-width vector even when every mapped chunk changes format (alpha.16 inferred it). Reproduction with `@luma.gl/graph/gpu-simple-graph-cpu` registered for `'null'` on a `NullDevice`: a `sint32` vector with chunks `[-2,4]` and `[3]`, `fromGPUVector(vector).mapGPUData(chunk => castData(chunk, {inputFormat: 'sint32', outputFormat: 'float32'}))` and `evaluate` without a format override throws `GPUVector data chunks must share the declared format`; a `uint32` source with `[2,4]` and `[3]` behaves the same. Change: infer the result format from the mapped chunks unless supplied; both casts return `float32` with the original chunk boundaries and converted values; keep explicit overrides, reject mixed-format outputs, cover a same-format map.
 
 ### 21. Preserve the H3 longitude branch near the antimeridian
 
@@ -279,7 +259,12 @@ The published S2 boundary shader reaches `atan2(0, 0)` at the north-pole corner 
 
 ### 24. Public reader for compute dispatch workgroup metadata
 
-`@luma.gl/graph/gpu-core` exports `setGPUComputeDispatchWorkgroups` and the `GPUComputeDispatchWorkgroups` type, but the reader `getGPUComputeDispatchWorkgroups` is internal, so callers composing third-party commands cannot recover annotated geometry. Export the reader (absent metadata stays absent); test an annotated `[x,y,z]` and an unannotated node. Annotate sort-owned passes with their exact geometry before removing the Louvain dispatch inference; the reader cannot supply metadata a producer omits.
+In 10.0.4 a direct `dispatch` declaration carries its own `workgroups` tuple. The 10.0.0
+`gpu-core` entry is gone and `@luma.gl/graph/api` exports neither the setter nor the reader.
+Callers composing third-party nodes still need the original geometry. A product such as
+`maximumWorkgroupCount` cannot distinguish `[2,3,1]` from `[6,1,1]`. Test an annotated
+tuple and an unannotated node. Before retiring the Louvain adapter, verify that sort-owned
+passes also expose their exact geometry.
 
 ### 25. Public Quadbin cell boundary decoder
 
@@ -291,13 +276,47 @@ Target: deck.gl core `10.0.0-alpha.3` with the Yarn picking patch. An asynchrono
 
 ### 27. Support the existing helpers for external command-graph kernels
 
-An analysis library declaring a custom kernel must plan a multi-dimensional dispatch with the matching linear WGSL index, validate packed values and `uint32` flags, reject overlapping logical views and price an aligned binding from a logical handle. `@luma.gl/graph/gpu-core` exports helpers for all of these in 10.0.0 tagged `@internal`. Remove the tag from `GPUBoundedDispatchLayout`, `getBoundedDispatchLayout`, `getBoundedInvocationIndexSource`, `validatePackedView`, `validatePackedUint32View`, `doGraphDataViewsOverlap` and `getViewBindingRange`, keeping signatures and behavior ([draft 06](./upstream-drafts/06-supported-external-kernel-helpers.md)).
+**[Draft 06](./upstream-drafts/06-supported-external-kernel-helpers.md) requests support for
+`getViewBindingRange`.** Of the seven helpers considered in 10.0.0, only this function remains
+exported by the published graph entries in 10.0.4. Its declaration still carries `@internal`.
+The [guard baseline](../scripts/upstream-first-internal-baseline.json) lists 95 files, all for
+this one symbol from `@luma.gl/graph/api` (2026-12-12). Run `yarn check-upstream-first --all`
+for the current list. A supported query should return the aligned offset and binding size
+before a physical buffer exists. `getViewElementOffset` gives only the prefix in words and
+`getViewBinding` requires a buffer resolver.
+
+The draft's runnable 10.0.4 example uses supported APIs to measure the resolved ranges.
+Request supported equivalents separately for
+`GPUBoundedDispatchLayout`, `getBoundedDispatchLayout`, `getBoundedInvocationIndexSource`,
+`validatePackedView`, `validatePackedUint32View` and `doGraphDataViewsOverlap`. Until then,
+`analysis-core/kernels/analysis-dispatch.ts` plans geometry and indexing.
+`gpu-contributor-utils.ts` validates layouts, checks index views and compares byte spans.
+Preserve the physical alias checks in proposal 37 when evaluating a logical overlap query.
 
 ## 8. Domain-neutral API proposals from the 10.0.0 usage review
 
-Line counts are gross retirement ceilings; a published implementation must pass the named acceptance cases first. Each gap statement is what 10.0.0 supplies today ([review evidence](./findings.md)).
+**10.0.4 review (LM-11, 2026-12-12).** Proposals 27–45 were checked against installed
+entry points and the corresponding analysis consumers. Proposals 32 and 36 now
+have smaller scopes. The checks below used Node 22.23.4 and public imports. Host probes
+used a `NullDevice` with WebGPU limits and, for dispatch compilation, a stub pipeline.
+They cover declaration, compilation and ownership only. Line counts are estimates from
+the [original review](./findings.md). Retire local code after the named acceptance cases pass.
 
-**Command operation contracts.** Expose a protected contract hook on `GPUCommandOperation` that its public read-only `contract` accessor calls, defaulting to the constructor-supplied contract (validated against the port map at construction), so subclasses can supply fields such as `requiredFeatures` from initialized state; the compiler reads the result through the accessor.
+| Proposals | Remaining scope on 10.0.4 |
+| --- | --- |
+| 28, 31, 33, 44 | WGSL inspection, identifier validation and standalone arithmetic. The interface scanner returned empty attributes and bindings for both two-word and nine-word workgroup arrays. |
+| 29, 40 | Portable graph serializers and borrowed typed decoders. Inspector snapshots and `GPUReadbackTicket.read()` supply inputs to these tools. |
+| 30, 39 | Reuse compiled children and split at whole rounds inside a caller-owned command graph. `GPUGraphScope.loop` describes a semantic loop. `GPUIterationBatch.run` controls submission. |
+| 34, 35, 38, 41 | Eligible argmax, pointer payloads, fused counters and fixed-order arithmetic inside one invocation. A 513-row float32 `max` declared two reduction levels and one finalizer, with no winning index. |
+| 37, 42, 43 | Physical alias queries, a size-aware CPU queue and cross-format vector alignment. The public `getGPUVectorChunks` describes one vector's partition at a time. |
+| 45 | Synchronous shader cleanup still fails in both module formats. |
+
+**Command operation contracts.** Use fixed ports on `GPUGraphOperation` for known input
+and output shapes, as in the great-circle operations. For configurable ports, `gpuCommand`
+accepts a contract at configuration time. The remaining need in `GPUContributorOperation`
+is a fresh contract on each read so edits to inspected metadata cannot affect compilation.
+Verify that isolation before removing the accessor in
+`analysis-core/operations/gpu-contributor-operation.ts`.
 
 ### 28. Audit declared WGSL memory and bindings
 
@@ -305,7 +324,7 @@ Host function over one assembled WGSL module and its pipeline constants returnin
 
 ### 29. Serialize portable graph diagnostics
 
-Host serializers over a portable compiled-graph description (ordered forms, node/resource IDs, namespace paths, labeled dependency edges, optional timing and counter sets): Graphviz DOT with nested namespace clusters (valid empty DOT when no form matches), a Model Explorer collection with incoming edges, and Chrome Trace Event JSON (microseconds, namespace-depth lanes), with stable IDs, deterministic order and escaping, no device or readback. Edge cases: DOT emits edges with missing endpoints; Model Explorer keeps the source ID on incoming edges even when absent (RAW edge `missing → consumer` retains `sourceNodeId: "missing"`); trace keeps metadata for an absent graph and no timed events; separate errors for mismatched run and execution IDs. Gap: `inspectGPUGraphCompilation` (`@luma.gl/graph/gpu-graph`) returns counts and lowering decisions only; `GPUTraceScene` uploads packed host records. Specs: `computation-record-exports.node.spec.ts`, `review-record.node.spec.ts`. Ceiling about 300 lines across `computation-record/export-{chrome-trace,graphviz-dot,model-explorer}.ts`.
+Host serializers over a portable compiled-graph description (ordered forms, node/resource IDs, namespace paths, labeled dependency edges, optional timing and counter sets): Graphviz DOT with nested namespace clusters (valid empty DOT when no form matches), a Model Explorer collection with incoming edges, and Chrome Trace Event JSON (microseconds, namespace-depth lanes), with stable IDs, deterministic order and escaping, no device or readback. Edge cases: DOT emits edges with missing endpoints; Model Explorer keeps the source ID on incoming edges even when absent (RAW edge `missing → consumer` retains `sourceNodeId: "missing"`); trace keeps metadata for an absent graph and no timed events; separate errors for mismatched run and execution IDs. Gap: `inspectGPUGraphCompilation` (`@luma.gl/graph/api/diagnostics`) summarizes counts, backend and lowering decisions; `GPUTraceScene` uploads packed host records. Specs: `computation-record-exports.node.spec.ts`, `review-record.node.spec.ts`. Ceiling about 300 lines across `computation-record/export-{chrome-trace,graphviz-dot,model-explorer}.ts`.
 
 ### 30. Compose fixed repeats in a caller's command graph
 
@@ -317,7 +336,21 @@ Pure boolean predicate for one unescaped identifier following WGSL's Unicode ide
 
 ### 32. Plan ordered copies into one packed transient vector
 
-Given a graph, a destination ID and a packed fixed-width view or structurally recognized vector (including another package copy), return the packed view and ordered copy nodes: borrow a standalone storage view by identity, otherwise allocate graph-owned storage with storage and both copy usages and copy each nonempty chunk once at its cumulative offset every encode, with caller-chosen node IDs and operation label; validate alignment, `COPY_SRC` and binding limits before mutation and allow caller admission against the planned copy count. Gap: `GPUBufferCapture` needs a nontransient destination (it rejects even a one-chunk transient); `GPUGather` needs an index stream. Chunk lengths `[0,1,0]`, `[1,2]`, `[]` need one, two and zero copies (the last needs four backing bytes for `uint32`). For `id = "gather"` and `[0,1,0]` emit only `gather-copy-0` with operation `AnalysisChunkGather` and four bytes read and written, still admitted when the caller owns `gather-copy-1`. Specs: `graph-chunk-gather.node.spec.ts`/`.spec.ts`. Ceiling 158 lines in `analysis-core/kernels/graph-chunk-gather.ts`.
+**Partly supplied by `copyRows`.** Analysis paths now declare individual
+copies. For three packed `uint32` rows between transient views, 10.0.4 preflight reported
+one command, 12 bytes read and 12 written. The declaration fixes the workload operation
+to `copyRows`. Analysis still needs an ordered list of nodes with a caller-defined operation
+label, returned for admission before scheduling.
+
+For a standalone packed storage view, borrow it by identity. For a vector, recognize chunks
+across module formats and plan a graph-owned destination with storage and both copy usages.
+Check alignment, `COPY_SRC`, chunk totals and binding limits before mutation. Copy each
+nonempty chunk once per encode at its cumulative offset. Chunk lengths `[0,1,0]`, `[1,2]` and
+`[]` require one, two and zero commands. Empty `uint32` output needs four backing bytes.
+With ID `gather` and chunks `[0,1,0]`, emit only `gather-copy-0` with operation
+`AnalysisChunkGather` and four bytes read and written. A caller-owned `gather-copy-1`
+must remain available. See `analysis-core/kernels/graph-chunk-gather.ts` and its
+`graph-chunk-gather.node.spec.ts` and `graph-chunk-gather.spec.ts` tests.
 
 ### 33. Provide finite wide dyadic WGSL arithmetic
 
@@ -333,11 +366,37 @@ Single-round command and whole-pass builder over caller ping-pong pairs of packe
 
 ### 36. Build bounded compute nodes with runtime uniforms
 
-Builder taking caller IDs and workload labels, storage views with access modes, a WGSL body and declarations, a logical invocation count, a power-of-two workgroup size and optional uint32 parameters; bind the count, aligned binding-relative offsets and parameters as immutable uniform data so source and pipeline identity stay stable across counts, offsets, parameters and dispatch dimensions; row-major 3D geometry with a linear-index guard before uint32 overflow; report one command, exact logical invocations and dispatched workgroups; 64-byte parameter record (eight storage offsets plus two caller words with dispatch dimensions, or up to fifteen offsets without); release node-owned uniforms on destruction and when kernel construction throws. Gap: `Kernel` and `createGPUComputeCommandNode` neither pack nor own the uniform, and `getBoundedInvocationIndexSource` (`@internal`) embeds layout dimensions in WGSL. Counts 1 and 65 at byte offsets 0 and 12 must share one source with count/offset prefixes `[1,0]` and `[65,3]`; a pipeline factory throwing after uniform allocation must destroy that buffer. Specs: `gpu-group-statistics-chunks.node.spec.ts`, `raster-time-series-chunks-{a,b}.node.spec.ts` and their `.spec.ts` GPU twins. Ceilings 104 lines in `raster-time-series-chunks.ts` and 112 in `group-statistics-kernel.ts`.
+**Constant ownership supplied by declarative dispatch.** `dispatch` and `dispatchIndirect`
+snapshot typed `data` bindings on addition. Each compilation creates the kernel before
+allocating these buffers. In the direct dispatch probe, mutating the source array before
+compilation left the compiled uniform at `[65,3,1,0]`. Preflight reported one command, two
+workgroups and the caller's 65 logical invocations. Destroying the compiled graph destroyed
+the uniform. Proposal 45 covers the separate failure inside the kernel constructor.
+
+The remaining request is to derive a bounded three-dimensional layout, the matching
+overflow-safe linear index and binding-relative offsets from storage views, access modes,
+logical count and power-of-two workgroup size. Keep the caller's ID and workload label.
+Pack the count, dispatch dimensions, eight offsets and two caller words in a 64-byte record,
+or allow up to fifteen offsets without dimensions. Counts 1 and 65 at byte offsets 0 and 12
+must share WGSL and pipeline identity with count/offset prefixes `[1,0]` and `[65,3]`.
+Verify failure cleanup after partial buffer allocation. See `group-statistics-kernel.ts`,
+`raster-time-series-chunks.ts`, `gpu-group-statistics-chunks.node.spec.ts`,
+`raster-time-series-chunks-{a,b}.node.spec.ts` and their GPU tests.
 
 ### 37. Compare physical backing buffers
 
-Public alias query for imported buffer bindings and graph-view backing buffers, comparing native buffer identity after unwrapping dynamic buffers across module formats (core buffer identity when no native handle exists), regardless of byte range; construction-time queries use defaults and report unknown when different handles lack resolved backing, encode-time queries use current bindings after overrides, and unresolved inputs are reported without guessing transient aliasing. Gap: `doGraphDataViewsOverlap` (`@internal`) compares logical handles and intervals, so two overlapping views imported under separate IDs over one buffer (or two core wrappers sharing a native handle) return false; `CompiledGPUCommandGraph.encode` rejects the latter only after construction when one is writable. Specs: `clustering-review1.node.spec.ts`, `regression-storage-preflight.node.spec.ts`. Ceiling 103 lines across `spatial-output-validation.ts` and `regression-output-dispatches.ts` (only the physical-identity parts would delegate).
+Provide an alias query for imported bindings and graph views independent of byte range.
+Unwrap dynamic buffers across module formats and compare native handles where available,
+falling back to core buffer identity. At construction, inspect defaults and report unknown
+for distinct unresolved handles. At encode time, resolve overrides before comparison.
+
+The logical overlap helper in proposal 27 is absent from the 10.0.4 public API.
+Analysis already compares known default allocations in
+`analysis-core/graph-support/buffer-identity.ts` via `getGraphViewPhysicalBufferIdentity`.
+A handle alone cannot establish which physical allocations are shared after overrides.
+Test two import IDs over one buffer and two core wrappers over one native buffer, with
+both overlapping and disjoint ranges. Keep the caller's byte-range and access-mode checks.
+See `clustering-review1.node.spec.ts` and `regression-storage-preflight.node.spec.ts`.
 
 ### 38. Fuse several workgroup counters into a row kernel
 
@@ -345,7 +404,7 @@ WGSL generator taking ordered uint32 counter operations (wrapping add, unsigned 
 
 ### 39. Compile and reuse an embedded compute schedule
 
-Parent compute command over an ordered finite schedule of child commands with nonnegative repetition counts: each distinct child compiles once per parent, encodes in order on each parent use, workloads sum with checked arithmetic, conditions/dependencies carry through, the resource description is the union of ranges and access modes without dropping writes; reject unsupported children or over-budget schedules before mutation; destroy each compiled child once including after partial failure. Gap: `GPULoopOperation` lowers each child every iteration; `GPUIterationBatch` reads a continuation word per submission. Two children repeated 100 times: one parent, two child compiles, 200 child encodes per parent encode, two destroys; a failure compiling the second child destroys the first; a write-only child still appears as a write. Parity: forced-tiled 5 × 5 irregular partition (outlet accumulation exactly 25) in `terrain-review.spec.ts`; keep the `5 × tiles + 512` budget pinned in `terrain-tiled-contract.node.spec.ts` (3,072 nodes for 512 tiles). Ceiling 75 to 90 lines in `terrain-processing/terrain-tiled-sequence.ts`.
+Parent compute command over an ordered finite schedule of child commands with nonnegative repetition counts: each distinct child compiles once per parent, encodes in order on each parent use, workloads sum with checked arithmetic, conditions/dependencies carry through, the resource description is the union of ranges and access modes without dropping writes; reject unsupported children or over-budget schedules before mutation; destroy each compiled child once including after partial failure. The compiler expands `GPUGraphScope.loop` once per iteration and `GPUIterationBatch` reads a continuation word per submission. Two children repeated 100 times: one parent, two child compiles, 200 child encodes per parent encode, two destroys; a failure compiling the second child destroys the first; a write-only child still appears as a write. Parity: forced-tiled 5 × 5 irregular partition (outlet accumulation exactly 25) in `terrain-review.spec.ts`; keep the `5 × tiles + 512` budget pinned in `terrain-tiled-contract.node.spec.ts` (3,072 nodes for 512 tiles). Ceiling 75 to 90 lines in `terrain-processing/terrain-tiled-sequence.ts`.
 
 ### 40. Borrow typed lanes and word pairs from readback bytes
 
@@ -361,7 +420,16 @@ Generic CPU min-heap with caller comparator, push, peek, pop and constant-time s
 
 ### 43. Intersect vector chunk boundaries across module formats
 
-Aligner taking a graph and an ordered tuple of equal-length fixed-width data or vector views (recognized structurally across module formats), returning borrowed subviews for each positive-length span at the union of chunk boundaries; preserve format, backing handle, stride and offset; reuse whole views and preserve identity for repeated operands; reject unequal lengths, invalid totals and incompatible graph ownership; no allocation or nodes. Gap: `GPUGather` relies on a private `instanceof GraphVectorView` discriminator, so a two-chunk ESM vector of packed uint32 indices passed to the CommonJS gather takes the packed-index error path; `alignGraphVectorViews` is unexported (15.1). Two one-row chunks give two spans. Spec: `core-host-contracts.node.spec.ts` plus Kepler callers. Ceiling about 60 lines in `examples/deck/kepler-compute/src/luma-gaps/graph-vector-chunks.ts`.
+Return borrowed views for the positive-length spans at the union of chunk boundaries of
+equal-length fixed-width inputs. Preserve format, handles, strides and offsets. Reuse whole
+views and preserve identity for repeated operands. Reject invalid totals, unequal lengths
+and incompatible graph ownership before scheduling work.
+
+On 10.0.4 a two-chunk `uint32` index vector imported with the ESM `GPUCommandGraph` passed
+the ESM `GPUGather` constructor. The CommonJS constructor rejected the same vector with
+“indices must be packed, uint32-aligned uint32 GPU data”. Its private discriminator checks
+`instanceof GPUGraphVectorView`. `alignGraphVectorViews` remains unexported.
+Two one-row chunks must produce two spans in both module formats.
 
 ### 44. Publish binding-free WGSL word functions
 
@@ -369,7 +437,16 @@ Three independent WGSL functions without bindings: full-width unsigned multiply 
 
 ### 45. Release the shader when synchronous Kernel construction fails
 
-`Kernel` (`@luma.gl/graph`) acquires a shader from its factory before the synchronous `createComputePipeline`; if that throws, no instance exists to destroy it, and the release lives only in `Kernel.destroy()`. The review's uncached probe recorded one shader creation and zero destructions; with caching, the failed acquisition leaves an unmatched cache reference. Release the acquired shader through the same factory when construction throws, preserving the original pipeline error and existing ownership.
+**Reproduced on 10.0.4 in ESM and CommonJS.** Construct `Kernel` from
+`@luma.gl/graph/api` on a WebGPU-typed null device with an instrumented shader factory
+and a pipeline factory whose synchronous `createComputePipeline` throws a known error.
+Both constructors propagated the original error after one shader acquisition and zero
+factory releases. No instance reaches the caller for disposal.
+
+Release the acquired shader through its factory on this failure path. Require one release
+and the same error object in each module format. With caching enabled, verify that an
+existing owner can still use the shader. Preserve idempotent destruction after successful
+construction.
 
 ### 46. Query whether a graph resource ID is occupied
 
@@ -393,3 +470,51 @@ selection. Keep finite cosine scores in `[-1,1]` and give identical nonzero desc
 Apply the correction before candidate ranking and merging, and verify that the earlier
 candidate wins the tie when both scores round to 1. Rerun the downstream chronological
 tie case in `gpu-place-recognition.spec.ts`.
+
+### 48. Runtime sources and room responses on `AudioController`
+
+`@luma.gl/engine` 10.0.x `AudioController` fixes audio, sources and emitters at construction,
+decodes once in `initialize()`, keeps emitter panners private and builds reverb buses during
+loading. This causes three problems:
+
+- A buffer synthesized after initialization cannot be scheduled without a rebuild. Appending to
+  the borrowed definition plays silently.
+- An `AudioWorkletNode` synthesizer cannot feed a positional emitter.
+- A recomputed room impulse response needs a new controller.
+
+The render-ahead workaround holds about 138 MB of decoded float32 audio for eight mono
+instruments over 90 s at 48 kHz.
+
+The proposed additive API is `connectEmitterInput(emitterIndex, node, {output, gain}) => disconnect`,
+`scheduleBuffer(emitterIndex, buffer, {when, offset, duration, gain, playbackRate, loop}) => stop`
+(absolute context time) and `setEnvironmentResponse(environmentIndex, AudioBuffer | AudioParametricReverb, {normalize, mix})`,
+plus `AudioReverbBus.setResponse`. The patch, tests (15 headless cases, all passing on a local
+worktree) and acceptance criteria are in [draft 07](./upstream-drafts/07-audio-runtime-sources.md).
+
+A separate, smaller request is still to be drafted: `update()` switches positional panners from
+HRTF to equal-power whenever an `environment` option is present, unless an authored listener
+asks for HRTF. An explicit `panningModel` option, or one default for both cases, would remove
+that surprise.
+
+**Candidates after local qualification** (acoustics brief, `dev-docs/computational-orchestra.md`).
+No code has been drafted for these. File them only after the local contributor and its
+CPU-twin specs land.
+
+- **Longer and real-input 1D FFT.** `@luma.gl/graph/gpu-core` 10.0.0 already publishes
+  `GPUFFT1D`, a batched complex `float32x2` transform for power-of-two lengths 2 to 2048, plus
+  `GPUFFT2D` and `GPUConvolution`. The planned local `GPUFourierTransform` should delegate to
+  `GPUFFT1D` within that range rather than duplicate it. Candidates are the gaps that remain:
+  - lengths above 2048 (multi-pass or four-step plans), for long impulse responses and
+    high-resolution spectra;
+  - real-to-complex and complex-to-real packing;
+  - 1D batched partitioned (overlap-add) convolution. `GPUConvolution` is a 2D `float32` field
+    operation, so its suitability for audio-length 1D signals needs measuring.
+- **FDTD wave-equation stepping.** `GPUWaveEquation1D`/`2D` (leapfrog with stiffness, damping
+  and strike/boundary masks) would sit beside the published `gpu-simulation` family (spectral
+  ocean, volumetric fire) as a reusable explicit-stencil simulation, if its CPU-twin agreement
+  holds.
+- **GPU Lanczos for the lowest modes.** This is a candidate only if a GPU path for the CPU
+  shift-invert Lanczos is ever needed. It would build on the published `GPUGraphSpMV`,
+  `GPUAdaptiveSpMV` and `GPUJacobiPCG`.
+- **Stochastic acoustic ray tracing.** Ray–scene intersection for late reverb energy is optional
+  in the brief and lowest priority. Consider it only if a local tracer proves useful.

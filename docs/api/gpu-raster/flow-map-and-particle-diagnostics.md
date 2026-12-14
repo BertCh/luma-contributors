@@ -1135,7 +1135,7 @@ Optional transition diagnostics retain the **64-class** limit; request them only
 bound. A large declared class count is not a promise that its dense matrices fit the device.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUTransitionMatrix} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addFlowConnectivity(

@@ -7,16 +7,23 @@ description: "Prebuilt GPU spatial analysis recipes, documented by the contribut
 
 # Recipes
 
-Choose a task; the execution form tells you what the entry constructs. All recipe builders
-append GPU command-graph work and leave submission to the caller.
+Pass a recipe definition and its props to `GPUCommandGraph.add`. Use a unique `id` for each
+occurrence. When another stage needs the result, call `graph.getContribution(id, definition)`
+before compiling. The graph owns the contribution, not the input buffers. Destroy the compiled
+graph when finished, or the builder if you abandon it before compilation. Submission stays with you.
+
+Every `addNameRecipe(graph, props)` in the catalog has a `gpuNameRecipe` definition in the same
+entry point. The direct functions remain available, with their original ownership rules and
+default IDs. Both names look up the same catalog record. These definitions take concrete views,
+not the value names used by `GPUGraph`.
 
 | Task | Entries | Execution form |
 | --- | --- | --- |
-| Map observations and rates | `addHotSpotAnalysisRecipe`, `addRateClusterMapRecipe`, `addPointsInPolygonsChoroplethRecipe`, [excess risk and spatial rates](./rate-mapping.md) | GPU graph recipes; choropleth also has staged GPU/CPU aggregate operations |
-| Compare periods and model spatial variation | `addPeriodComparisonRecipe`, `addSpaceTimeHotSpotsRecipe`, `addSpatialRegressionRecipe`, [local variability](./expansion-recipes.md#local-variability-comparison) | GPU graph recipes |
-| Summarize zones and transfer population | [Zonal distributions](./expansion-recipes.md#zonal-distributions), `addChangeOfSupportRecipe`, [dasymetric redistribution](./dasymetric-redistribution.md) | GPU graph recipes |
-| Allocate access and compare network scenarios | `addStraightLineCatchmentsRecipe`, `addDriveTimeCatchmentRecipe`, [network disruption](./expansion-recipes.md#network-disruption), [facility evaluation](./expansion-recipes.md#facility-scenario-evaluation) | GPU graph recipes; drive-time and scenarios imported from `gpu-network` |
-| Analyze movement and cluster footprints | Both fleet dwell recipes, `addStopValueCubeRecipe`, `addClusterAndOutlineRecipe`, [track quality](./expansion-recipes.md#track-quality-and-route-conformity), [home ranges and recursions](./home-ranges-and-recursions.md) | GPU graph recipes; home-range/recursion contributors also have GPU/CPU operations |
+| Map observations and rates | `gpuHotSpotAnalysisRecipe`, `gpuRateClusterMapRecipe`, `gpuPointsInPolygonsChoroplethRecipe`, [excess risk and spatial rates](./rate-mapping.md) | GPU graph recipes; choropleth also has staged GPU/CPU aggregate operations |
+| Compare periods and model spatial variation | `gpuPeriodComparisonRecipe`, `gpuSpaceTimeHotSpotsRecipe`, `gpuSpatialRegressionRecipe`, [local variability](./expansion-recipes.md#local-variability-comparison) | GPU graph recipes |
+| Summarize zones and transfer population | [Zonal distributions](./expansion-recipes.md#zonal-distributions), `gpuChangeOfSupportRecipe`, [dasymetric redistribution](./dasymetric-redistribution.md) | GPU graph recipes |
+| Allocate access and compare network scenarios | `gpuStraightLineCatchmentsRecipe`, `gpuDriveTimeCatchmentRecipe`, [network disruption](./expansion-recipes.md#network-disruption), [facility evaluation](./expansion-recipes.md#facility-scenario-evaluation) | GPU graph recipes; drive-time and scenarios imported from `gpu-network` |
+| Analyze movement and cluster footprints | Both fleet dwell recipes, `gpuStopValueCubeRecipe`, `gpuClusterAndOutlineRecipe`, [track quality](./expansion-recipes.md#track-quality-and-route-conformity), [home ranges and recursions](./home-ranges-and-recursions.md) | GPU graph recipes; home-range/recursion contributors also have GPU/CPU operations |
 | Compare surfaces and trace drainage | [Interpolation](./expansion-recipes.md#interpolation-diagnostics), [exposure](./expansion-recipes.md#exposure-by-administrative-area), [regional change](./expansion-recipes.md#regional-raster-change), [drainage](./expansion-recipes.md#drainage-network-analysis), [surface repair](./expansion-recipes.md#surface-preparation-with-provenance) | GPU graph recipes |
 | Measure landscapes, buildings and visibility | [Landscape ecology](./landscape-ecology.md), [urban morphology](./urban-morphology.md) | GPU graph recipes |
 
@@ -34,8 +41,8 @@ See [Geospatial workflow recipes](./expansion-recipes.md) for zonal distribution
 The local-variability recipe retains every declared bounded-status view on its intermediate
 weights port and named weights stage, including approximation, uncertainty and iteration diagnostics.
 
-Recipes are plain functions, not classes: `addXRecipe(graph, props)` constructs the contributors, calls
-`graph.add` in chain order, wires outputs to inputs and returns a `GPURecipeResult`: `{contributors, outputs,
+The graph constructs the recipe's contributors in chain order, wires outputs to inputs and
+exposes the `GPURecipeResult`: `{contributors, outputs,
 intermediates, status}`. `outputs` holds the named terminal views, `intermediates` the named ports between stages and
 `status` the GPU-resident completeness and convergence views, grouped by stage. `contributors`
 lists every stage the recipe added, in order: composed contributors, and each raw glue kernel as one named
@@ -127,9 +134,9 @@ feeds `GPUEmergingHotSpotsProps.values`, and `fleet.outputs.stops.centroids` is 
 `hotSpots.outputs.permutation` or `spaceTime.outputs.colors` before using them.
 
 ```ts
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {addHotSpotAnalysisRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {gpuHotSpotAnalysisRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 // All views and parameter buffers belong to this mutable graph. Polygon offsets use
 // the four-level feature/polygon/ring layout; output rows match cellCapacity.
@@ -147,7 +154,8 @@ declare const classBreaksParameters: GraphDataView<'float32'>;
 declare const colorScaleParameters: GraphDataView<'float32'>;
 declare const palette: GraphDataView<'uint32'>;
 
-const hotSpots = addHotSpotAnalysisRecipe(graph, {
+graph.add(gpuHotSpotAnalysisRecipe, {
+  id: 'hot-spots',
   source: {kind: 'points', positions, family: 'quadbin', resolution: 8, cellCapacity: 4096,
     studyArea: {kind: 'polygons', positions: studyPositions, featureOffsets, polygonOffsets, ringOffsets,
       candidateCapacity: 16384}},
@@ -157,6 +165,7 @@ const hotSpots = addHotSpotAnalysisRecipe(graph, {
   permutation: {parameters: permutationParameters, maximumPermutations: 199},
   color: {classBreaksParameters, maximumClassCount: 5, colorScaleParameters, palette, maximumPaletteCount: 5}
 });
+const hotSpots = graph.getContribution('hot-spots', gpuHotSpotAnalysisRecipe);
 ```
 
 | Recipe | Chain |
@@ -224,7 +233,7 @@ Notes:
 - Rate-cluster weights publish `weightsCandidateOverflow` for `pairCapacity` loss and
   `weightsOverflow` for final `neighborCapacity` loss. Inspect both flags. Grow `pairCapacity` first
   when the candidate flag is set; `weightsRequiredCount` is then only a lower bound for neighbor slots.
-  The Kepler rate-cluster binding refuses either loss flag and uses its CPU fallback. Explorer and
+  Explorer and
   showcase readouts distinguish pair loss from final neighbor loss and mark dependent results unavailable.
 - Spatial regression diagnostics suppress statistics and p-values with status code 3 on either
   weights-loss flag; specification selection returns 4 (undetermined). Clean reuse restores inference.
@@ -552,7 +561,7 @@ Statistics and legend (both sources):
 
 ### `addRateClusterMapRecipe`
 
-For Kepler curated rate publication, BH selects the largest rank `k` with
+Benjamini–Hochberg (BH) selects the largest rank `k` with
 `p_(k) <= k * alpha / m` and rejects ranks 1 through `k`. Rejection can be possible without
 floor ties. `sufficientMinimumPValueTieCount` verifies a sufficient scenario using the selected
 engine arithmetic (default `cpu-reference`, optional `gpu`). GPU floors and cutoffs use stored float32 values.
@@ -803,9 +812,6 @@ The chain of this recipe is listed in the chain table above.
 ::lens{scenario=gpu-spatial-analysis.cluster-and-outline-recipe rung=graph caption="Follow the contributor-grain command graph from inputs to outputs."}
 
 ### `addFleetDwellRecipe`
-
-Kepler fleet dwell and track quality require distinct string spellings of track IDs before GPU
-allocation: numeric `3` and text `"3"` must be assigned distinguishable string IDs.
 
 Finds where vessels stop and totals the dwell time per anchorage zone.
 

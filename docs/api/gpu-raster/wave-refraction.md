@@ -70,8 +70,8 @@ import {
   GPUWaveRefraction,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import type {GraphDataView} from '@luma.gl/graph';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 
 declare const graph: GPUCommandGraph;

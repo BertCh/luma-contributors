@@ -165,7 +165,7 @@ The output buffers are allocated by the application. `coverage` is the output of
 `GPURasterFractionalCoverage` producer in the same graph.
 
 ```typescript
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPURasterFractionalZonalDistributionProps} from '@luma-contributors/analysis/raster-analysis';
 import {GPURasterFractionalZonalDistribution} from '@luma-contributors/analysis/raster-analysis';

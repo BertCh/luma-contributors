@@ -294,7 +294,6 @@ consume angular tolerance. For the positive octant, `(1.00002,-3e-7,-4e-7)` and 
 copy both have status 2; closed boundaries contain them and open boundaries exclude them.
 Endpoint caps are accepted before plane-distance tests: an exact packed vertex remains boundary
 even when float32 arithmetic rounds its incident plane residual just above tolerance.
-The Kepler spherical-containment CPU binding uses the same finite-arc and endpoint-cap geometry.
 
 <a id="hemisphere-polygon-overlay-contract"></a>
 

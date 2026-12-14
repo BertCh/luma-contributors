@@ -97,11 +97,6 @@ The CPU utilization reference's default retains all positive-variance midpoint G
 An explicit `subStepCount` applies to both forms (default 15), as does an explicit `tailPolicy`.
 Neither form renormalizes bridge density to the chosen extent.
 
-Kepler's `trajectory-brownian-bridge` and `trajectory-isopleths` bindings accept one fix when
-padding gives a valid float32 extent. With no bridge segment the requested grid is all zero;
-the isopleth selects no cells. Both summaries retain `gridWidth`, `gridHeight` and numeric
-`empty` (1 for zero positive density, otherwise 0), independently of the published `cellCount`.
-
 ### Dynamic Brownian motion variance
 
 Import `estimateDynamicBrownianMotionVariance` from

@@ -527,7 +527,7 @@ exact cosines. `output.validity` is optional.
 
 ```ts
 import {GPURasterEmbeddingDequantize} from '@luma-contributors/analysis/raster-analysis';
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 // Borrowed application inputs and allocated output views.
 declare const graph: GPUCommandGraph;
 declare const width: number, height: number;
@@ -589,7 +589,7 @@ indices and scores. It runs the published exact `GPUSimilaritySearch` of
 `@luma.gl/graph/gpu-vector-search` on the raster's vectors, so equal scores order by pixel index and the
 query-by-pixel matrix is never stored.
 `output.pixelRows` contains physical zero-based raster rows, with `0xffffffff` for missing matches.
-Kepler exposes these as the `pixel_row` column; these values are not caller identities.
+These values are pixel indices, distinct from caller identities.
 
 ## `GPURasterEmbeddingChange`
 
@@ -759,8 +759,7 @@ Normalize the vectors first to cluster by direction. This is a different contrac
 blob means; it does not reproduce scikit-learn's seeding.
 The optional status is `[iterationCount, changedLabels, converged]`, with `converged = 1` only
 when labels stopped changing. Reaching the iteration budget with `converged = 0` leaves a provisional
-clustering. Kepler requests this status for its fixed 32-round budget and refuses to publish the
-label column if convergence was not reached; the error reports executed rounds and changed labels.
+clustering.
 `output.counts[cluster]` is the membership count of that specific cluster, in the same order as
 `output.centroids`; the sum alone does not validate the count vector. For vectors `[0,0,10,10,10]`
 and two clusters, deterministic seed rows 0 and 2 produce counts `[2,3]`. The first round reports
@@ -1102,7 +1101,7 @@ import {
   GPURasterEmbeddingZoneMean,
   GPURasterFractionalCoverage
 } from '@luma-contributors/analysis/raster-analysis';
-import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';
 declare const graph: GPUCommandGraph;
 declare const coverage: ConstructorParameters<typeof GPURasterFractionalCoverage>[0]['output'];
 declare const pixelCount: number, zoneCount: number;
