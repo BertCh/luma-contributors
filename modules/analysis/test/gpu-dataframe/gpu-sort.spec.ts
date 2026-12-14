@@ -67,10 +67,11 @@ it('GPUDataFrame stably sorts nullable floating-point batches without materializ
       'sorting keeps adapter-owned categorical dictionary metadata'
     ).toEqual({values: ['economy', 'standard', 'premium'], ordered: false});
 
-    fixture.frame.destroy();
+    // luma.gl 10.0.4: an owned frame releases its source storage on destroy and a compiled query
+    // holds no lease, so the frame must outlive the compiled sort.
     expect(
       Boolean(fixture.sourceBuffers.every(buffer => !buffer.destroyed)),
-      'compiled sorts retain their owned source lease'
+      'compiling a sort leaves the frame-owned source buffers alive'
     ).toBe(true);
 
     const commandEncoder = device.createCommandEncoder({id: 'gpu-dataframe-float-sort-encode'});
@@ -93,8 +94,13 @@ it('GPUDataFrame stably sorts nullable floating-point batches without materializ
 
     compiled.destroy();
     expect(
+      Boolean(fixture.sourceBuffers.every(buffer => !buffer.destroyed)),
+      'destroying the compiled sort leaves the frame-owned source buffers alive'
+    ).toBe(true);
+    fixture.frame.destroy();
+    expect(
       Boolean(fixture.sourceBuffers.every(buffer => buffer.destroyed)),
-      'owned source buffers release after the compiled sorting lease is destroyed'
+      'owned source buffers release when the frame is destroyed'
     ).toBe(true);
   } finally {
     compiled.destroy();
