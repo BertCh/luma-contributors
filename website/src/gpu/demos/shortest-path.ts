@@ -5,11 +5,12 @@
 // least-cost route from a fixed origin to the node under the pointer by walking predecessors.
 // Congestion restretches road costs, so the route detours; the origin is a slider.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   GPUNetworkPathExtraction,
   GPUNetworkReachability
 } from '@luma-contributors/analysis/gpu-network';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 import type {RunGlyph} from '../runs/interaction';
 import {chooseSticky, createPointIndex} from '../runs/pick';
 import {createPointerDriver} from '../runs/pointer-driver';
@@ -177,6 +178,23 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Travel cost',
+          buffer: costBuffer,
+          count: nodeCount,
+          format: 'float32',
+          view: 'cumulative'
+        }),
+        readSceneValues({
+          label: 'Path vertices',
+          buffer: pathCount,
+          count: 1,
+          format: 'uint32',
+          view: 'histogram'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

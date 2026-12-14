@@ -144,7 +144,7 @@ export const entries: CatalogEntry[] = [
         description: 'p-values after multiple-testing correction.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULocalMoran, getGPUSpatialAutocorrelationParameterValues, GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 

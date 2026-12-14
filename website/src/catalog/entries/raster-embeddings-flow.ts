@@ -27,7 +27,7 @@ type ExampleOptions = {
 
 function makeExample(options: ExampleOptions): string {
   const lines = [
-    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
     ...(options.parameters
       ? [`import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`]
       : []),
@@ -154,7 +154,7 @@ export const entries: CatalogEntry[] = [
         'Optional signed int8 words and per-pixel scales.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPUTesseraNanoEncoder, getTesseraNanoWeightLayout} from '${IMPORT_PATH}';
 
 // Import packed optical, ascending radar and checkpoint weights into graph first.
@@ -257,7 +257,7 @@ graph.add(new GPUTesseraNanoEncoder({
         'One when all patches and visible attention queries completed.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPURasterGalileoEncoder} from '${IMPORT_PATH}';
 
 // Import ndvi, months, parameters and packed weights into graph first.
@@ -362,7 +362,7 @@ graph.add(new GPURasterGalileoEncoder({
         'One uint32 certifying that every patch vector is usable.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPURasterPrithviEncoder} from '${IMPORT_PATH}';
 
 // Supply the shared grid, packed HLS frames and uploaded encoder weights.
@@ -441,7 +441,7 @@ graph.add(new GPURasterPrithviEncoder({
       makeOutput('status', '{complete, approximation}', 'One uint32 view for each status flag.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUFourierNeuralOperator, type GPUFourierNeuralOperatorProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -828,7 +828,7 @@ graph.add(new GPURasterPrithviEncoder({
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {getGPURasterEmbeddingTrajectoryParameterValues, GPURasterEmbeddingTrajectory, type GPURasterEmbeddingTrajectoryOutput} from '${IMPORT_PATH}';`,
       '',
@@ -1045,7 +1045,7 @@ graph.add(new GPURasterPrithviEncoder({
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUEmbeddingFewShotClassifier, getGPUEmbeddingFewShotClassifierParameterValues, getGPUEmbeddingFewShotClassifierStateWordCount} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
@@ -1180,7 +1180,7 @@ graph.add(new GPURasterPrithviEncoder({
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPURasterEmbeddingHead, type GPURasterEmbeddingHeadClassificationOutput} from '${IMPORT_PATH}';`,
       '',
@@ -1273,7 +1273,7 @@ graph.add(new GPURasterPrithviEncoder({
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterTrainingSamples, getGPURasterTrainingSamplesParameterValues, type GPURasterTrainingSamplesProps} from '${IMPORT_PATH}';`,
       '',
@@ -1346,7 +1346,7 @@ graph.add(new GPURasterPrithviEncoder({
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPURasterTrainingFold, type GPURasterTrainingSamplesOutput, type GPURasterTrainingFoldOutput} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -1722,7 +1722,7 @@ graph.add(new GPURasterPrithviEncoder({
         'One uint32 word. One means the complete image is valid.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPURasterMonocularDepth, type GPURasterMonocularDepthImage, type GPURasterMonocularDepthWeights} from '${IMPORT_PATH}';
 
 // Pass RGB bands and packed weight views already imported into this graph.
@@ -1807,7 +1807,7 @@ function addDepth(
         'One uint32 word. One means the entire scene is usable.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUImageMultiviewDepth, type GPUImageMultiviewDepthImage, type GPUImageMultiviewDepthWeights} from '${IMPORT_PATH}';
 
 // Pass packed RGB bands and weight shards already imported into this graph.
@@ -1918,7 +1918,7 @@ function addDepth(
         'Compact match rows, XYZ, feature IDs and bounded status.'
       )
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUTwoViewTriangulation,
@@ -2030,7 +2030,7 @@ import {
   GPUImagePlaneSweepDepth,
   type GPUImagePlaneSweepDepthProps
 } from '${IMPORT_PATH}';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 function addPlaneSweep(
   graph: GPUCommandGraph,
@@ -2119,7 +2119,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {getMobileSAMOutputSizes, GPUImageSegmentAnything, type GPUImageSegmentAnythingEncodeProps} from '${IMPORT_PATH}';`,
       '',
       'type Source = Pick<GPUImageSegmentAnythingEncodeProps, "grid" | "image" | "weights" | "configuration">;',
@@ -2215,7 +2215,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {getSAM2OutputSizes, GPUImageSegmentAnything2, type GPUImageSegmentAnything2DecodeProps} from '${IMPORT_PATH}';`,
       '',
       'type Prompt = Pick<GPUImageSegmentAnything2DecodeProps, "grid" | "features" | "weights"> &',
@@ -2334,7 +2334,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUVideoSegmentAnything2, type GPUVideoSegmentAnything2Props} from '${IMPORT_PATH}';`,
       '',
       'type Frame = Omit<GPUVideoSegmentAnything2Props, "device" | "stage" | "points" | "box" | "maskPrompt" | "inputMode" | "binaryMask">;',
@@ -2433,7 +2433,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUVideoSegmentAnything, type GPUVideoSegmentAnythingProps} from '${IMPORT_PATH}';`,
       '',
       'type Frame = Omit<GPUVideoSegmentAnythingProps, "device" | "stage" | "points" | "box" | "maskPrompt">;',
@@ -2529,7 +2529,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import {type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {addPromptExtractionRecipe, getGPUPromptExtractionParameterValues, type GPUPromptExtractionRecipeProps} from '${IMPORT_PATH}';`,
       '',
       'type Decoder = Pick<GPUPromptExtractionRecipeProps, "cache" | "weights" | "output">;',
@@ -2648,7 +2648,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {addInstanceSegmentationRecipe, getGPUInstanceSegmentationParameterValues, GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH, type GPUInstanceSegmentationRecipeProps} from '${IMPORT_PATH}';`,
       '',
@@ -2743,7 +2743,7 @@ function addPlaneSweep(
       makeOutput('status.complete', UINT, 'Certifies a finite, nonzero normalized embedding.')
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import {GPUTinyCLIPEncoder, type GPUTinyCLIPEncoderProps, type TinyCLIPTextTower, type TinyCLIPTokenizer} from '" +
         IMPORT_PATH +
         "';",
@@ -2854,7 +2854,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import {GPUTinyCLIPDetectionSelection, getGPUTinyCLIPSelectionParameterValues, type GPUTinyCLIPDetectionSelectionProps} from '" +
         IMPORT_PATH +
         "';",
@@ -2981,7 +2981,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {addTinyCLIPPromptExtractionRecipe, type GPUTinyCLIPPromptExtractionRecipeProps} from '" +
         IMPORT_PATH +
         "';",
@@ -3080,7 +3080,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUImageFeatureMatch, getGPUImageFeatureMatchParameterValues, XFEAT_DESCRIPTOR_DIMENSIONS, type GPUImageFeatureMatchProps} from '${IMPORT_PATH}';`,
       '',
@@ -3176,7 +3176,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUImageFeatureMatchLightGlue, getGPUImageFeatureMatchLightGlueParameterValues, type GPUImageFeatureMatchLightGlueProps} from '${IMPORT_PATH}';`,
       '',
@@ -3298,7 +3298,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUDepthOdometry, getGPUDepthOdometryParameterValues, type GPUDepthOdometryProps, type GPUDepthOdometryParameters} from '${IMPORT_PATH}';`,
       '',
@@ -3469,8 +3469,8 @@ function addPlaneSweep(
       makeParam('maximumIterations', 'number', 'Camera refinement budget, 0 to 64.', {
         default: '28'
       }),
-      makeParam('model', 'ImageGeometryModel', 'Architecture matching the supplied weights.', {
-        default: 'IMAGE_GEOMETRY_SMALL_MODEL'
+      makeParam('executionMode', '"reference" | "optimized"', 'Float32 execution mode.', {
+        default: 'reference'
       })
     ],
     outputs: [
@@ -3479,12 +3479,12 @@ function addPlaneSweep(
       makeOutput(
         'normals',
         'GraphDataView<"float32x3">',
-        'Unit camera-space normal for each valid pixel, zero otherwise.'
+        'Optional unit camera-space normal for each valid pixel, zero otherwise.'
       ),
       makeOutput(
         'validity',
         UINT,
-        'One for each usable pixel whose learned normal has length at least 1e-12.'
+        'One for usable geometry that passes the mask and any requested normal check.'
       ),
       makeOutput('fieldOfView', POINTS, 'Horizontal and vertical camera angles in degrees.'),
       makeOutput(
@@ -3495,7 +3495,7 @@ function addPlaneSweep(
       makeOutput('status', 'GPUImageGeometryEstimateStatus', 'Completeness and camera fit status.')
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUImageGeometryEstimate, type GPUImageGeometryEstimateProps} from '${IMPORT_PATH}';`,
       '',
       '// Pass RGB bands and shards packed with getImageGeometryWeightLayout().',
@@ -3578,7 +3578,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUImageHeightSurface, type GPUImageHeightSurfaceProps} from '${IMPORT_PATH}';`,
       '',
       'type Nadir = Extract<GPUImageHeightSurfaceProps, {mode: "nadir"}>;',
@@ -3656,7 +3656,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterSpatialSuperResolution, getGPURasterSpatialSuperResolutionGrid, getGPURasterSpatialSuperResolutionParameterValues, type GPURasterSpatialSuperResolutionProps} from '${IMPORT_PATH}';`,
       '',
@@ -3748,7 +3748,7 @@ function addPlaneSweep(
       makeOutput('status.complete', UINT, 'One when all RGB and published features are valid.')
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUImageDenseFeatures, IMAGE_DENSE_FEATURES_SMALL_MODEL, type GPUImageDenseFeaturesProps} from '${IMPORT_PATH}';`,
       '',
       '// Pass RGB bands and weights packed for the default model.',
@@ -3834,7 +3834,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUImageObjectDetection, type GPUImageObjectDetectionProps} from '${IMPORT_PATH}';`,
       '',
       'type Source = Omit<GPUImageObjectDetectionProps, "device" | "output">;',
@@ -3946,7 +3946,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUDFineObjectDetectionHead, type GPUDFineObjectDetectionHeadProps} from '${IMPORT_PATH}';`,
       '',
       'type Source = Omit<GPUDFineObjectDetectionHeadProps, "device" | "output">;',
@@ -4057,7 +4057,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUModelTensorInput, GPUModelTensorOutput, type GPUModelTensorInputProps, type GPUModelTensorOutputProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -4171,7 +4171,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUModelMaskDecoder, getGPUModelMaskDecoderParameterValues, type GPUModelMaskDecoderProps} from '${IMPORT_PATH}';`,
       '',
@@ -4259,7 +4259,7 @@ function addPlaneSweep(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUTiledInference, planGPUTiledInference, type GPUTiledInferenceProps} from '${IMPORT_PATH}';`,
       '',
       'type Source = Pick<GPUTiledInferenceProps, "grid" | "outputBounds" | "model">;',
@@ -4335,7 +4335,7 @@ function addPlaneSweep(
         'Optional fit, validity and completeness words.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUImageSkyline, type GPUImageSkylineProps
 } from '${IMPORT_PATH}';
@@ -4432,7 +4432,7 @@ function addSkyline(graph: GPUCommandGraph, source: Source) {
       makeOutput('skylineValidity', UINT, 'One in each column with a falling crossing.'),
       makeOutput('status.complete', UINT, 'One when every refined probability pixel is valid.')
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUImageSkySegmentation, type GPUImageSkySegmentationProps} from '${IMPORT_PATH}';
 
 type Source = Pick<GPUImageSkySegmentationProps, 'grid' | 'image' | 'weights'>;
@@ -4519,7 +4519,7 @@ function addSkySegmentation(graph: GPUCommandGraph, source: Source) {
         'Optional scalar fit progress and validity counters.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUImageHazeFit, type GPUImageHazeFitProps} from '${IMPORT_PATH}';
 
 type Source = Pick<GPUImageHazeFitProps, 'grid' | 'image' | 'range' | 'parameters'>;
@@ -4720,7 +4720,7 @@ function addHazeFit(graph: GPUCommandGraph, source: Source) {
       )
     ],
     example: `import type {Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   getGPURasterSceneFlowParameterValues, GPURasterSceneFlow,
@@ -5158,7 +5158,7 @@ export function addSceneFlow(
       makeOutput('originRegionId', UINT, 'Optional first backward source label, or 0xffffffff.')
     ],
     example: [
-      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUResidenceTime, getGPUResidenceTimeParameterValues} from '${IMPORT_PATH}';`,
       '',
@@ -5255,7 +5255,7 @@ export function addSceneFlow(
       )
     ],
     example: [
-      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUParticleFootprint, getGPUParticleFootprintParameterValues} from '${IMPORT_PATH}';`,
       '',
@@ -5403,7 +5403,7 @@ export function addSceneFlow(
     ],
     example: [
       "import type {Device} from '@luma.gl/core';",
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUVariationalHyperbolicLCS, getGPUVariationalHyperbolicLCSParameterValues, type GPUVariationalHyperbolicLCSProps} from '${IMPORT_PATH}';`,
       '',
@@ -5473,7 +5473,7 @@ export function addSceneFlow(
       makeOutput('status', UINT, 'Terminal code per seed from GPU_FINITE_SIZE_LYAPUNOV_STATUS.')
     ],
     example: [
-      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       "import {GPUFiniteSizeLyapunovExponent, getGPUFiniteSizeLyapunovExponentParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';",
       '',
@@ -5560,7 +5560,7 @@ export function addSceneFlow(
         'Compact cell IDs, world positions, classes and status.'
       )
     ],
-    example: `import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUVectorFieldTopology, getGPUVectorFieldTopologyParameterValues} from '${IMPORT_PATH}';
 
@@ -5650,7 +5650,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       ),
       makeOutput('validity', UINT, 'Per-row validity, convergence, limit and iteration count bits.')
     ],
-    example: `import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUTensorFieldEigen, getGPUTensorFieldEigenParameterValues} from '${IMPORT_PATH}';
 

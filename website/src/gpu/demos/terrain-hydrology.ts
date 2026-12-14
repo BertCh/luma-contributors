@@ -5,6 +5,7 @@
 // (Horn hillshade, recomputed on the GPU), slope exaggeration, and the stream threshold of a network
 // extracted by depression filling, D8 routing and flow accumulation.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   getGPUTerrainDerivativesParameterValues,
   getGPUTerrainFlowParameterValues,
@@ -222,6 +223,24 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Stream mask',
+          buffer: streams,
+          count: cellCount,
+          format: 'uint32',
+          view: 'categories',
+          categories: {0: 'Outside stream', 1: 'Stream'}
+        }),
+        readSceneValues({
+          label: 'Hillshade',
+          buffer: hillshade,
+          count: cellCount,
+          format: 'float32',
+          view: 'histogram'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

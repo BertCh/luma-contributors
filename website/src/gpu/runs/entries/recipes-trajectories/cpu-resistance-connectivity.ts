@@ -3,13 +3,9 @@
 
 import {CPUResistanceConnectivityOperation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {Device} from '@luma.gl/core';
-import {GPUGraph, gpuGraph, type GPUCPUOperation} from '@luma.gl/graph/gpu-core';
-import {
-  CPUData,
-  CPUVector,
-  getGPUVectorFormatInfo,
-  type GPUVectorFormat
-} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {type CPUAnalysisOperation} from '@luma-contributors/analysis/analysis-core';
+import {CPUData, CPUVector, getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/api';
 import {defineOperationRun} from '../../define-run';
 import {createPointIndex} from '../../pick';
 import {parameters} from './cpu-resistance-connectivity.parameters';
@@ -35,7 +31,7 @@ type ResistanceVector = {format: GPUVectorFormat; values: Float32Array | Uint32A
 
 export async function runResistanceStage(
   device: Device,
-  operation: GPUCPUOperation,
+  operation: CPUAnalysisOperation,
   vectors: Record<string, ResistanceVector>,
   outputs: readonly string[]
 ) {

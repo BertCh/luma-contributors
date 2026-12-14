@@ -9,6 +9,7 @@ import {
   GPU_ISOBANDS_PARAMETER_LENGTH,
   GPUIsobands
 } from '@luma-contributors/analysis/raster-analysis';
+import type {CountedPolygonLayer} from '../../chart-series';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './isobands.parameters';
 import {
@@ -38,6 +39,8 @@ export default defineOperationRun({
     );
     const triangles = builder.allocate('triangles', 'float32x2', triangleCapacity * 3);
     const triangleBands = builder.allocate('triangle-bands', 'uint32', triangleCapacity);
+    const count = builder.allocate('count', 'uint32', 1);
+    const overflow = builder.allocate('overflow', 'uint32', 1);
     builder.graph.add(
       new GPUIsobands({
         grid: inputs.grid,
@@ -48,8 +51,8 @@ export default defineOperationRun({
           triangles: triangles.view,
           triangleBands: triangleBands.view,
           status: {
-            count: builder.allocate('count', 'uint32', 1).view,
-            overflow: builder.allocate('overflow', 'uint32', 1).view
+            count: count.view,
+            overflow: overflow.view
           }
         }
       })
@@ -64,7 +67,7 @@ export default defineOperationRun({
     );
     const owners = builder.upload('owners', 'uint32', identity(triangleCapacity));
     return {
-      outputs: {display: values, triangles, triangleBands, vertexIndices, owners},
+      outputs: {display: values, triangles, triangleBands, vertexIndices, owners, count, overflow},
       update: current => {
         const anchor = inputs.cursorValue;
         breaks.write(
@@ -116,9 +119,10 @@ export default defineOperationRun({
       owners: outputs.owners,
       values: outputs.triangleBands,
       triangleCount: outputs.owners.length,
+      valueStatus: {count: outputs.count, overflow: outputs.overflow},
       ramp: 'sequential',
       range: [0, values['breakCount']],
       alpha: 0.85
-    }
+    } satisfies CountedPolygonLayer
   ]
 });

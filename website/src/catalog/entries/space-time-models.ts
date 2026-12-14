@@ -25,7 +25,7 @@ const output = (name: string, type: string, description: string): OutputDoc => (
 /** A runnable-shaped example. `output(id, format, length)` stands for a caller-owned storage view. */
 function makeExample(symbols: string[], body: string[]): string {
   return [
-    `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {GPUCommandGraph} from '@luma.gl/graph/api';`,
     `import {${symbols.join(', ')}} from '${IMPORT_PATH}';`,
     '',
     `const graph = new GPUCommandGraph(device, {id: 'demo'});`,
@@ -243,7 +243,7 @@ export const entries: CatalogEntry[] = [
       output('flags', U32, 'One bitset per pose for validity, rank, acceptance and failure.')
     ],
     example: [
-      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUPoseLeastSquares, getGPUPoseLeastSquaresParameterValues} from '@luma-contributors/analysis/analysis-core';",
       '',
       '// Provide packed input views and distinct writable step, diagnostics and flags views.',

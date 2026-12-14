@@ -9,6 +9,7 @@ import {
   GPUNetworkIsochrones,
   getGPUNetworkIsochronesParameterValues
 } from '@luma-contributors/analysis/gpu-network';
+import type {CountedPolygonLayer} from '../../chart-series';
 import {defineOperationRun} from '../../define-run';
 import {uploadNetworkTopology} from '../../inputs';
 import {chooseSticky} from '../../pick';
@@ -85,6 +86,9 @@ export default defineOperationRun({
         ...uploadRoads(builder, network),
         triangles,
         triangleBands,
+        count,
+        overflow,
+        converged,
         originPosition,
         indices: builder.upload('indices', 'uint32', indices),
         owners: builder.upload('owners', 'uint32', owners)
@@ -143,11 +147,12 @@ export default defineOperationRun({
       indices: outputs.indices,
       owners: outputs.owners,
       values: outputs.triangleBands,
+      valueStatus: {count: outputs.count, overflow: outputs.overflow, converged: outputs.converged},
       triangleCount: TRIANGLE_CAPACITY,
       ramp: 'sequential',
       range: [-1, 5],
       alpha: 0.8
-    },
+    } satisfies CountedPolygonLayer,
     ...getEndpointMarkers(outputs.originPosition, theme)
   ]
 });

@@ -42,7 +42,7 @@ type ExampleOptions = {
 /** Builds the graph, parameter buffer, compile and encode example around one contributor. */
 function makeExample(options: ExampleOptions): string {
   return [
-    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
     `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`,
     `import {${[...options.symbols].sort().join(', ')}} from '${IMPORT_PATH}';`,
     '',

@@ -5,19 +5,21 @@
 // segments (x0, y0, x1, y1): vertex v of point p is at center p plus offset p * ringSize + v, and
 // each segment joins vertex v to vertex v + 1 of the same ring.
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import type {Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource,
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '@luma-contributors/analysis/analysis-core';
+import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 const WORKGROUP_SIZE = 64;
@@ -34,7 +36,7 @@ class RingSegments implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, centers, offsets, segments, ringSize} = this;
-    const dispatch = getBoundedDispatchLayout(
+    const dispatch = planAnalysisDispatch(
       id,
       segments.length,
       WORKGROUP_SIZE,
@@ -52,7 +54,7 @@ fn main(
   @builtin(local_invocation_index) localInvocationIndex: u32,
   @builtin(workgroup_id) workgroupId: vec3<u32>
 ) {
-  ${getBoundedInvocationIndexSource(dispatch, WORKGROUP_SIZE)}
+  ${getAnalysisIndexWGSL(dispatch, WORKGROUP_SIZE)}
   if (index >= ${segments.length}u) { return; }
   let ring = index / ${ringSize}u;
   let vertex = index % ${ringSize}u;
@@ -68,7 +70,8 @@ fn main(
   segments[segmentsOffset + index * 4u + 3u] = end.y;
 }`;
     return [
-      createGPUComputeCommandNode<Parameters>({
+      {
+        type: 'compute',
         id,
         resources: [
           {buffer: centers, usage: 'storage-read'},
@@ -109,7 +112,7 @@ fn main(
             destroy: () => kernel.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphComputeNode<Parameters>
     ];
   }
 }

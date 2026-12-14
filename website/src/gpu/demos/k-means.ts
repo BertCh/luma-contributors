@@ -5,6 +5,7 @@
 // walk to the middle of their clusters, then a new seed restarts it. Moving either slider stops the
 // replay and shows that iteration count and seed.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   GPUSpatialKMeans,
   getGPUSpatialKMeansParameterValues,
@@ -218,6 +219,16 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Cluster assignment',
+          buffer: labels,
+          count: pointCount,
+          format: 'uint32',
+          view: 'categories'
+        })
+      ]),
     render(timeMilliseconds) {
       lastTime = timeMilliseconds;
       driver.advance(timeMilliseconds);

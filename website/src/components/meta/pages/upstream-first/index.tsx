@@ -54,7 +54,7 @@ const maximumImports = Math.max(...upstreamData.imports.map(entry => entry.count
 
 export function Page({topic, code}: TopicPageProps) {
   const example = code.describeGraph;
-  const gpuCore = upstreamData.imports.find(entry => entry.specifier === '@luma.gl/graph/gpu-core');
+  const gpuCore = upstreamData.imports.find(entry => entry.specifier === '@luma.gl/graph/api');
   const {workarounds} = upstreamData;
   return (
     <TopicShell

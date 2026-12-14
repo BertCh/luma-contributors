@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
-import {GPUReadbackRing} from '@luma.gl/graph/gpu-core';
+import {GPUReadbackRing} from '@luma.gl/graph/api';
 
 /** Read a word-aligned range from a resident output of the captured run. */
 export type RunRead = (

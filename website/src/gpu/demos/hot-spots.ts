@@ -4,6 +4,7 @@
 // Getis-Ord Gi* at rain gauges around the Carolinas during Hurricane Helene.
 // Changing day changes the observed totals; changing radius recomputes the spatial weights.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   getGPUNeighborSearchParameterValues,
   getGPUSpatialAutocorrelationParameterValues,
@@ -202,6 +203,16 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Local z score',
+          buffer: zScores,
+          count: POINT_COUNT,
+          format: 'float32',
+          view: 'histogram'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

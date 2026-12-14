@@ -276,7 +276,7 @@ graph.add(new GPUNetworkReachability({
         description: '1 when relaxation reached a fixpoint.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUNetworkReachability} from '@luma-contributors/analysis/gpu-network';
 
 const graph = new GPUCommandGraph(device, {id: 'reach'});
@@ -1109,7 +1109,7 @@ graph.add(new GPUNetworkCostWeights({
         description: 'Part and vertex counts, overflow, approximation and completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPUNetworkTopology} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUTerrainEdgeCosts,
@@ -3638,7 +3638,7 @@ graph.add(new GPUNetworkDeltaSteppingRouting({
   type GPUNetworkCostMatrix,
   type GPUVehicleRelocationProps
 } from '@luma-contributors/analysis/gpu-network';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const matrix: GPUNetworkCostMatrix;
@@ -4926,7 +4926,7 @@ graph.add(new GPUStreetTurnAngles({
         description: 'Whole-parcel counts, overflow, source loss and completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTensorFieldStreetTracing,
   GPUStreetParcelExtraction,
@@ -5062,7 +5062,7 @@ graph.add(new GPUStreetParcelExtraction({
         description: 'One for a usable scene. Zero when raw float settings are invalid.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSyntheticRoadScene,
   getGPUSyntheticRoadSceneParameterValues,
@@ -5170,7 +5170,7 @@ graph.add(new GPUSyntheticRoadScene({
       }
     ],
     example: `import type {Buffer} from '@luma.gl/core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUStreetParcelSubdivision,
   getGPUStreetParcelSubdivisionParameterValues,
@@ -5832,7 +5832,7 @@ graph.add(new GPUGraphFourier({
         description: 'One uint32 view each for complete and inputIncomplete.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGraphNeuralOperator, type GPUGraphNeuralOperatorProps}
   from '@luma-contributors/analysis/gpu-network';
 

@@ -69,7 +69,7 @@ export const entries: CatalogEntry[] = [
       },
       {name: 'validity', type: 'GraphDataView<"uint32">', description: 'Optional 0/1 flag per row.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointToCell} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'keys'});
@@ -151,7 +151,7 @@ device.submit();`,
         description: 'Valid vertices per row.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellGeometry, GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'cell-geometry'});
@@ -218,7 +218,7 @@ const compiled = await graph.compileAsync();`,
       {name: 'edgeCounts', type: 'GraphDataView<"uint32">', description: 'Edges per cell: 5 or 6.'},
       {name: 'pentagons', type: 'GraphDataView<"uint32">', description: '1 for pentagon cells.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellMeasures} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'measures'});
@@ -280,7 +280,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Edge or vertex keys, laid out per input cell.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUH3CellIdentities} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'h3-edges'});
@@ -629,7 +629,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Occupied count, final overflow; candidateOverflow is zero for raw inputs.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellAggregation} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'heat-grid'});
@@ -730,7 +730,7 @@ device.submit();`,
         description: 'Written and required counts, overflow, invalid rows and completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUA5CellAggregation, type GPUA5CellAggregationOutput}
   from '@luma-contributors/analysis/geospatial-analysis';
 
@@ -811,7 +811,7 @@ graph.add(new GPUA5CellAggregation({
         description: 'Invalid and unresolved counts. Complete means no unresolved rows.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUA5PointToCell, type GPUA5PointToCellOutput}
   from '@luma-contributors/analysis/geospatial-analysis';
 
@@ -890,7 +890,7 @@ graph.add(new GPUA5PointToCell({positions, resolution: 2, output}));
           'Parent count, final/input loss; requiredCount is a lower bound after input loss.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellAggregation, GPUCellRollup} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'rollup'});
@@ -970,7 +970,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Occupied cells per level.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellPyramid} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'pyramid'});
@@ -1041,7 +1041,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Indirect draw words: instance count and first instance.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellLevelSelection} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -1143,7 +1143,7 @@ activeLevel.write(Uint32Array.of(2)); // switch zoom: no recompile`,
           'Retained union count, final/input loss; requirement is a lower bound after loss.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellTableCompare} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'change-map'});
@@ -1226,7 +1226,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'counts', type: 'GraphDataView<"uint32">', description: 'Valid slots per input row.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellTopology} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'neighbors'});
@@ -1305,7 +1305,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Written count and overflow flag.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellCompaction} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'compact'});
@@ -1379,7 +1379,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'counts', type: 'GraphDataView<"uint32">', description: 'Valid path cells per pair.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellGridPath} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'grid-path'});
@@ -1475,7 +1475,7 @@ const compiled = await graph.compileAsync();`,
         description: 'count, overflow, candidateOverflow and diagnostics.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellCover} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'polyfill'});
@@ -1569,7 +1569,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Edge count and overflow flag.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCellSetOutline} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'outline'});
@@ -1641,7 +1641,7 @@ const compiled = await graph.compileAsync();`,
         description: '0 ok, 1 invalid key, 2 impossible request.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUS2CellHierarchy} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 's2-parents'});
@@ -1693,7 +1693,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'status', type: 'GraphDataView<"uint32">', description: '1 when the key is invalid.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUS2CellMeasures} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 's2-measures'});
@@ -1770,7 +1770,7 @@ const compiled = await graph.compileAsync();`,
         description: '1 invalid cap, 2 capacity exhausted.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUS2CapCovering} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 's2-caps'});
@@ -1857,7 +1857,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Nonzero when invalid or capacity-limited.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUS2PolygonCovering} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 's2-cover'});
@@ -2116,7 +2116,7 @@ graph.add(new GPUS2CoveringMinimization({
         description: '1 invalid input, 2 boundary hit.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSphericalConvexContains} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'convex-contains'});
@@ -2206,7 +2206,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Nonzero when invalid or on the boundary.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSphericalPolygonContains} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'polygon-contains'});
@@ -2311,7 +2311,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Intersection, source and target fractions, union.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSphericalConvexIntersection} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'convex-intersection'});
@@ -2416,7 +2416,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'status', type: '{count, overflow}', description: 'Overflow and uncertainty flags.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSphericalPolygonOverlay} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'spherical-overlay'});
@@ -2518,7 +2518,7 @@ device.submit();`,
         description: 'Nonzero when unresolved or over capacity.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSphericalArcOverlay} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'arc-overlay'});
@@ -2592,7 +2592,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'sortedKeys', type: 'GraphDataView<"uint32">', description: 'Keys in curve order.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUHilbertKeys} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'hilbert'});
@@ -2689,7 +2689,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Left rows with no match (anti join).'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialPredicateJoin} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'sjoin'});
@@ -2794,7 +2794,7 @@ const compiled = await graph.compileAsync();`,
         description: 'overflow, candidateCount and uncertainCount.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointInPolygonJoin} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'pip'});
@@ -2868,7 +2868,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Pair count, final overflow; candidateOverflow reports BVH loss. Flags reset.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialJoinCandidates} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'candidates'});
@@ -2936,7 +2936,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Pass as `prepared` to any join.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSpatialJoinPrepared, GPUSpatialPredicateJoin} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'prepared-join'});
@@ -3031,7 +3031,7 @@ const compiled = await graph.compileAsync();`,
       },
       {name: 'status', type: '{count, overflow}', description: 'overflow and candidateCount.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUNearestFeatureJoin} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'nearest'});
@@ -3124,7 +3124,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Final CSR capacity loss and upstream nearest-join loss, separately.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUNearestFeatureWeights} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'knn-weights'});
@@ -3210,7 +3210,7 @@ const compiled = await graph.compileAsync();`,
         description: 'Distance of each point to its nearest feature.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUBufferSelection} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 

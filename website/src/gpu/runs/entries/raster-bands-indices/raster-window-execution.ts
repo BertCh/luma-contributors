@@ -12,7 +12,7 @@ import {
   type RasterWindowReduction
 } from '@luma-contributors/analysis/raster-analysis';
 import type {Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {createEmptyStorageBuffer, importBufferView} from '../../../demos/kit';
 import {defineOperationRun} from '../../define-run';

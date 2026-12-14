@@ -6,7 +6,7 @@
 // the operation's output on the GPU; nothing is read back or recomputed on the CPU.
 
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 /** Segment endpoint written where a padded slot has no vertex: far outside every view. */

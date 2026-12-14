@@ -39,7 +39,7 @@ const BAND_LINE =
 function makeExample(options: ExampleOptions): string {
   const {parameters} = options;
   const lines = [
-    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
     ...(parameters
       ? [`import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`]
       : []),
@@ -371,7 +371,7 @@ export const entries: CatalogEntry[] = [
     ],
     example: [
       `import {GPURasterBandCalibration, type GPURasterBandCalibrationProps} from '${IMPORT_PATH}';`,
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       '',
       'declare const graph: GPUCommandGraph;',
       "declare const bands: Pick<GPURasterBandCalibrationProps, 'grid' | 'input' | 'output'>;",
@@ -686,7 +686,7 @@ export const entries: CatalogEntry[] = [
       makeOutput('status.invalidInput', UINT, 'Optional one-row flag for overlapping masks.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterQualityMask, getGPURasterQualityMaskParameterValues, type GPURasterQualityMaskProps} from '${IMPORT_PATH}';`,
       '',
@@ -870,7 +870,7 @@ export const entries: CatalogEntry[] = [
       makeOutput('values', FLOAT, 'Decode writes one sample per cell. NoData is NaN.'),
       makeOutput('validity', UINT, 'Decode writes zero for NoData and one otherwise.')
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURasterBlockCodec, getGPURasterBlockCodecLayout, getGPURasterBlockCodecParameterValues} from '${IMPORT_PATH}';
 
@@ -952,7 +952,7 @@ device.submit();`,
       makeOutput('validity', UINT, 'One for a defined result and zero otherwise.'),
       makeOutput('status', 'GPUApproximationStatusPort', 'Optional one-word approximation flag.')
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPURasterBlockCompressedStatistics} from '${IMPORT_PATH}';
 
 // Use the grid, compressed words and maximumError from GPURasterBlockCodec.
@@ -1018,7 +1018,7 @@ graph.add(new GPURasterBlockCompressedStatistics({
     ],
     example: [
       `import {GPURasterWaveletTransform, getGPURasterWaveletLayout, makeGPURasterBand} from '${IMPORT_PATH}';`,
-      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView} from '@luma.gl/graph/api';",
       '',
       '// Start with graph, the original grid and an imported dense sint32 input band.',
       'const levelCount = 3;',
@@ -1109,7 +1109,7 @@ graph.add(new GPURasterBlockCompressedStatistics({
     ],
     example: [
       `import {GPURasterTemporalWaveletTransform} from '${IMPORT_PATH}';`,
-      "import {createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView} from '@luma.gl/graph/api';",
       '',
       '// Start with graph, a common grid, frameCount and the imported packed sint32 input.',
       'const length = frameCount * grid.width * grid.height;',
@@ -1260,7 +1260,7 @@ graph.add(new GPUAnalysisAwareCodecSelection({
         'Completeness, approximation and fit diagnostics.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPURasterNeuralField, getGPURasterNeuralFieldLayout} from '${IMPORT_PATH}';
 
 // Import source bands and packed model, grid and fit parameters into the graph first.
@@ -1349,7 +1349,7 @@ graph.add(new GPURasterNeuralField({
         'Completeness, approximation and encode fit diagnostics.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPURasterNeuralTileCodec, getGPURasterNeuralTileCodecLayout} from '${IMPORT_PATH}';
 
 // Start with a graph and imported source band, model data and packed settings.
@@ -1429,7 +1429,7 @@ graph.add(new GPURasterNeuralTileCodec({
         'One word each for validity, complete and invalidCount.'
       )
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURepresentationErrorReport, getGPURepresentationErrorReportParameterValues} from '${IMPORT_PATH}';
 
@@ -1811,7 +1811,7 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
       makeOutput('status.candidateOverflow', UINT, 'One when crossing capacity is insufficient.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUPolygonAttributeBurn, getGPUPolygonRasterizationParameterValues, type GPUPolygonAttributeBurnProps} from '${IMPORT_PATH}';`,
       '',
@@ -1978,7 +1978,7 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
     ],
     example: [
       "import type {Device} from '@luma.gl/core';",
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {getGPUMeshSignedDistanceFieldParameterValues, GPUMeshSignedDistanceField, type GPUMeshSignedDistanceFieldProps} from '${SPATIAL_IMPORT_PATH}';`,
       '',
@@ -2434,7 +2434,7 @@ async function summarize(
     },
     example: `import {GPURasterWindowReduction, type GPURasterWindowReductionProps}
   from '@luma-contributors/analysis/raster-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 function addCoreStatistics(
   graph: GPUCommandGraph,
@@ -3023,7 +3023,7 @@ function addCoreStatistics(
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterDiffusion, getGPURasterDiffusionParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       '',
@@ -3127,7 +3127,7 @@ function addCoreStatistics(
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/api';",
       `import {GPUAcousticWaveField, getGPUAcousticWaveFieldParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
       'const grid = makeGPURasterMetadata({width: 64, height: 48, cellSize: 1});',
@@ -3204,7 +3204,7 @@ function addCoreStatistics(
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterSpectralPoisson, getGPURasterSpectralPoissonParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       '',
@@ -3323,7 +3323,7 @@ function addCoreStatistics(
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterTerrainWind, getGPURasterTerrainWindParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
@@ -3400,7 +3400,7 @@ function addCoreStatistics(
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUViewFactorHits, GPURadiositySolve, getGPUViewFactorHitsParameterValues, getGPURadiositySolveParameterValues, type GPUViewFactorHitsProps, type GPURadiositySolveProps} from '${IMPORT_PATH}';`,
       '',
@@ -3482,7 +3482,7 @@ function addCoreStatistics(
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUReactionDiffusion, createGPUReactionDiffusionInitialState, getGPUReactionDiffusionParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       '',
@@ -3575,7 +3575,7 @@ function addCoreStatistics(
         'Convergence, rejected observations and unresolved cells.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUEnsembleKalmanFilter, GPUParameterBuffer,
   getGPUEnsembleKalmanFilterParameterValues} from '@luma-contributors/analysis/analysis-core';
 
@@ -3688,7 +3688,7 @@ function addAnalysis(graph: GPUCommandGraph, background: GraphDataView<'float32'
         'Completeness, rejection counts and quantized resampling flag.'
       )
     ],
-    example: `import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {GPUParticleFilterLocalization, GPUParameterBuffer,
   getGPUParticleFilterLocalizationParameterValues,
   getGPUParticleFilterLocalizationRandomKeyValues} from '@luma-contributors/analysis/analysis-core';
@@ -3772,7 +3772,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterCellularAutomaton, getGPURasterCellularAutomatonParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
@@ -3935,7 +3935,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUNeuralCellularAutomaton, getGPUNeuralCellularAutomatonNetworkLayout, getGPUNeuralCellularAutomatonParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
@@ -4017,7 +4017,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUPhysarumNetwork, getGPUPhysarumNetworkParameterValues, getGPUPhysarumNetworkUint32ParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       'const graph = new GPUCommandGraph(device);',
       'const grid = makeGPURasterMetadata({width: 8, height: 8});',
@@ -4121,7 +4121,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPUTensorFieldStreetTracing, getGPUTensorFieldStreetTracingParameterValues, getGPUTensorStreetBasisValues, type GPUTensorFieldStreetTracingOutput} from '@luma-contributors/analysis/gpu-network';`,
       "import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';",
       '',
@@ -4381,7 +4381,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       "import {Buffer} from '@luma.gl/core';",
-      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
       `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`,
       `import {getGPURasterStructureTensorParameterValues, GPURasterStructureTensor, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       `const graph = new GPUCommandGraph(device, {id: 'demo'});`,
@@ -4979,7 +4979,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPUVolumeIsosurface, type GPUVolumeIsosurfaceOutput} from '${IMPORT_PATH}';`,
       '',
       'export function addIsosurface(',
@@ -5066,7 +5066,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('status', 'GPUVolumeGradientStatus', 'One complete word for usable spacing.')
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPUVolumeGradient, type GPUVolumeGradientOutput} from '${IMPORT_PATH}';`,
       '',
       'export function addVolumeGradient(',
@@ -5136,7 +5136,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPUVolumeVoxelization, type GPUVolumeVoxelizationProps} from '${IMPORT_PATH}';`,
       '',
       'export function addVoxelization(',
@@ -5231,7 +5231,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('status.complete', UINT, 'One if both diagnostics are zero for this submission.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUVolumeOccupancyFusion, type GPUVolumeOccupancyFusionProps} from '${IMPORT_PATH}';`,
       '',
       'export function addOccupancyFrame(',
@@ -5333,7 +5333,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUSemanticVoxelFusion, type GPUSemanticVoxelFusionProps} from '${IMPORT_PATH}';`,
       '',
       'export function addSemanticFusion(graph: GPUCommandGraph, props: GPUSemanticVoxelFusionProps) {',
@@ -5394,7 +5394,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('status.complete', UINT, 'One when the field describes certified occupancy.')
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPUEmptySpaceSkipField, type GPUEmptySpaceSkipFieldOutput} from '${IMPORT_PATH}';`,
       '',
       'export function addSkipField(',
@@ -5496,7 +5496,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUNestedEmptySpaceSkipTraversal, type GPUNestedEmptySpaceSkipTraversalProps} from '${IMPORT_PATH}';`,
       '',
       'export function addTraversal(',
@@ -5572,7 +5572,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPULabelSurfaceNets, type GPULabelSurfaceNetsOutput} from '${IMPORT_PATH}';`,
       '',
       'export function addLabelInterfaces(',
@@ -5648,7 +5648,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPURasterConnectedComponents, type GPURasterConnectedComponentsOutput} from '${IMPORT_PATH}';`,
       '',
@@ -5727,7 +5727,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPURasterOccupancyFrontiers, type GPURasterOccupancyFrontiersOutput} from '${IMPORT_PATH}';`,
       '',
@@ -5822,7 +5822,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUGraphDataView as GraphDataView, GPUCommandGraph} from '@luma.gl/graph/api';",
       "import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPUContourBoxplot, type GPUContourBoxplotOutput} from '${IMPORT_PATH}';`,
       '',
@@ -5907,7 +5907,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterMaskPolygons, getGPURasterMaskPolygonsParameterValues, type GPURasterMaskPolygonsProps} from '${IMPORT_PATH}';`,
       '',
@@ -5987,7 +5987,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('status.overflow', UINT, '1 when capacity omits eligible cells.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterToPoints, getGPURasterToPointsParameterValues, type GPURasterToPointsProps} from '${IMPORT_PATH}';`,
       '',
@@ -6074,7 +6074,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       "import {getGPULineSimplificationParameterValues} from '@luma-contributors/analysis/gpu-spatial-analysis';",
       `import {GPURasterMaskPolygonSimplification, type GPURasterMaskPolygonSimplificationOutput} from '${SPATIAL_IMPORT_PATH}';`,
@@ -6148,7 +6148,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPUTileSeamReconciliation, type GPUTileSeamReconciliationOutput, type GPUTileSeamReconciliationTile} from '${IMPORT_PATH}';`,
       '',
@@ -6220,7 +6220,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       `import {GPURasterWatershedSeamEvidence, type GPURasterWatershedSeamEvidenceOutput, type GPURasterWatershedSegmentationProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -6402,7 +6402,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUInstanceDeduplication, getGPUInstanceDeduplicationParameterValues, type GPUInstanceDeduplicationBoxOutput} from '${IMPORT_PATH}';`,
       '',
@@ -6541,7 +6541,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {addRoadExtractionRecipe, getGPURoadExtractionThresholdValues, type GPURoadExtractionRecipeProps} from '${IMPORT_PATH}';`,
       '',
@@ -6648,7 +6648,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURoadTilePreparation, type GPURoadTilePreparationProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -6746,7 +6746,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURoadEndpointStitching, getGPURoadEndpointStitchingCapacity, getGPURasterSkeletonNetworkParameterValues, type GPURoadEndpointStitchingProps} from '${IMPORT_PATH}';`,
       '',
@@ -6849,7 +6849,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       "import {GPURasterSkeletonNetwork, getGPURasterSkeletonNetworkParameterValues} from '@luma-contributors/analysis/raster-analysis';",
       '',
@@ -6966,7 +6966,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {addPhysarumTrailNetworkRecipe, type GPUPhysarumTrailNetworkRecipeProps} from '${IMPORT_PATH}';`,
       '',
@@ -7231,7 +7231,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('estimatedCommandNodeCount', 'number', 'Upper bound on declared graph commands.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {addRasterObjectClassificationRecipe, type GPURasterObjectClassificationRecipeProps} from '${IMPORT_PATH}';`,
       '',
       'function classifyObjects(graph: GPUCommandGraph, props: GPURasterObjectClassificationRecipeProps) {',
@@ -7403,7 +7403,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('labels', UINT, 'Surviving birth cell ID for each raster cell.')
     ],
     example: [
-      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';",
       "import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
       `import {GPUScalarFieldPersistence, type GPUScalarFieldPersistenceOutput} from '${IMPORT_PATH}';`,
       '',
@@ -7489,7 +7489,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUSegmentationTopologyCleanup, getGPUSegmentationTopologyCleanupParameterValues, type GPUSegmentationTopologyCleanupProps} from '${IMPORT_PATH}';`,
       '',
@@ -7590,7 +7590,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUTiledSegmentationTopologyCleanup, type GPUTiledSegmentationTopologyCleanupProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -7781,7 +7781,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       `import {Buffer} from '@luma.gl/core';`,
-      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
       `import {describeRasterWindow, GPURasterWindow} from '${IMPORT_PATH}';`,
       '',
       `const graph = new GPUCommandGraph(device);`,
@@ -7929,7 +7929,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     ],
     example: [
       `import {Buffer} from '@luma.gl/core';`,
-      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
       `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`,
       `import {getGPURPC00BParameterValues, GPURPC00BForward} from '${IMPORT_PATH}';`,
       '',
@@ -8609,7 +8609,7 @@ graph.add(new CPURPCPixelToGeographicOperation({
       makeOutput('destroy', '() => void', 'Releases recipe-owned buffers after graph disposal.')
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {addRasterStackAlignmentRecipe, getGPURasterStackAlignmentPixelBounds, type GPURasterStackAlignmentRecipeProps} from '${IMPORT_PATH}';`,
       '',
@@ -8859,7 +8859,7 @@ async function streamTiles(
     ],
     example: [
       `import {Buffer} from '@luma.gl/core';`,
-      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
       `import {getGPURasterCurvilinearConservativeRemappingParameterValues, GPURasterCurvilinearConservativeRemapping} from '${IMPORT_PATH}';`,
       `const graph = new GPUCommandGraph(device, {id: 'remap'});`,
       `const upload = <Format extends 'float32' | 'float32x2'>(id: string, format: Format, data: Float32Array) => {`,
@@ -9016,7 +9016,7 @@ async function streamTiles(
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURasterDenseDisplacement, type GPURasterDenseDisplacementProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -9133,7 +9133,7 @@ async function streamTiles(
       )
     ],
     example: [
-      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURasterSimilarityRegistration, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
       '',
       "const graph = new GPUCommandGraph(device, {id: 'demo'});",
@@ -9621,7 +9621,7 @@ device.submit();`,
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURasterSpectralClassification, type GPURasterSpectralClassificationProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -9702,7 +9702,7 @@ device.submit();`,
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPURasterPansharpen, getGPURasterPansharpenParameterValues, type GPURasterPansharpenProps} from '${IMPORT_PATH}';`,
       '',
@@ -9786,7 +9786,7 @@ device.submit();`,
       )
     ],
     example: [
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURasterDarkObjectCorrection, type GPURasterDarkObjectCorrectionProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',
@@ -9882,7 +9882,7 @@ device.submit();`,
       )
     ],
     example: [
-      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPURasterCloudMask, type GPURasterCloudMaskProps} from '${IMPORT_PATH}';`,
       '',
       'declare const graph: GPUCommandGraph;',

@@ -5,8 +5,8 @@ import type {Buffer, Device} from '@luma.gl/core';
 import type {
   CompiledGPUCommandGraph,
   GPUCommandGraph,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {
   GPUComputationRecorder,
   GPUComputationGraph
@@ -193,7 +193,7 @@ export async function addWorkflowSnapshotCopy(
   recorder: GPUComputationRecorder
 ): Promise<string> {
   const [{GPUElementwise}, analysisModule] = await Promise.all([
-    import('@luma.gl/graph/gpu-core'),
+    import('@luma.gl/graph/gpu-primitives'),
     import('@luma-contributors/analysis/analysis-core')
   ]);
   const analysis: typeof import('@luma-contributors/analysis/analysis-core') = analysisModule;
@@ -326,7 +326,7 @@ export async function captureWorkflowIntermediateRun(
   }
   const [kit, {GPUCommandGraph}, {describeGPUCommandGraph}] = await Promise.all([
     import('../demos/kit'),
-    import('@luma.gl/graph/gpu-core'),
+    import('@luma.gl/graph/api'),
     import('@luma-contributors/analysis/computation-record')
   ]);
   const resources: Pick<Buffer, 'destroy'>[] = [];

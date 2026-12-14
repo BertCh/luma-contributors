@@ -5,6 +5,7 @@
 // the origin, sliders set the travel budget (cost limit) and congestion (road costs). Roads are
 // colored by the GPU's cost buffer, banded into time rings.
 
+import {readSceneValues} from '../runs/chart-series';
 import {GPUNetworkReachability} from '@luma-contributors/analysis/gpu-network';
 import {createStreetNetwork} from './street-network';
 import type {RunGlyph} from '../runs/interaction';
@@ -136,6 +137,16 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Travel cost',
+          buffer: costBuffer,
+          count: nodeCount,
+          format: 'float32',
+          view: 'cumulative'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

@@ -36,7 +36,7 @@ type ExampleOptions = {
 function makeExample(options: ExampleOptions): string {
   const {parameters} = options;
   const lines = [
-    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
     ...(parameters
       ? [`import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`]
       : []),

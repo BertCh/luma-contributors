@@ -8,7 +8,7 @@ import {
   GPUTerrainRuggedness,
   type GPUTerrainRuggednessOutput
 } from '@luma-contributors/analysis/gpu-terrain';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {defineOperationRun} from '../../define-run';
 import {getDisplayRasterRows} from '../../inputs';
 import {getCellWindow} from './support/pointer';

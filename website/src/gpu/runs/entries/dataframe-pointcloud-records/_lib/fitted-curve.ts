@@ -5,19 +5,21 @@
 // curves are drawn from the fit's own output buffer: one row of [nugget, partial sill, range, residual]
 // per model, evaluated at the distances in `distances`. Shapes match getVariogramModelShape.
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import type {Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource,
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '@luma-contributors/analysis/analysis-core';
+import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 const WORKGROUP_SIZE = 64;
@@ -40,7 +42,7 @@ class FittedCurve implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, fitted, distances, curve, modelIndex} = this;
-    const dispatch = getBoundedDispatchLayout(
+    const dispatch = planAnalysisDispatch(
       id,
       curve.length,
       WORKGROUP_SIZE,
@@ -58,7 +60,7 @@ fn main(
   @builtin(local_invocation_index) localInvocationIndex: u32,
   @builtin(workgroup_id) workgroupId: vec3<u32>
 ) {
-  ${getBoundedInvocationIndexSource(dispatch, WORKGROUP_SIZE)}
+  ${getAnalysisIndexWGSL(dispatch, WORKGROUP_SIZE)}
   if (index >= ${curve.length}u) { return; }
   let model = fitted[fittedOffset + ${modelIndex}u];
   let distance = distances[distancesOffset + index];
@@ -66,7 +68,8 @@ fn main(
   curve[curveOffset + index] = select(model.x + model.y * ${SHAPES[modelIndex]}, 0.0, distance <= 0.0);
 }`;
     return [
-      createGPUComputeCommandNode<Parameters>({
+      {
+        type: 'compute',
         id,
         resources: [
           {buffer: fitted, usage: 'storage-read'},
@@ -107,7 +110,7 @@ fn main(
             destroy: () => kernel.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphComputeNode<Parameters>
     ];
   }
 }

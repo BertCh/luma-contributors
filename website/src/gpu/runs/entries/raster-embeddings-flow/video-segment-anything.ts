@@ -6,7 +6,7 @@ import {
   GPUVideoSegmentAnything,
   type EfficientTAMConfiguration
 } from '@luma-contributors/analysis/raster-analysis';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import {importBufferView} from '../../../demos/kit';
 import {defineOperationRun, type RunBuffer, type RunFormat} from '../../define-run';
 import {getRasterCell, getRasterCellCenter} from '../../pick';

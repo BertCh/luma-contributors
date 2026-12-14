@@ -9,9 +9,9 @@ import {Buffer, type Device, type RenderPass} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import {Model} from '@luma.gl/engine';
 import type {GpuTheme} from '../types';
 
@@ -669,15 +669,24 @@ abstract class DemoLayer {
       byteLength: LOOK_FLOATS * 4,
       usage: Buffer.UNIFORM | Buffer.COPY_DST
     });
-    this.model = new Model(device, {
-      id,
-      source,
-      topology: 'triangle-list',
-      vertexCount: 6,
-      instanceCount,
-      bindings: {look: this.lookBuffer, ...bindings},
-      parameters: {...ALPHA_BLEND}
-    });
+    try {
+      this.model = new Model(device, {
+        id,
+        source,
+        topology: 'triangle-list',
+        vertexCount: 6,
+        instanceCount,
+        bindings: {look: this.lookBuffer, ...bindings},
+        parameters: {...ALPHA_BLEND}
+      });
+    } catch (error) {
+      try {
+        this.lookBuffer.destroy();
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], `Failed to construct and clean up ${id}.`);
+      }
+      throw error;
+    }
   }
 
   /** Uploads the look and view. Call before draw whenever either changes. */
@@ -737,8 +746,11 @@ abstract class DemoLayer {
   }
 
   destroy(): void {
-    this.model.destroy();
-    this.lookBuffer.destroy();
+    try {
+      this.model.destroy();
+    } finally {
+      this.lookBuffer.destroy();
+    }
   }
 }
 

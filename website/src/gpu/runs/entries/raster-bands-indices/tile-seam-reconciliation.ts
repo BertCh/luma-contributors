@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {
   GPUTileSeamReconciliation,
   GPU_TILE_SEAM_NO_LABEL,
   makeGPURasterMetadata,
   type GPUTileSeamReconciliationTile
 } from '@luma-contributors/analysis/raster-analysis';
-import {createGPUCopyCommandNode} from '@luma.gl/graph/gpu-core';
 import {defineOperationRun} from '../../define-run';
 import {chooseSticky, createPointIndex} from '../../pick';
 import {parameters} from './tile-seam-reconciliation.parameters';
@@ -142,33 +142,32 @@ export default defineOperationRun({
       const [minimumColumn, minimumRow] = pixelBounds;
       const source = tileOutputs[index].labels;
       const destination = labels.view;
-      graph.add(
-        createGPUCopyCommandNode({
-          id: `draw-tile-${index}`,
-          resources: [
-            {buffer: source, usage: 'copy-source'},
-            {buffer: destination, usage: 'copy-destination'}
-          ],
-          compile: () => ({
-            encode: ({commandEncoder, getBuffer}) => {
-              const sourceBuffer = getBuffer(source);
-              const destinationBuffer = getBuffer(destination);
-              const rowBytes = width * source.rowByteLength;
-              for (let row = 0; row < height; row++) {
-                commandEncoder.copyBufferToBuffer({
-                  sourceBuffer,
-                  sourceOffset: source.byteOffset + row * rowBytes,
-                  destinationBuffer,
-                  destinationOffset:
-                    destination.byteOffset +
-                    ((minimumRow + row) * COLUMNS + minimumColumn) * destination.rowByteLength,
-                  size: rowBytes
-                });
-              }
+      graph.add({
+        type: 'copy',
+        id: `draw-tile-${index}`,
+        resources: [
+          {buffer: source, usage: 'copy-source'},
+          {buffer: destination, usage: 'copy-destination'}
+        ],
+        compile: () => ({
+          encode: ({commandEncoder, getBuffer}) => {
+            const sourceBuffer = getBuffer(source);
+            const destinationBuffer = getBuffer(destination);
+            const rowBytes = width * source.rowByteLength;
+            for (let row = 0; row < height; row++) {
+              commandEncoder.copyBufferToBuffer({
+                sourceBuffer,
+                sourceOffset: source.byteOffset + row * rowBytes,
+                destinationBuffer,
+                destinationOffset:
+                  destination.byteOffset +
+                  ((minimumRow + row) * COLUMNS + minimumColumn) * destination.rowByteLength,
+                size: rowBytes
+              });
             }
-          })
+          }
         })
-      );
+      } satisfies GPUCommandGraphCopyNode);
     }
     return {
       outputs: {

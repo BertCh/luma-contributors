@@ -155,7 +155,7 @@ export const entries: CatalogEntry[] = [
         description: '1 where accumulation reaches streamThreshold.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainFlow, getGPUTerrainFlowParameterValues} from '@luma-contributors/analysis/gpu-terrain';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
@@ -1849,7 +1849,7 @@ graph.add(new GPUVegetationStandModel({
       },
       convergedOutput
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainWatersheds} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'watersheds'});
@@ -2021,7 +2021,7 @@ graph.add(new GPUTerrainPourPointSnap({
       },
       convergedOutput
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainStreamOrder} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'stream-order'});
@@ -2084,7 +2084,7 @@ device.submit();`,
       },
       convergedOutput
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainHeightAboveDrainage} from '@luma-contributors/analysis/gpu-terrain';
 import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 
@@ -2310,7 +2310,7 @@ addTerrainStaticInundationRecipe(graph, {
         description: 'Stream power index in meters.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainHydrologicIndices, getGPUTerrainHydrologicIndicesParameterValues} from '@luma-contributors/analysis/gpu-terrain';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
@@ -2382,7 +2382,7 @@ device.submit();`,
         description: 'Cell where each path ends.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainFlowDistance} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'flow-distance'});
@@ -2468,7 +2468,7 @@ device.submit();`,
         description: 'Further result fields; see the reference.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainStreamNetwork} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'stream-network'});
@@ -2534,7 +2534,7 @@ device.submit();`,
         description: '(u, v) per cell; NaN where the DEM is invalid.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainFlowField, getGPUTerrainFlowFieldParameterValues} from '@luma-contributors/analysis/gpu-terrain';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
@@ -2612,7 +2612,7 @@ device.submit();`,
         description: 'Ground length of each of the eight edges.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainFlowFractions} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'fractions'});
@@ -2703,7 +2703,7 @@ device.submit();`,
         description: 'One-row count of unresolved cells.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainBranchingFlow} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'branching'});
@@ -2781,7 +2781,7 @@ device.submit();`,
         description: 'Optional aggregate diagnostics over global owned cells, excluding halos.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainTiledFlow} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'tiled-flow'});
@@ -3136,7 +3136,7 @@ async function accumulate(props: TerrainPagedBranchingFlowProps) {
         description: 'Pits left unresolved.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainBreach} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'breach'});
@@ -3236,7 +3236,7 @@ device.submit();`,
         description: 'One-row flag. 1 means nodeCapacity is too small and the hierarchy is invalid.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainDepressionHierarchy} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'depressions'});
@@ -3326,7 +3326,7 @@ device.submit();`,
         description: '0 excluded, 1 complete, 2 cycle or exhausted walk.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainCatchmentSummary} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'catchments'});
@@ -3429,7 +3429,7 @@ device.submit();`,
         description: 'Optional one-row uint32 diagnostics for the selected registration model.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUTerrainDEMCoregistration} from '@luma-contributors/analysis/gpu-terrain';
 
 const graph = new GPUCommandGraph(device, {id: 'coregistration'});
@@ -3650,7 +3650,7 @@ graph.add(new GPUTerrainDEMDifference({
       {name: 'bandCounts', type: 'GraphDataView<"uint32">', description: 'Cell count per band.'},
       convergedOutput
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUCostDistance, getGPUCostDistanceParameterValues, makeGPURasterMetadata}
   from '@luma-contributors/analysis/raster-analysis';
@@ -3842,7 +3842,7 @@ graph.add(new GPUTerrainTraversabilityCost({
         description: 'Optional one-row status words.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCostDistancePath} from '@luma-contributors/analysis/raster-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'path'});
@@ -3963,7 +3963,7 @@ device.submit();`,
         description: 'Six uint32 words for iteration, clearance and approximation status.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUSplineTrajectoryFit, getGPUSplineTrajectoryFitParameterValues,
@@ -4071,7 +4071,7 @@ graph.add(new GPUSplineTrajectoryFit({...inputs, parameters: parameters.importTo
         description: 'Optional count of full sweeps, including the convergence check.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURasterTravelTime, getGPURasterTravelTimeParameterValues, GPU_RASTER_TRAVEL_TIME_PARAMETER_LENGTH}
   from '@luma-contributors/analysis/raster-analysis';
@@ -4189,7 +4189,7 @@ device.submit();`,
     ],
     example: [
       "import type {Device} from '@luma.gl/core';",
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUCrowdSimulation, getGPUCrowdSimulationParameterValues, GPU_CROWD_SIMULATION_PARAMETER_LENGTH, type GPUCrowdSimulationProps} from '${RASTER}';`,
       '',
@@ -4316,7 +4316,7 @@ device.submit();`,
     ],
     example: [
       "import type {Device} from '@luma.gl/core';",
-      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import type {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
       `import {GPUMPPIController, getGPUMPPIControllerParameterValues, GPU_MPPI_CONTROLLER_PARAMETER_LENGTH, type GPUMPPIControllerProps} from '${RASTER}';`,
       '',
@@ -4428,7 +4428,7 @@ device.submit();`,
         description: 'Optional flag set to 1 because the stencil samples a continuous front.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPURasterFireSpread, getGPURasterFireSpreadParameterValues, GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH}
   from '@luma-contributors/analysis/raster-analysis';
@@ -4550,7 +4550,7 @@ device.submit();`,
         description: 'One scalar set to one for the empirical model and planar ellipse.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPURasterFireFuel, GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH,
@@ -4742,7 +4742,7 @@ function submitWorlds(props: GPURasterFireSpreadEnsembleProps) {
         description: '1 when a seed lies within maximumDistance.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUDistanceField, getGPUDistanceFieldParameterValues} from '@luma-contributors/analysis/raster-analysis';
 
@@ -4833,7 +4833,7 @@ device.submit();`,
         description: '1 when the segment capacity was exceeded.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUIsolines, getGPUIsolinesParameterValues, GPU_ISOLINES_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
@@ -4922,7 +4922,7 @@ device.submit();`,
         description: 'Counter-clockwise band boundary edges.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUIsobands, getGPUIsobandsParameterValues, GPU_ISOBANDS_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
@@ -5009,7 +5009,7 @@ device.submit();`,
         description: 'Ring count; check final overflow and intermediate edgeOverflow before use.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUIsobandRings, getGPUIsobandsParameterValues, GPU_ISOBANDS_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
@@ -5116,7 +5116,7 @@ device.submit();`,
         description: 'One-row count of published positions.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUStreamlines, getGPUStreamlinesParameterValues, getGPUStreamlinesUint32ParameterValues}
   from '@luma-contributors/analysis/raster-analysis';
@@ -5196,7 +5196,7 @@ device.submit();`,
         description: 'Optional r32float texture copy of values.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineIntegralConvolution, getGPULineIntegralConvolutionParameterValues}
   from '@luma-contributors/analysis/raster-analysis';
 
@@ -5738,7 +5738,7 @@ graph.add(new GPUFlowRibbonFrames({
         description: 'Optional trail ring buffer.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParticleAdvection, getGPUParticleAdvectionParameterValues, getGPUParticleAdvectionUint32ParameterValues}
   from '@luma-contributors/analysis/raster-analysis';
 

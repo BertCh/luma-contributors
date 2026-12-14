@@ -5,7 +5,7 @@ import {
   GPUCrossfilterMaskBackend,
   LadderCoordinator
 } from '@luma-contributors/lenses/computation-views';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importBufferView} from '../../../demos/kit';
 import {defineOperationRun} from '../../define-run';
 import {findParameter, snapToParameter} from '../../interaction';

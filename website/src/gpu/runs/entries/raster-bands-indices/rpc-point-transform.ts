@@ -6,8 +6,8 @@ import {
   RPC00BTransform,
   type RPC00BModel
 } from '@luma-contributors/analysis/raster-analysis';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {CPUData, CPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {CPUData, CPUVector} from '@luma.gl/graph/api';
 import {defineOperationRun} from '../../define-run';
 import {chooseSticky, createPointIndex} from '../../pick';
 import {parameters} from './rpc-point-transform.parameters';

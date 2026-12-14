@@ -191,7 +191,7 @@ graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ..
         description: 'In-place weights, moments, loss history and Adam status.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatTrainingStep, type GPUSplatTrainingStepProps
 } from '@luma-contributors/analysis/splat-analysis';
@@ -295,7 +295,7 @@ export function addTrainingStep<Parameters>(
         description: 'Complete, invalid count and first-order approximation flag.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatTrainingProjection, type GPUSplatTrainingProjectionProps
 } from '@luma-contributors/analysis/splat-analysis';
@@ -407,7 +407,7 @@ export function addProjection<Parameters>(
         description: 'Complete, invalid count and first-order approximation flag.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatTrainingProjectionAdjoint, type GPUSplatTrainingProjectionAdjointProps
 } from '@luma-contributors/analysis/splat-analysis';
@@ -701,7 +701,7 @@ graph.add(new GPUSplatRelight({
         description: 'Pair and tile capacity flags and the frame’s precision cull count.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatCoverage, type GPUSplatCoverageOutput, type GPUSplatFramePort
 } from '@luma-contributors/analysis/splat-analysis';
@@ -1057,7 +1057,7 @@ graph.add(new GPUSplatNormals({
         description: 'ambiguousCount omits low-opacity-only pixels. candidateOverflow flags loss.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSplatDepthVariance, type GPUSplatDepthVarianceOutput, type GPUSplatFramePort
 } from '@luma-contributors/analysis/splat-analysis';
@@ -1299,7 +1299,7 @@ graph.add(new GPUSplatAttributeRaster({
       }
     ],
     example: `import {GPUSplatContribution} from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // graph already contains frame, a GPUSplatFrame built from scene.
 const rowCount = scene.positions.length;
@@ -1422,7 +1422,7 @@ graph.add(new GPUSplatContribution({
       }
     ],
     example: `import {GPUSplatFeatureLifting} from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // frame is a GPUSplatFrame already added to graph.
 // maskLogits is one packed float32 logit per pixel of frame.port.
@@ -1550,7 +1550,7 @@ graph.add(new GPUSplatFeatureLifting({
         description: 'Component count, convergence, round budget, input loss and completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUSplatSemanticComponents,
   type GPUSplatFeatureLiftingOutput,
@@ -1666,7 +1666,7 @@ graph.add(new GPUSplatSemanticComponents({
       }
     ],
     example: `import {GPUSplatCodebookEncode} from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // features and codebook are packed float32 views on graph.
 const codes = createTransientView(graph, 'codes', 'uint32', Math.ceil(rowCount / 2));
@@ -1788,7 +1788,7 @@ graph.add(new GPUSplatCodebookEncode({
       }
     ],
     example: `import {GPUSplatCodebookQuery} from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // Import the matching dictionary, packed codes, IDs and query as views on graph.
 graph.add(new GPUSplatCodebookQuery({
@@ -1913,7 +1913,7 @@ graph.add(new GPUSplatCodebookQuery({
     example: `import {
   GPUSplatDepthToPointCloud, type GPUSplatDepth, type GPUSplatDepthToPointCloudProps
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 type FixedOutput = Extract<GPUSplatDepthToPointCloudProps, {compact?: false}>['output'];
 
@@ -2035,7 +2035,7 @@ export function addDepthPoints(
   type GPUDepthTerrainAnchorProps, type GPUDepthTerrainAnchorSettings
 } from '@luma-contributors/analysis/splat-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 export function addDepthTerrainAnchor(
   graph: GPUCommandGraph,
@@ -2165,7 +2165,7 @@ import {
   GPUSplatToPointCloud, getGPUSplatToPointCloudParameterValues,
   type GPUSplatScene, type GPUSplatToPointCloudOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Use a three-word settings buffer and scene.positions.length * 3 output rows.
 export function addSplatSamples(
@@ -2266,7 +2266,7 @@ export function addSplatSamples(
         description: 'Invalid and unresolved row counts, loss flags and optional completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSplatToVoxelGrid, type GPUSplatScene, type GPUSplatToVoxelGridStatus
 } from '@luma-contributors/analysis/splat-analysis';
@@ -2632,7 +2632,7 @@ graph.add(new GPUSplatClearanceCorridor({
         description: 'Validity, rejected density count, approximation and iteration status.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUVolumeSplatFit, type GPUVolumeSplatFitProps
 } from '@luma-contributors/analysis/splat-analysis';
@@ -2742,7 +2742,7 @@ export function addVolumeFit(
         description: 'Validity, rejected density count, approximation and iteration status.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUVolumeSplatFitSequence, type GPUVolumeSplatFitSequenceProps
 } from '@luma-contributors/analysis/splat-analysis';
@@ -2847,7 +2847,7 @@ export function addVolumeFitSequence(
   GPUSplatTSDFFusion, type GPUSplatDepthRasterPort, type GPUSplatTSDFFusionOutput,
   type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Pass camera-z ports already on graph, each with its own writable status scalars.
 function addFusionViews(
@@ -2963,7 +2963,7 @@ function addFusionViews(
         description: 'Field capacity, approximation, unresolved work, precision and completeness.'
       }
     ],
-    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {
   GPUSplatToMesh, GPUSplatToVoxelGrid, type GPUSplatScene, type GPUSplatVoxelGrid,
   type GPUSplatToMeshStatus, type GPUSplatToVoxelGridStatus
@@ -3089,7 +3089,7 @@ export function addOccupancyMesh(
       }
     ],
     example: `import {GPUMeshWeld, type GPUMeshWeldProps} from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 function weldTriangles(graph: GPUCommandGraph, props: Pick<GPUMeshWeldProps, 'input' | 'frame' | 'output'>) {
   const weld = new GPUMeshWeld({...props, weldTolerance: 0.2});
@@ -3162,7 +3162,7 @@ function weldTriangles(graph: GPUCommandGraph, props: Pick<GPUMeshWeldProps, 'in
       }
     ],
     example: `import {GPUMeshExpansion, type GPUMeshExpansionProps} from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 function expandTriangles(graph: GPUCommandGraph, props: GPUMeshExpansionProps) {
   graph.add(new GPUMeshExpansion(props));
@@ -3271,7 +3271,7 @@ import {
   GPUSplatMeasurement, getGPUSplatMeasurementParameterValues,
   type GPUSplatMeasurementOutput, type GPUSplatScene, type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;
@@ -3394,7 +3394,7 @@ graph.add(new GPUSplatMeasurement({
     example: `import {
   GPUSplatCrossSection, type GPUSplatFrame
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Build sliceFrame with getSplatVerticalSectionCamera and add it to graph.
 declare const graph: GPUCommandGraph;
@@ -3507,7 +3507,7 @@ graph.add(new GPUSplatCrossSection({
     example: `import {
   GPUSplatOrthomosaic, getRasterGridAffineFromSplatGrid
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // graph already contains frame, a GPUSplatFrame built on splatGrid.
 // scene.colors is the packed base color for that frame's scene.
@@ -3621,7 +3621,7 @@ const rasterGrid = getRasterGridAffineFromSplatGrid(splatGrid);`,
     example: `import {
   GPUSplatToDSM, getRasterGridAffineFromSplatGrid
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // graph already contains frame, a GPUSplatFrame built from scene on splatGrid.
 const cellCount = splatGrid.width * splatGrid.height;
@@ -3742,7 +3742,7 @@ const rasterGrid = getRasterGridAffineFromSplatGrid(splatGrid);`,
     example: `import {
   GPUSplatViewshed, type GPUSplatViewshedProps
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 // observerFrame is the port of a perspective GPUSplatFrame already on graph.
 export function addViewshed(
@@ -3865,9 +3865,7 @@ export function addViewshed(
     example: `import {
   GPUSplatElevationProfile, type GPUSplatFrame, type GPUSplatScene
 } from '@luma-contributors/analysis/splat-analysis';
-import {
-  createTransientView, type GPUCommandGraph, type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph, type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 // frame uses getSplatNadirCamera and is already on graph. stations are packed scene XY.
 declare const graph: GPUCommandGraph;
 declare const frame: GPUSplatFrame;
@@ -3993,7 +3991,7 @@ import {
   GPU_SPLAT_CHANGE_DETECTION_PARAMETER_LENGTH, type GPUSplatChangeDetectionOutput,
   type GPUSplatDepthVariancePort, type GPUSplatRasterGrid, type GPUSplatToDSMOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 type Survey = readonly [GPUSplatToDSMOutput, GPUSplatDepthVariancePort]; // Aligned on grid
 type Output = GPUSplatChangeDetectionOutput & {
   status: {candidateOverflow: GraphDataView<'uint32'>}
@@ -4085,7 +4083,7 @@ export function addSurveyChange(graph: GPUCommandGraph, grid: GPUSplatRasterGrid
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUSplatTransform, getGPUSplatTransformParameterValues, type GPUSplatScene}
   from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 function addSurveyTransform(graph: GPUCommandGraph, scene: GPUSplatScene): GPUSplatScene {
   const values = getGPUSplatTransformParameterValues({
@@ -4176,7 +4174,7 @@ function addSurveyTransform(graph: GPUCommandGraph, scene: GPUSplatScene): GPUSp
     ],
     example: `import {GPUSplatToTriplet, type GPUSplatTripletScene}
   from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 function encodeTriplets(graph: GPUCommandGraph, scene: GPUSplatTripletScene) {
   const rows = scene.positions.length;
@@ -4275,7 +4273,7 @@ function encodeTriplets(graph: GPUCommandGraph, scene: GPUSplatTripletScene) {
     ],
     example: `import {GPUSplatFromTriplet, type GPUSplatTripletInput}
   from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 function decodeTriplets(graph: GPUCommandGraph, triplets: GPUSplatTripletInput) {
   const rows = triplets.sourceIds.length;
@@ -4364,7 +4362,7 @@ function decodeTriplets(graph: GPUCommandGraph, triplets: GPUSplatTripletInput) 
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUSplatSelection, getGPUSplatSelectionParameterValues, type GPUSplatScene}
   from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 
 function addSurveySelection(graph: GPUCommandGraph, scene: GPUSplatScene): GPUSplatScene {
   const criteria = {box: true, opacityRange: true};
@@ -4498,7 +4496,7 @@ import {
   getGPUSplatVoxelMergeParameterValues, type GPUSplatScene, type GPUSplatVoxelGrid,
   type GPUSplatVoxelMergeOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Default grid covers the synthetic 16:9 survey. Output columns are caller-owned.
 export function addSurveyVoxelMerge(
@@ -4634,7 +4632,7 @@ import {
   getGPUSplatSimplifyParameterValues, type GPUSplatScene, type GPUSplatVoxelGrid,
   type GPUSplatSimplifyOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // The synthetic 16:9 survey supplies semanticIds in both scene and output.
 export function addSurveySimplify(
@@ -5010,7 +5008,7 @@ graph.add(new GPUSplatBlockedTransportMorph({
     ],
     example: `import {GPUSplatShapeStatistics, type GPUSplatScene}
   from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 export function addShapeStatistics(
   graph: GPUCommandGraph,
@@ -5120,7 +5118,7 @@ export function addShapeStatistics(
     example: `import {
   GPUSplatPrincipalAxes, type GPUSplatScene
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 export function addPrincipalAxes(
   graph: GPUCommandGraph,
@@ -5350,7 +5348,7 @@ graph.add(new GPUSplatCollisionQuery({
         description: 'candidateOverflow flags loss. invalidCount counts invalid unmasked rows.'
       }
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
 import {GPUSplatOverlap, type GPUSplatScene} from '@luma-contributors/analysis/splat-analysis';
 function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
@@ -5490,7 +5488,7 @@ function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
         description: 'candidateOverflow flags loss. invalidCount counts invalid unmasked rows.'
       }
     ],
-    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
 import {GPUSplatDensity, type GPUSplatScene} from '@luma-contributors/analysis/splat-analysis';
 // Small scenes can use this unindexed search. Supply a grid for large scenes.
@@ -5618,7 +5616,7 @@ function addDensity(graph: GPUCommandGraph, scene: GPUSplatScene) {
   GPUSplatOutlierDetection, type GPUSplatNeighborsPort, type GPUSplatScene,
   type GPUSplatOutlierDetectionOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // For this survey, build the neighbors on scene.positions with a 26 m radius.
 export function addOutlierMask(
@@ -5739,7 +5737,7 @@ export function addOutlierMask(
   GPUSplatClustering, type GPUSplatClusteringOutput,
   type GPUSplatNeighborsPort, type GPUSplatScene
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Build the neighbors on scene.positions with a radius of at least 16 m.
 export function addSplatClusters(
@@ -5829,7 +5827,7 @@ export function addSplatClusters(
 import {
   GPUSplatRayGrid, getGPUSplatRayGridParameterValues
 } from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // graph owns scene. These padded bounds cover the 16:9 synthetic survey in metres.
 const dimensions = [45, 26, 17] as const;
@@ -5965,7 +5963,7 @@ graph.add(grid); // Check overflow and candidateOverflow before trusting downstr
       }
     ],
     example: `import {GPUSplatRaycast} from '@luma-contributors/analysis/splat-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // grid is a GPUSplatRayGrid already on graph, built from scene.
 // origins and directions are float32x3 graph views of equal length.
@@ -6207,7 +6205,7 @@ import {
   GPUSplatSimulateLiDAR, getGPUSplatSimulateLiDARParameterValues, getGPUSplatLiDARRayCount,
   type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSimulateLiDAROutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;
@@ -6332,7 +6330,7 @@ import {
   GPUSplatSkyViewFactor, getGPUSplatSkyViewFactorParameterValues,
   type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSkyViewFactorOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;
@@ -6460,7 +6458,7 @@ import {
   GPUSplatSolarExposure, getGPUSplatSolarExposureParameterValues,
   type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSolarExposureOutput
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;

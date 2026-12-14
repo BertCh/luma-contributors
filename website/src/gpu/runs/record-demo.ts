@@ -23,7 +23,7 @@ import {
   type GPUSnapshotArena
 } from '@luma-contributors/analysis/computation-record';
 import {GPUSpatialLag} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import {RunBufferSet, type RunBuffer, type RunBuilder, type RunLayer} from './define-run';
 import {
   createTracts,

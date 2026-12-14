@@ -7,7 +7,7 @@
 
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {GPUGeodesicDestination} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 const CIRCLE_SEGMENT_COUNT = 40;

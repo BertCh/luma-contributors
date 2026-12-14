@@ -8,8 +8,8 @@ import {
   GPU_POINT_CLOUD_COVERAGE_GROUND,
   GPUPointCloudSurfacesOperation
 } from '@luma-contributors/analysis/pointcloud-analysis';
-import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUGraph, gpuGraph} from '@luma.gl/graph/api';
+import {GPUVector} from '@luma.gl/graph/api';
 import {defineOperationRun, type RunBuffer} from '../../define-run';
 import {getRasterCell, getRasterCellCenter} from '../../pick';
 import {parameters} from './pointcloud-surfaces-operation.parameters';

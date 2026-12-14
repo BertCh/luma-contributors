@@ -10,7 +10,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import type {Buffer, Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   assertWebGPU,
   createEmptyStorageBuffer,

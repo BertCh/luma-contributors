@@ -89,7 +89,21 @@ export type GpuSceneParameter = {
   options?: readonly string[];
 };
 
+export type GpuChartSeries = {
+  field?: string;
+  rowGroup?: symbol;
+  label: string;
+  values: Float64Array;
+  totalCount?: number;
+  categories?: Readonly<Record<number, string>>;
+} & (
+  | {view?: 'categories' | 'histogram' | 'profile' | 'cumulative'; columns?: number}
+  | {view: 'scatter'; xLabel: string; xValues: Float64Array}
+);
+
 export type GpuSceneInstance = {
+  /** Read a bounded snapshot of displayed outputs on an explicit host request. */
+  readChartSeries?: () => Promise<readonly GpuChartSeries[]>;
   /** Called every animation frame while visible. */
   render(timeMilliseconds: number): void;
   resize?(width: number, height: number): void;

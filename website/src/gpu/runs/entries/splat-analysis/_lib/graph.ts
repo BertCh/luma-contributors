@@ -23,7 +23,7 @@ import {
   type GPUSplatRasterGrid,
   type GPUSplatScene
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 import type {SplatPosition, SplatSceneData} from './scene';
 

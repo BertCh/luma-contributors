@@ -6,7 +6,7 @@
 // that encodes the run's compiled graph once per grid point and copies one output after each, and
 // a pad gesture whose two axes are the panel's axes.
 
-import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {CompiledGPUCommandGraph} from '@luma.gl/graph/api';
 import type {Device} from '@luma.gl/core';
 import type {RunBuffer} from '../../../define-run';
 import {

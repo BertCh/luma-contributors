@@ -8,7 +8,7 @@
 
 import {createRiverBend, createRiverLine, RIVER_REACH_COUNT} from '../../../../data/hydrography';
 import type {GPULineGeometryOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 import type {Point, RunGlyph} from '../../../interaction';
 import {findNearestOnPolyline} from '../../../pick';

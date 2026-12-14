@@ -27,7 +27,7 @@ const output = (name: string, type: string, description: string): OutputDoc => (
  */
 function makeExample(symbols: string[], body: string[]): string {
   return [
-    `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {GPUCommandGraph} from '@luma.gl/graph/api';`,
     `import {${symbols.join(', ')}} from '${IMPORT_PATH}';`,
     '',
     `const graph = new GPUCommandGraph(device, {id: 'demo'});`,
@@ -1746,7 +1746,7 @@ export const entries: CatalogEntry[] = [
         'One when the requested results and active controls are valid.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUDenseNetwork, GPUParameterBuffer, getGPUDenseNetworkLayout,
   getGPUDenseNetworkControlValues} from '@luma-contributors/analysis/analysis-core';
 
@@ -3132,7 +3132,7 @@ graph.add(new GPUNeuralKernelSet({
       )
     ],
     example: [
-      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/api';",
       "import {GPUSpatialPanelErrorRandomEffectsMaximumLikelihood} from '@luma-contributors/analysis/gpu-spatial-analysis';",
       '',
       "const graph = new GPUCommandGraph(device, {id: 'panel-error'});",

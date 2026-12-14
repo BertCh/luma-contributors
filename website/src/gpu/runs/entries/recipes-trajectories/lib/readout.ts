@@ -4,7 +4,8 @@
 // Some recipes keep their results in graph-owned views. GPUElementwise copies such a scalar view
 // into a storage buffer the picture can draw; values pass through unchanged.
 
-import {GPUElementwise, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUElementwise} from '@luma.gl/graph/gpu-primitives';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 export function addReadout(

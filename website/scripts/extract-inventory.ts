@@ -15,9 +15,9 @@
 // Eligible declarations without qualified metadata fail extraction after actual re-exports are
 // deduplicated. Function overloads are retained, including literal mode discriminants.
 //
-// Classes derived from GPUContributorOperation or GPUCPUOperation and factories returning
+// Classes derived from GPUContributorOperation or CPUAnalysisOperation and factories returning
 // those types are attached to their owners through the catalog's qualified graph-form relationships.
-// This also covers direct GPUCommandOperation subclasses that bind graph state.
+// This also covers direct AnalysisCommandOperation subclasses that bind graph state.
 
 import {existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
@@ -161,6 +161,7 @@ function getOperationClassKind(
     if (!base) return undefined;
     const reference: ts.Symbol | undefined = checker.getSymbolAtLocation(base.expression);
     const target = reference && resolveExport(checker, reference);
+    if (target && bases.has(target)) return bases.get(target);
     const symbol: ts.Symbol | undefined =
       target && (target.flags & ts.SymbolFlags.Class) !== 0
         ? target
@@ -195,17 +196,12 @@ export function getOperationFormKind(
 
 function getOperationFormBases(program: ts.Program, checker: ts.TypeChecker) {
   const coreFile = join(analysisSource, 'analysis-core/index.ts');
-  const graphCore = ts.resolveModuleName(
-    '@luma.gl/graph/gpu-core',
-    coreFile,
-    program.getCompilerOptions(),
-    ts.sys
-  ).resolvedModule;
+  const operationFile = join(analysisSource, 'analysis-core/operations/cpu-analysis-operation.ts');
   const bases = new Map<ts.Symbol, OperationFormKind>();
   for (const [kind, name, file] of [
     ['gpu', 'GPUContributorOperation', coreFile],
-    ['gpu', 'GPUCommandOperation', graphCore?.resolvedFileName],
-    ['cpu', 'GPUCPUOperation', graphCore?.resolvedFileName]
+    ['gpu', 'AnalysisCommandOperation', operationFile],
+    ['cpu', 'CPUAnalysisOperation', operationFile]
   ] as const) {
     const exported = getModuleExports(
       checker,

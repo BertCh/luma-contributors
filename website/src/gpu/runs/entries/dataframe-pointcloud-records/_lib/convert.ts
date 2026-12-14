@@ -6,19 +6,21 @@
 // drawn as a line, and a grid can be flipped to the raster's top-down row order. It runs in the same
 // command graph, after the operation that wrote the source.
 
+import type {GPUCommandGraphComputeNode} from '@luma.gl/graph/api';
 import type {Binding} from '@luma.gl/core';
-import {Kernel} from '@luma.gl/graph';
+import {Kernel} from '@luma.gl/graph/api';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getBoundedInvocationIndexSource,
+  planAnalysisDispatch,
+  getAnalysisIndexWGSL
+} from '@luma-contributors/analysis/analysis-core';
+import {
   getViewBinding,
   getViewElementOffset,
   type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+  type GPUCommandGraphNode as GPUCommandNode,
+  type GPUCommandGraphNodeProducer as GPUCommandNodeProducer,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder, RunFormat} from '../../../define-run';
 
 const WORKGROUP_SIZE = 64;
@@ -54,7 +56,7 @@ class IntegerToFloat implements GPUCommandNodeProducer {
     const {outputComponents = 1, componentStart = 0} = this.layout;
     const outputCount = target.length * outputComponents;
     const sourceComponents = source.rowByteLength / 4;
-    const dispatch = getBoundedDispatchLayout(
+    const dispatch = planAnalysisDispatch(
       id,
       outputCount,
       WORKGROUP_SIZE,
@@ -80,14 +82,15 @@ fn main(
   @builtin(local_invocation_index) localInvocationIndex: u32,
   @builtin(workgroup_id) workgroupId: vec3<u32>
 ) {
-  ${getBoundedInvocationIndexSource(dispatch, WORKGROUP_SIZE)}
+  ${getAnalysisIndexWGSL(dispatch, WORKGROUP_SIZE)}
   if (index >= ${outputCount}u) { return; }
   let row = index / ${outputComponents}u;
   let component = index % ${outputComponents}u;
   outputValues[outputOffset + index] = f32(inputValues[inputOffset + ${offset}u + (${sourceIndex}) * ${stride}u + ${componentStart}u + component]);
 }`;
     return [
-      createGPUComputeCommandNode<Parameters>({
+      {
+        type: 'compute',
         id,
         resources: [
           {buffer: source, usage: 'storage-read'},
@@ -124,7 +127,7 @@ fn main(
             destroy: () => kernel.destroy()
           };
         }
-      })
+      } satisfies GPUCommandGraphComputeNode<Parameters>
     ];
   }
 }

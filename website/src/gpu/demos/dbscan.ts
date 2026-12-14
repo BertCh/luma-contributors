@@ -4,6 +4,7 @@
 // Demo: GPUDBSCAN (DBSCAN) of Japanese earthquake epicenters. The epsilon and
 // minimum-samples sliders relabel every point on the GPU, so clusters merge, split and shed noise.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   getGPUDBSCANParameterValues,
   GPUDBSCAN,
@@ -143,6 +144,24 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Cluster assignment',
+          buffer: labels,
+          count: pointCount,
+          format: 'uint32',
+          view: 'categories',
+          categories: {[0xffffffff]: 'Noise'}
+        }),
+        readSceneValues({
+          label: 'Clusters',
+          buffer: clusterCount,
+          count: 1,
+          format: 'uint32',
+          view: 'histogram'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

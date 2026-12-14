@@ -50,11 +50,6 @@ function WorkflowBlock({workflow, example}: {workflow: Workflow; example?: Topic
       <h3 className="workflows-block__title">{workflow.title}</h3>
       <p className="workflows-block__question">{workflow.question}</p>
       <p>{workflow.template.method}</p>
-      <p>
-        {workflow.template.execution.status === 'available'
-          ? `Curated binding: ${workflow.template.execution.bindingId}.`
-          : workflow.template.execution.reason}
-      </p>
       <h4>Related recipe recording</h4>
       {workflow.recordNote ? <p>{workflow.recordNote}</p> : null}
       <p className="workflows-block__start">
@@ -197,8 +192,8 @@ export function Page({topic, code}: TopicPageProps) {
 
       <Section title="Curated workflows">
         <Prose>
-          These questions and methods come from the same templates as the analysis library.
-          Availability describes the current Kepler binding.
+          Each template in the analysis catalog describes a question, a method and the data it
+          needs.
         </Prose>
         <div className="workflows-index">
           {WORKFLOW_TEMPLATES.map(template => (
@@ -207,11 +202,6 @@ export function Page({topic, code}: TopicPageProps) {
               <p>{template.name}</p>
               <p>{template.method}</p>
               <p>{template.slots.map(slot => slot.label).join('; ')}</p>
-              <p>
-                {template.execution.status === 'available'
-                  ? `Available: ${template.execution.bindingId}`
-                  : template.execution.reason}
-              </p>
             </details>
           ))}
         </div>

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUTerrainRockfallEnsemble} from '@luma-contributors/analysis/gpu-terrain';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {importBufferView} from '../../../demos/kit';
 import {defineOperationRun, type RunBuffer, type RunFormat} from '../../define-run';

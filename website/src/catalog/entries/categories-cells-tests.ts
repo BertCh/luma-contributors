@@ -9,7 +9,7 @@ import type {CatalogEntry} from '../schema';
 
 const IMPORT_PATH = '@luma-contributors/analysis/gpu-spatial-analysis';
 
-const GRAPH_IMPORT = `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';`;
+const GRAPH_IMPORT = `import {GPUCommandGraph} from '@luma.gl/graph/api';`;
 
 export const entries: CatalogEntry[] = [
   {

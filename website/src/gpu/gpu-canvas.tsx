@@ -29,6 +29,7 @@ import type {
 import './gpu-canvas.css';
 
 export type GpuCanvasProps = {
+  enabled?: boolean;
   scene: GpuSceneLoader;
   /** Shown during prerendering, before the first frame, and when the GPU is unavailable. */
   fallback: ReactNode;
@@ -60,6 +61,23 @@ export type GpuCanvasProps = {
   controls?: boolean;
   /** The scene's parameters, known at render time so sliders appear in the prerendered HTML. */
   parameters?: GpuSceneParameters;
+  renderFrame?: (frame: {
+    picture: ReactNode;
+    values: Readonly<Record<string, number>>;
+    onChange: (patch: Record<string, number>) => void;
+    ready: boolean;
+    error?: string;
+    note?: string;
+    readout?: string;
+    readChartSeries?: GpuSceneInstance['readChartSeries'];
+    gesture?: {
+      kind: string;
+      hint: string;
+      isPinned: boolean;
+      focus: () => void;
+      reset?: () => void;
+    };
+  }) => ReactNode;
 };
 
 type ParameterValues = Record<string, number>;
@@ -99,7 +117,9 @@ export function GpuCanvas({
   pointerSurface = 'canvas',
   theme,
   hint = true,
-  hintPlacement = 'inside'
+  hintPlacement = 'inside',
+  enabled = true,
+  renderFrame
 }: GpuCanvasProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -109,7 +129,11 @@ export function GpuCanvas({
     {}
   );
   const gestureDescriptionId = useId();
-  const [keyboardGesture, setKeyboardGesture] = useState<{canReset: boolean} | null>(null);
+  const [keyboardGesture, setKeyboardGesture] = useState<{
+    kind: string;
+    hint: string;
+    canReset: boolean;
+  } | null>(null);
   const heroPointerRef = useRef<{
     scene: GpuSceneLoader;
     seed: number;
@@ -117,7 +141,9 @@ export function GpuCanvas({
     isPinned: boolean;
     controlsEdited: boolean;
   } | null>(null);
+  const chartReader = useRef<GpuSceneInstance['readChartSeries']>(undefined);
   const [isReady, setIsReady] = useState(false);
+  const [sceneError, setSceneError] = useState<string>();
   // Bumped when a canvas is released offscreen, so the next start gets a fresh element.
   const [generation, setGeneration] = useState(0);
   const [backend, setBackend] = useState<string | null>(null);
@@ -137,7 +163,7 @@ export function GpuCanvas({
   const forwardsPointer = interactive || controls;
 
   useEffect(() => {
-    if (!containerRef.current || !canvasHostRef.current) return undefined;
+    if (!enabled || !containerRef.current || !canvasHostRef.current) return undefined;
     const container = containerRef.current;
     const isHero = forwardsPointer && pointerSurface === 'canvas';
     const previousPointer = heroPointerRef.current;
@@ -168,6 +194,7 @@ export function GpuCanvas({
     let instance: GpuSceneInstance | null = null;
     let releaseSlot: (() => void) | undefined;
     setIsReady(false);
+    setSceneError(undefined);
     setBackend(null);
     setReadout(null);
     setGesture({});
@@ -178,6 +205,7 @@ export function GpuCanvas({
     setInputNote(null);
 
     function disposeResources() {
+      if (chartReader.current === instance?.readChartSeries) chartReader.current = undefined;
       instance?.destroy();
       instance = null;
       device?.destroy();
@@ -191,6 +219,7 @@ export function GpuCanvas({
         // biome-ignore lint/suspicious/noConsole: diagnostic output
         console.warn('GpuCanvas could not draw, keeping the static fallback', error);
         setIsReady(false);
+        setSceneError(error instanceof Error ? error.message : String(error));
         if (isPreparingInputs) {
           setInputStatus(null);
           setInputError(error instanceof Error ? error.message : String(error));
@@ -265,7 +294,11 @@ export function GpuCanvas({
         releaseSlot = await acquireGpuSlot();
         if (disposed || !visible) return;
         device = await createGpuDevice(canvas);
-        if (disposed || !visible || !device) return;
+        if (disposed || !visible) return;
+        if (!device) {
+          setSceneError('No GPU device available');
+          return;
+        }
         const context = device.getDefaultCanvasContext();
         await context.initialized;
         if (disposed || !visible) return;
@@ -326,9 +359,14 @@ export function GpuCanvas({
         });
         pointer?.attach(instance, loaded.parameters ?? [], heroPointer ?? undefined);
         if (isHero && instance.gesture && instance.setPointer) {
-          setKeyboardGesture({canReset: Boolean(instance.resetPointer)});
+          setKeyboardGesture({
+            kind: instance.gesture.kind,
+            hint: instance.gesture.hint,
+            canReset: Boolean(instance.resetPointer)
+          });
         }
         setBackend(device.type === 'webgpu' ? 'WebGPU' : 'WebGL2');
+        chartReader.current = instance.readChartSeries;
         setIsReady(true);
         if (!motionQuery.matches) frame = requestAnimationFrame(tick);
       } catch (error) {
@@ -384,12 +422,12 @@ export function GpuCanvas({
       canvas.remove();
       if (!starting) disposeResources();
     };
-  }, [scene, seed, forwardsPointer, pointerSurface, theme, generation]);
+  }, [enabled, scene, seed, forwardsPointer, pointerSurface, theme, generation]);
 
-  const changeParameter = (id: string, value: number) => {
-    valuesRef.current = {...valuesRef.current, [id]: value};
+  const changeParameters = (patch: ParameterValues) => {
+    valuesRef.current = {...valuesRef.current, ...patch};
     setValues(valuesRef.current);
-    applyParametersRef.current?.({[id]: value});
+    applyParametersRef.current?.(patch);
   };
 
   const resetParameters = () => {
@@ -506,6 +544,31 @@ export function GpuCanvas({
     </div>
   );
 
+  if (renderFrame) {
+    return (
+      <>
+        {renderFrame({
+          picture: canvasBlock,
+          values,
+          onChange: changeParameters,
+          ready: isReady,
+          readChartSeries: isReady ? chartReader.current : undefined,
+          error: sceneError,
+          note: inputNote ?? undefined,
+          readout: isReady ? (readout ?? undefined) : undefined,
+          gesture: keyboardControls
+            ? {
+                kind: keyboardControls.kind,
+                hint: keyboardControls.hint,
+                isPinned: gesture.isPinned ?? false,
+                focus: () => containerRef.current?.focus(),
+                reset: keyboardControls.canReset ? () => resetPointerRef.current?.() : undefined
+              }
+            : undefined
+        })}
+      </>
+    );
+  }
   if (!controls && !hintBelow) return canvasBlock;
   return (
     <div
@@ -520,7 +583,7 @@ export function GpuCanvas({
           values={values}
           isLive={isReady}
           backend={backend}
-          onChange={changeParameter}
+          onChange={(id, value) => changeParameters({[id]: value})}
           onReset={resetParameters}
         />
       ) : null}

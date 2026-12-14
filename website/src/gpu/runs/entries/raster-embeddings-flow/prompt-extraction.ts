@@ -10,7 +10,7 @@ import {
   type GPUPromptExtractionOutput,
   type MobileSAMConfiguration
 } from '@luma-contributors/analysis/raster-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {createStorageBuffer, importBufferView} from '../../../demos/kit';
 import {defineOperationRun, type RunBuffer, type RunFormat} from '../../define-run';
 import {getRasterCell} from '../../pick';

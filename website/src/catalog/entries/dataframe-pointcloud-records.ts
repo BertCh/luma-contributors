@@ -188,12 +188,6 @@ parameters.write(getGPUColumnQuantilesParameterValues({
       cautions: [
         {
           text: 'Approximate natural breaks returns zero classes for nonconstant ranges containing only zero and subnormal values.'
-        },
-        {
-          text: 'The Kepler compute example can opt into a WebGPU worker for up to 16,384 packed finite Float32 values and 128 requested classes. Kepler resident palettes support 1–63 colors.'
-        },
-        {
-          text: 'The worker returns interior thresholds using double-single scores. Float64 scoring can yield different cuts.'
         }
       ]
     },
@@ -2451,7 +2445,7 @@ graph.add(new GPUActiveSetPropagation({
     ],
     example: `import {GPUScenarioEnsemble} from '@luma-contributors/analysis/analysis-core';
 import type {GPUScenarioEnsembleProps} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/api';
 
 // Prepare packed buffers and an adapter that writes each live lane and cell.
 function addScenarios(graph: GPUCommandGraph, props: GPUScenarioEnsembleProps) {
@@ -5493,7 +5487,7 @@ graph.add(new GPUPointCloudFeatures({
       }
     ],
     example: `import {GPUPointCloudNormalOrientation} from '@luma-contributors/analysis/pointcloud-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // graph owns the packed normals, indices and counts in source point order.
 const pointCount = normals.length;
@@ -5636,7 +5630,7 @@ graph.add(new GPUPointCloudNormalOrientation({
       }
     ],
     example: `import {GPUPointCloudPlaneSegmentation} from '@luma-contributors/analysis/pointcloud-analysis';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView} from '@luma.gl/graph/api';
 
 // positions is a packed float32x3 view of local XYZ.
 const word = (name: string) => createTransientView(graph, name, 'uint32', 1);
@@ -6258,7 +6252,7 @@ graph.add(new GPUPointCloudSurfacesOperation({
         description: 'Upper bound on the number of graph command nodes.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   addPointCloudTreeCrownsRecipe, getGPUPointCloudTreeCrownsParameterValues,

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 
 export const EMERGING_CAPTURE_ID = 'emerging-hot-spots-synthetic-v1';
 export const EMERGING_CAPTURE_TEMPLATE = 'emerging-hot-spots';

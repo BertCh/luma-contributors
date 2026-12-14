@@ -7,7 +7,7 @@
 // the operation wrote on the GPU.
 
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
-import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandGraphNode as GPUCommandNode} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 /** Where parked (invalid) segment endpoints go: far outside any view. */

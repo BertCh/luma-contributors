@@ -1305,7 +1305,7 @@ parameters.write(getGPUTerrainLineOfSightParameterValues(
         description: 'One-row status views including count, complete and iterationLimitReached.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   addViewshedCoverageMasksRecipe,
   GPUViewshedCoveragePlacement,
@@ -3184,7 +3184,7 @@ const {outputs} = addRoofStatisticsRecipe(graph, {
         description: 'Recipe contributors in graph declaration order.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   addUrbanSunJourneyRecipe,
   type UrbanSunJourneyGraphProps,
@@ -3315,7 +3315,7 @@ const journey = addUrbanSunJourneyRecipe(graph, {
         description: 'Contributor stages in graph declaration order.'
       }
     ],
-    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {getGPUPolygonRasterizationParameterValues} from '@luma-contributors/analysis/raster-analysis';
 import {addUrbanSurfaceRecipe, type GPUUrbanSurfaceRecipeProps} from '${IMPORT_PATH}';

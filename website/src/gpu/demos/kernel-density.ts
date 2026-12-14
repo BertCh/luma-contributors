@@ -4,6 +4,7 @@
 // Demo: GPUKernelDensity of sampled Japanese earthquake epicenters. The pointer's horizontal
 // position sets the kernel bandwidth, and a ring at the pointer shows the kernel footprint.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   GPUKernelDensity,
   getGPUKernelDensityParameterValues
@@ -147,6 +148,16 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Density',
+          buffer: densityBuffer,
+          count: columns * ROWS,
+          format: 'float32',
+          view: 'cumulative'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

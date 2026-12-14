@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCommandGraphCopyNode} from '@luma.gl/graph/api';
 import {
   getGPURasterInundationRecordParameterValues,
   GPU_RASTER_INUNDATION_RECORD_PARAMETER_LENGTH,
@@ -10,7 +11,7 @@ import {
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import {createGPUCopyCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {type GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
 import {defineOperationRun} from '../../define-run';
 import {bindAxes} from '../../interaction';
 import {parameters} from './raster-inundation-record.parameters';
@@ -66,25 +67,24 @@ export default defineOperationRun({
     const lastFrame = frames[SAMPLE_COUNT - 1];
     const source: GraphDataView<'float32'> = lastFrame.record.getOutputViews(graph).durationSeconds;
     const duration = builder.allocate('duration-seconds', 'float32', CELL_COUNT);
-    graph.add(
-      createGPUCopyCommandNode({
-        id: 'draw-duration-plane',
-        resources: [
-          {buffer: source, usage: 'copy-source'},
-          {buffer: duration.view, usage: 'copy-destination'}
-        ],
-        compile: () => ({
-          encode: ({commandEncoder, getBuffer}) => {
-            commandEncoder.copyBufferToBuffer({
-              sourceBuffer: getBuffer(source),
-              sourceOffset: source.byteOffset,
-              destinationBuffer: getBuffer(duration.view),
-              size: source.length * source.rowByteLength
-            });
-          }
-        })
+    graph.add({
+      type: 'copy',
+      id: 'draw-duration-plane',
+      resources: [
+        {buffer: source, usage: 'copy-source'},
+        {buffer: duration.view, usage: 'copy-destination'}
+      ],
+      compile: () => ({
+        encode: ({commandEncoder, getBuffer}) => {
+          commandEncoder.copyBufferToBuffer({
+            sourceBuffer: getBuffer(source),
+            sourceOffset: source.byteOffset,
+            destinationBuffer: getBuffer(duration.view),
+            size: source.length * source.rowByteLength
+          });
+        }
       })
-    );
+    } satisfies GPUCommandGraphCopyNode);
     const depth = new Float32Array(CELL_COUNT);
     const speed = new Float32Array(CELL_COUNT);
     let previousTimeStepSeconds: number | undefined;

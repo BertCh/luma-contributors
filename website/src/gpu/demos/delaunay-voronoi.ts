@@ -4,6 +4,7 @@
 // Delaunay and Voronoi geometry of rain gauge sites. An optional displacement scenario
 // re-triangulates sites and derives their Voronoi cells in the same GPU graph.
 
+import {readSceneValues, readSegmentLengths} from '../runs/chart-series';
 import {
   getDelaunayMaximumTriangleCount,
   getVoronoiMaximumSegmentCount,
@@ -217,6 +218,24 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSegmentLengths(segments, segmentCount),
+        readSceneValues({
+          label: 'Triangles',
+          buffer: triangleCount,
+          count: 1,
+          format: 'uint32',
+          view: 'histogram'
+        }),
+        readSceneValues({
+          label: 'Segments',
+          buffer: segmentCount,
+          count: 1,
+          format: 'uint32',
+          view: 'histogram'
+        })
+      ]),
     render(timeMilliseconds) {
       if (!context.reducedMotion) timeSeconds = timeMilliseconds / 1000;
       driver.advance(timeMilliseconds);

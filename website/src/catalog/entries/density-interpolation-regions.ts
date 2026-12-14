@@ -8,7 +8,7 @@ import type {CatalogEntry} from '../schema';
 
 const ANALYSIS = '@luma-contributors/analysis/gpu-spatial-analysis';
 const RASTER = '@luma-contributors/analysis/raster-analysis';
-const GRAPH = '@luma.gl/graph/gpu-core';
+const GRAPH = '@luma.gl/graph/api';
 
 const F32 = "GraphDataView<'float32'>";
 const F32X2 = "GraphDataView<'float32x2'>";

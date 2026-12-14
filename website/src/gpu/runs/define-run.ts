@@ -11,9 +11,9 @@ import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUCommandGraph,
   type CompiledGPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
-import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
+import type {GPUVectorFormat} from '@luma.gl/graph/api';
 import type {
   GpuScene,
   GpuSceneContext,
@@ -21,6 +21,7 @@ import type {
   GpuSceneParameter,
   RunStartupStage
 } from '../types';
+import {isDisplayValue, readLayerSeries} from './chart-series';
 import {readParameterValues} from '../demos/parameters';
 import {
   assertWebGPU,
@@ -619,9 +620,6 @@ const RAMP_MODES: Record<RampKind, 0 | 1 | 2 | 3> = {
 /** Shadow to lit, the same in both themes: for illumination and hillshade buffers. */
 const GREY_RAMP = [0.04, 0.2, 0.4, 0.6, 0.8, 0.98].map(level => [level, level, level] as const);
 const DEFAULT_RECTANGLE = [0.07, 0.14, 0.95, 0.88] as const;
-const INVALID_FLOAT_VALUE_LIMIT = 1e20;
-/** The no-data word used by the unsigned value palette. */
-const MISSING_UINT32_VALUE = 0xffffffff;
 
 function getValueFormat(buffer: AnyBuffer): ValueFormat {
   return buffer.format === 'uint32' ? 'uint32' : 'float32';
@@ -646,11 +644,7 @@ function readRange(bytes: Uint8Array, format: ValueFormat, count: number): RunVa
   let minimum = Infinity;
   let maximum = -Infinity;
   for (const value of values) {
-    const isValid =
-      format === 'uint32'
-        ? value !== MISSING_UINT32_VALUE
-        : Number.isFinite(value) && Math.abs(value) < INVALID_FLOAT_VALUE_LIMIT;
-    if (!isValid) continue;
+    if (!isDisplayValue(value, format)) continue;
     if (value < minimum) minimum = value;
     if (value > maximum) maximum = value;
   }
@@ -1588,12 +1582,14 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
           })
         : spec.draw;
 
+    let displayedLayers: readonly RunLayer[] = [];
     const render = () => {
       drawLayersList = [];
       kinds = [];
       previousRanges = wantedRanges;
       wantedRanges = new Map();
-      getLayerList().forEach((layer, index) => {
+      displayedLayers = getLayerList();
+      displayedLayers.forEach((layer, index) => {
         if (isInputsOnly && !layer.context) return;
         kinds.push(layer.layer);
         drawLayersList.push(resolveLayer(layer, index));
@@ -1905,6 +1901,19 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
     }
 
     const instance: RunInstance = {
+      async readChartSeries() {
+        if (
+          isDestroyed ||
+          needsRun ||
+          needsRebuild ||
+          rebuildPromise ||
+          pendingAfter ||
+          afterFailure
+        ) {
+          throw new Error('Wait for a completed run before capturing a chart.');
+        }
+        return readLayerSeries(displayedLayers, readbacks.capture({cache: false}));
+      },
       // Prefer an adjustable uniform over a compile-time setting for pointer scrubbing.
       scrubParameter:
         parameters.find(parameter => parameter.cardScrub) ??

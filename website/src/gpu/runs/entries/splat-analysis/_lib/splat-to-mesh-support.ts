@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUSplatVoxelGrid} from '@luma-contributors/analysis/splat-analysis';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {importBufferView} from '../../../../demos/kit';
 import type {RunBuffer, RunBuilder, RunFormat} from '../../../define-run';
 import {addSplatDisplayKernel, formatFloat} from './display';

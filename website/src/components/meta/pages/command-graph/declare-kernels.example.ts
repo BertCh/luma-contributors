@@ -7,8 +7,8 @@
 // bindings). Only the WGSL text and the setup are hidden.
 // example:hide-end
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUGraphDataView as GraphDataView} from '@luma.gl/graph/api';
+import {GPUVisibilityWorkflow} from '@luma.gl/graph/gpu-scene';
 import {
   createPublishNode,
   createWGSLKernelNode,

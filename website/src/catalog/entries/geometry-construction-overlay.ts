@@ -91,7 +91,7 @@ export const entries: CatalogEntry[] = [
         description: 'Boundary rings of the buffer, for downstream assembly.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUBufferSurface, getGPUOffsetCurveParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -207,7 +207,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Sorted output polygon and original feature row pairs with completeness.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUBufferSurfaceWithMembership} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'buffer-with-membership'});
@@ -307,7 +307,7 @@ graph.add(new GPUBufferSurfaceWithMembership({
         description: 'Compact layout: written lines, required lines and capacity loss.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUOffsetCurve, getGPUOffsetCurveParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -402,7 +402,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Compact layout: written vertices, required vertices and capacity loss.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUOutlineGeometry, getGPUOutlineGeometryParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -503,7 +503,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Result boundary segments with operand ids.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPolygonOverlay} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'overlay'});
@@ -606,7 +606,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Output polygon and input feature row pairs with per-operand diagnostics.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPolygonOverlayWithMembership} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'overlay-membership'});
@@ -714,7 +714,7 @@ graph.add(new GPUPolygonOverlayWithMembership({
         description: 'Completeness, loss, approximation and labelling iteration diagnostics.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUPredictionReconciliation,
@@ -1289,7 +1289,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Ring count, overflow and boundary segments left open.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCoverageDissolve} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'dissolve'});
@@ -1398,7 +1398,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Convergence and overflow scalars.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCoverageSimplification, getGPULineSimplificationParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -1497,7 +1497,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional one-row flag: 1 when the coverage is valid.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUCoverageValidity, getGPUCoverageValidityParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -1596,7 +1596,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Ring count, overflow and open segment count.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSegmentRingAssembly} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'rings'});
@@ -1686,7 +1686,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: '1 for each triangle kept in the hull.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUConcaveHull} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'concave-hull'});
@@ -1793,7 +1793,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
           'Packed only: written/required edge counts; overflow zero with full reservation.'
       }
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPUGroupConcaveHull, getDelaunayMaximumTriangleCount} from '${IMPORT_PATH}';
 // positions and labels are already imported on graph; allocate for two groups.
 const groupCount = 2;
@@ -1893,7 +1893,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Nonzero when the output capacity was too small.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGroupConvexHull} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'convex-hulls'});
@@ -1980,7 +1980,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Point index of each group medoid.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGroupGeometry} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -2059,7 +2059,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Per-group triangle counts, when grouped.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUDelaunayTessellation} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'delaunay'});
@@ -2144,7 +2144,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Edge count, overflow and required count.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUDelaunayTessellation, GPUVoronoiDiagram} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'voronoi'});
@@ -2245,7 +2245,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional triangle slice offsets per polygon.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUPolygonTriangulation} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'triangulate'});
@@ -2343,7 +2343,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Whether flipping converged within maximumFlips.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUConstrainedDelaunayTriangulation} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'cdt'});
@@ -3034,7 +3034,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'count is lines; vertexCount (optional) is vertices; overflow flag.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSegmentize, getGPULineSegmentizeParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3117,7 +3117,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       },
       {name: 'status', type: 'GPUBoundedResultStatusPort', description: 'Count and overflow.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGreatCircleArcs, getGPUGreatCircleArcsParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3198,7 +3198,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Live and required piece and vertex counts, loss and completion.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUAntimeridianLineCut} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'antimeridian-cut'});
@@ -3272,7 +3272,7 @@ graph.add(new GPUAntimeridianLineCut({positions, lineOffsets, output}));
         description: 'count is lines; vertexCount (optional) is vertices; overflow flag.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSmooth, getGPULineSmoothParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3361,7 +3361,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'count is lines; vertexCount (optional) is vertices; overflow flag.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineChunk, getGPULineChunkParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3435,7 +3435,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional counts, overflow and uncertain pairs.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSplit} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'split'});
@@ -3514,7 +3514,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: '`count` is the number of merged chains.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineMerge} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'merge'});
@@ -3618,7 +3618,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Kept-row count, overflow and convergence diagnostics.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSimplification, getGPULineSimplificationParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3741,7 +3741,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Rejection count and completion. Round-trip also reports simplifier status.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGeometryQuantization, getGPUGeometryQuantizationParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -3833,7 +3833,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional counts, overflow and uncertain pairs.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineClipByPolygon} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'clip-lines'});
@@ -3914,7 +3914,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Run count, overflow and required counts.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUSharedPaths} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'shared-paths'});
@@ -4021,7 +4021,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
           'candidateOverflow is 1 when a capacity was too small; optional required count.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULinearReferencing} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'snap'});
@@ -4384,7 +4384,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional heading angle at the point.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineLocate, getGPULineLocateParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -4464,7 +4464,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional cell corner positions.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUGridGenerator, getGPUGridGeneratorParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -4559,7 +4559,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional one-row total vertex count.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUShapeGenerator, getGPUShapeGeneratorParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -4652,7 +4652,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Source feature id of each circle.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUDorlingCartogram} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'dorling'});
@@ -4772,7 +4772,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
           'Validity, convergence, iteration, crossing and unresolved-feature diagnostics.'
       }
     ],
-    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+    example: `import {createTransientView} from '@luma.gl/graph/api';
 import {GPUFlowCartogram, getGPUFlowCartogramParameterValues} from '${IMPORT_PATH}';
 
 // Import polygon inputs and the other output views into graph.
@@ -4983,7 +4983,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Optional neighbor pairs with equal color.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUMapColoring, getGPUMapColoringParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -5056,7 +5056,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Row count and overflow.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUOffsetExpansion} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'expand'});
@@ -5110,7 +5110,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
       },
       {name: 'write(values)', type: 'void', description: 'Updates the buffer between encodings.'}
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPULineSimplification, getGPULineSimplificationParameterValues} from '${IMPORT_PATH}';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 
@@ -5209,7 +5209,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Source ids tying outputs back to buildings.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {addBuildingAdjacencyRecipe} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'adjacency'});
@@ -5310,7 +5310,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Boundary segments and their owning buildings.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {addBuildingTessellationRecipe} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'tessellation'});
@@ -5396,7 +5396,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         description: 'Resolved viewpoints and obstacle inputs.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {addIsovistsRecipe} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'isovists'});
@@ -5491,7 +5491,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Sample positions and normals along each street.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {addStreetProfilesRecipe} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'street-profiles'});
@@ -5581,7 +5581,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
         description: 'Resolved viewpoints and obstacle inputs.'
       }
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {addVisibilityGraphRecipe} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'visibility'});

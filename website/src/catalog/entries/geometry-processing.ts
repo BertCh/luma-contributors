@@ -13,7 +13,7 @@ const POLYGON_COMMENT =
 /** Builds the shared graph.add, compile, encode example around a constructor body. */
 function makeExample(symbol: string, body: string[], before: string[] = []): string {
   return [
-    `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+    `import {GPUCommandGraph} from '@luma.gl/graph/api';`,
     `import {${symbol}} from '${IMPORT_PATH}';`,
     '',
     `const graph = new GPUCommandGraph(device, {id: 'demo'});`,
@@ -283,7 +283,7 @@ export const entries: CatalogEntry[] = [
         'Retained, required and invalid counts with flags.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPULabelConflictGraph, getGPULabelConflictGraphParameterValues
 } from '${IMPORT_PATH}';
@@ -377,7 +377,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Placement counts, convergence and precision flags.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUPointLabelPlacement, getGPUPointLabelPlacementParameterValues
 } from '${IMPORT_PATH}';
@@ -483,7 +483,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Placement counts, admission changes and completion flags.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUTemporalLabelPlacement, getGPUTemporalLabelPlacementParameterValues
 } from '${IMPORT_PATH}';
@@ -569,7 +569,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Unresolved pairs, candidate overflow and solver status.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUFeatureDisplacement, getGPUFeatureDisplacementParameterValues
 } from '${IMPORT_PATH}';
@@ -656,7 +656,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Published, invalid and unresolved counts.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUMapGeneralization, getGPUMapGeneralizationParameterValues} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'map-generalization'});
@@ -748,7 +748,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'One-row geometry counts, loss flags and completeness.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUMapBufferClosing, getGPUMapBufferClosingParameterValues} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'map-buffer-closing'});
@@ -1056,7 +1056,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       )
     ],
     example: [
-      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUCommandGraph} from '@luma.gl/graph/api';",
       `import {GPUProbabilisticGeometry} from '${IMPORT_PATH}';`,
       '',
       'const graph = new GPUCommandGraph(device);',
@@ -1147,7 +1147,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Scalar tile count, convergence and budget exhaustion.'
       )
     ],
-    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {GPUWindingNumber} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'winding'});
@@ -2306,7 +2306,7 @@ device.submit(encoder.finish());`,
     ],
     outputs: [makeOutput('output', 'GraphDataView<"uint32">', 'Equal 1, unequal 0, invalid 2.')],
     example: [
-      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/api';`,
       `import {GPUCanonicalGeometryEquality, GPUNormalizeGeometry} from '${IMPORT_PATH}';`,
       '',
       `const graph = new GPUCommandGraph(device, {id: 'demo'});`,

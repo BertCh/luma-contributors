@@ -7,7 +7,7 @@ import {
   validateSplatRayGridQueryCompatibility,
   type GPUSplatScene
 } from '@luma-contributors/analysis/splat-analysis';
-import type {GPUCommandGraphCPUCondition} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraphCPUCondition} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 import {addSplatDisplayKernel} from './display';
 import {allocateSplatStatus, getSplatMapGrid} from './graph';

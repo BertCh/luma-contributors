@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// The package stack: our three packages on top of published luma.gl. A call descends the chain.
+// The package stack: the lens and analysis packages on top of published luma.gl. A call descends the chain.
 
 import {useMemo} from 'react';
 import {GpuCanvas} from '../../gpu/gpu-canvas';
@@ -12,7 +12,6 @@ import './package-layers.css';
 type LayerSpec = {name: string; role: string; owner: 'ours' | 'upstream'};
 
 export const PACKAGE_LAYERS: readonly LayerSpec[] = [
-  {name: '@luma-contributors/kepler', role: 'kepler.gl adapters', owner: 'ours'},
   {name: '@luma-contributors/lenses', role: 'records to pictures', owner: 'ours'},
   {name: '@luma-contributors/analysis', role: 'GPU operations', owner: 'ours'},
   {name: '@luma.gl/graph', role: 'kernels, command graphs', owner: 'upstream'},
@@ -36,7 +35,7 @@ const CARD_COLUMNS = [34, 236, 438];
 const CARD_ROW_TOPS = [64, 244];
 const CARD_GAP = CARD_COLUMNS[1] - CARD_COLUMNS[0] - CARD_NODE_WIDTH;
 
-/** The six layers as a graph. 'row' is the topic-page strip; 'card' snakes over two rows for 16:10. */
+/** The layers as a graph. 'row' is the topic-page strip; 'card' snakes over two rows for 16:10. */
 export function makePackageFlowGraph(arrangement: 'card' | 'row' = 'card'): FlowGraph {
   const lastIndex = PACKAGE_LAYERS.length - 1;
   const columnCount = CARD_COLUMNS.length;
@@ -127,19 +126,19 @@ export function PackageLayers({version}: {version?: string}) {
             className="meta-stage__svg"
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             role="img"
-            aria-label="kepler depends on lenses, which depend on analysis, which builds on luma.gl graph, core and shaders"
+            aria-label="Lenses depend on analysis, which builds on luma.gl graph, core and shaders"
           >
             <rect
               className="layer-group"
               x={groupX(0)}
               y={14}
-              width={3 * (NODE_WIDTH + GAP) - GAP + 20}
+              width={2 * (NODE_WIDTH + GAP) - GAP + 20}
               height={HEIGHT - 20}
               rx={12}
             />
             <rect
               className="layer-group"
-              x={groupX(3)}
+              x={groupX(2)}
               y={14}
               width={3 * (NODE_WIDTH + GAP) - GAP + 20}
               height={HEIGHT - 20}
@@ -148,7 +147,7 @@ export function PackageLayers({version}: {version?: string}) {
             <text className="layer-group-label" x={groupX(0) + 12} y={34}>
               this repository
             </text>
-            <text className="layer-group-label" x={groupX(3) + 12} y={34}>
+            <text className="layer-group-label" x={groupX(2) + 12} y={34}>
               {version ? `published luma.gl ${version}` : 'published luma.gl'}
             </text>
             {PACKAGE_LAYERS.slice(0, -1).map((layer, index) => {

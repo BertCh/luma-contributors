@@ -6,8 +6,10 @@
 // checked; the recorded numbers come from the lens view models (named JSON imports keep only the
 // fields used here in the page bundle).
 
-import {KEPLER_CURATED_ANALYSES} from '../../../../../../modules/kepler/src/curated/curated-analyses';
-import type {KeplerCuratedAnalysis} from '../../../../../../modules/kepler/src/curated/curated-analysis-types';
+import {
+  GPU_ANALYSIS_WORKFLOW_TEMPLATES,
+  type GPUAnalysisWorkflowTemplate
+} from '../../../../../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 import type {LensResourceBytesKind} from '../../../../lens/types';
 
 import {
@@ -501,11 +503,11 @@ const WORKFLOW_RECORDINGS: readonly WorkflowRecording[] = [
   }
 ];
 
-/** All workflow descriptions are the shared records, including honest availability and typed slots. */
-export const WORKFLOW_TEMPLATES = KEPLER_CURATED_ANALYSES;
+/** All workflow descriptions are the shared records, including typed slots. */
+export const WORKFLOW_TEMPLATES = GPU_ANALYSIS_WORKFLOW_TEMPLATES;
 
 export type Workflow = WorkflowRecording & {
-  template: KeplerCuratedAnalysis;
+  template: GPUAnalysisWorkflowTemplate;
   title: string;
   question: string;
   start: string;

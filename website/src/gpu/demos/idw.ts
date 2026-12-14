@@ -5,6 +5,7 @@
 // radius are sliders. The pointer is a query location: the gauges that carry its estimate are
 // linked to it, so the reader sees what "inverse distance weighting" weighs.
 
+import {readSceneValues} from '../runs/chart-series';
 import {
   getGPUInverseDistanceWeightingParameterValues,
   GPUInverseDistanceWeighting
@@ -154,6 +155,16 @@ const scene: GpuScene = async context => {
 
   return {
     gesture: driver.gesture,
+    readChartSeries: () =>
+      Promise.all([
+        readSceneValues({
+          label: 'Estimated rainfall (mm)',
+          buffer: surface,
+          count: columns * ROWS,
+          format: 'float32',
+          view: 'histogram'
+        })
+      ]),
     render(time) {
       driver.advance(time);
       scheduler.flush();

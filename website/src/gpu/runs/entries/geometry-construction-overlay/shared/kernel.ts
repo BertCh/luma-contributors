@@ -7,7 +7,11 @@
 
 import type {Binding} from '@luma.gl/core';
 import {Computation} from '@luma.gl/engine';
-import {getViewBinding, getViewElementOffset, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  getViewBinding,
+  getViewElementOffset,
+  type GPUGraphDataView as GraphDataView
+} from '@luma.gl/graph/api';
 import type {RunBuffer, RunBuilder} from '../../../define-run';
 
 const WORKGROUP_SIZE = 256;
