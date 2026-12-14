@@ -70,6 +70,9 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   Scenegraph shadows now leave the texture and lighting shader locations free.
 - Recorded the new raster-analysis exports `GPUOccupiedVolumeRegionsOutput` and
   `prepareMultiviewDepthCameras` in the public inventory.
+- Recorded the new geospatial-analysis exports `scanGeoParquetRowGroups` and
+  `GeoParquetScanOptions` in the public inventory. The scanner streams complete projected row
+  groups from a caller-owned source. Apply exact predicates to the decoded rows.
 - Targets published luma.gl `10.0.4` with peers `~10.0.4`, math.gl `5.0.6` and loaders.gl
   `5.0.7`. Examples use deck.gl `10.0.0-alpha.4`. Consumers sharing math.gl must use its exported subpaths, such as
   `@math.gl/core/matrix`. Published grouped sums and means now use fixed-order two-pass

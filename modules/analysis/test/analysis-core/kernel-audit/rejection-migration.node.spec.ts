@@ -62,6 +62,9 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     rejectionLabel
   );
   const reviewedRasterLabels = [
+    'GPURasterMapDisagreement radius above the maximum',
+    'GPURasterMapDisagreement one cell above the storage binding limit',
+    'GPURasterPenmanMonteith one cell above the storage binding limit',
     'GPURasterZonalDistribution zones above the maximum',
     'GPURasterQualityMask one cell above the packed plane limit',
     'GPUEmbeddingFewShotClassifier edit capacity above the maximum',

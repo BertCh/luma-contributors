@@ -56,9 +56,7 @@ it('keeps a literal comma field separate from a nested field with the same joine
 it('reads nullable interleaved coordinates with a named Parquet list element', async () => {
   const table = await readTable(LEGACY_INTERLEAVED_POINT_BASE64);
   const positions = table.getChild('position')!;
-  expect(Array.from(positions, point => (point === null ? null : Array.from(point)))).toEqual([
-    [14.25, -7.5],
-    null,
-    [-4.5, 13.75]
-  ]);
+  expect(
+    Array.from(positions, point => (point === null ? null : Array.from(point as Iterable<number>)))
+  ).toEqual([[14.25, -7.5], null, [-4.5, 13.75]]);
 });

@@ -127,13 +127,17 @@ it('final2 G7 rejects the lens selection case when no browser device exists', as
       if (specifier === 'vitest')
         return {
           expect,
-          test: (name: string, callback: () => Promise<void>) => {
-            if (
-              name ===
-              'GPU range selection filters rows, transfers CSR counts and reads packed nonzero counts'
-            )
-              callbacks.push(callback);
-          },
+          // Table-driven cases in the same file are registered and ignored.
+          test: Object.assign(
+            (name: string, callback: () => Promise<void>) => {
+              if (
+                name ===
+                'GPU range selection filters rows, transfers CSR counts and reads packed nonzero counts'
+              )
+                callbacks.push(callback);
+            },
+            {each: () => () => undefined}
+          ),
           vi: {}
         };
       if (specifier === '@luma.gl/core/test-utils')

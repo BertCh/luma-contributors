@@ -20,8 +20,34 @@ const baseline = JSON.parse(readFileSync('scripts/contributor-contract-baseline.
   'single-invocation-data-loop'
 ] as Record<string, Allowance[]>;
 const sourceRoot = 'modules/analysis/src/';
+const INLINE_ALLOWANCE_MARKER = /contract-allow:\s*single-invocation\b/;
+/**
+ * Reads the inline allowance of the kernel whose identifier ends with the label: the marker line
+ * above `invocationCount` and the comment lines directly above it, as the checker reads them.
+ */
+function getInlineAllowance(file: string, label: string): Allowance | undefined {
+  const lines = readFileSync(sourceRoot + file, 'utf8').split('\n');
+  const identifierLine = lines.findIndex(line => line.includes(`-${label}\``));
+  if (identifierLine < 0) return undefined;
+  for (let line = identifierLine + 1; line < lines.length; line++) {
+    if (lines[line].includes('createWGSLKernelNode')) return undefined;
+    if (!INLINE_ALLOWANCE_MARKER.test(lines[line])) continue;
+    let firstLine = line;
+    while (firstLine > 0 && /^\s*\/\//.test(lines[firstLine - 1])) firstLine--;
+    const reason = lines
+      .slice(firstLine, line + 1)
+      .map(text => text.replace(/^\s*\/\/\s*/, '').replace(INLINE_ALLOWANCE_MARKER, ''))
+      .join(' ')
+      .trim();
+    return {description: `inline allowance ${label}`, reason};
+  }
+  return undefined;
+}
+/** The checker accepts a baselined allowance or a qualified inline one; so does this lookup. */
 function getAllowance(file: string, label: string): Allowance {
-  const allowance = baseline[sourceRoot + file]?.find(entry => entry.description.includes(label));
+  const allowance =
+    baseline[sourceRoot + file]?.find(entry => entry.description.includes(label)) ??
+    getInlineAllowance(file, label);
   if (!allowance) throw new Error(`missing allowance ${file} ${label}`);
   return allowance;
 }
@@ -111,10 +137,10 @@ it('invalidates the actual allowances on host-cap changes, including powers and 
     [
       'dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts',
       'quadrat-statistics',
-      'GPU_QUADRAT_MAXIMUM_COUNT',
-      'dataframe-analysis/pair-statistics/point-pattern-indices-parameters.ts',
-      65536,
-      65537
+      'MAXIMUM_SERIAL_QUADRAT_COUNT',
+      'dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts',
+      101,
+      102
     ],
     [
       'dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts',
@@ -211,15 +237,23 @@ it('invalidates the actual allowances on host-cap changes, including powers and 
       ]
     ])
   );
+  // Sites whose allowance is the inline comment have no baseline entry to look up.
+  const inlineAllowances = Object.fromEntries(
+    checks.flatMap(([suffix, label]) => {
+      const allowance = getInlineAllowance(String(suffix), String(label));
+      return allowance ? [[`${suffix} ${label}`, allowance]] : [];
+    })
+  );
   const probe =
     source +
     `
     const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'))['single-invocation-data-loop'];
+    const inlineAllowances = ${JSON.stringify(inlineAllowances)};
     const results = [];
     for (const [suffix, label, name, hostSuffix, before, after, expectedInvalidation = true] of ${JSON.stringify(checks)}) {
       const file = SOURCE_ROOT + '/' + suffix;
       const hostFile = SOURCE_ROOT + '/' + hostSuffix;
-      const entry = baseline[file].find(item => item.description.includes(label));
+      const entry = baseline[file]?.find(item => item.description.includes(label)) ?? inlineAllowances[suffix + ' ' + label];
       if (!entry) throw new Error('missing site ' + suffix + ' ' + label);
       const originalText = fileTexts.get(hostFile);
       const originalTree = sourceTrees.get(hostFile);
@@ -368,7 +402,7 @@ it.each([
     'dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts',
     'quadrat-statistics',
     [
-      'GPU_QUADRAT_MAXIMUM_COUNT = 65536',
+      'MAXIMUM_SERIAL_QUADRAT_COUNT = 101',
       'GAMMA_MAXIMUM_ITERATIONS = 500',
       'GAMMA_CENTERED_SERIES_MAXIMUM_ITERATIONS = 2048'
     ]
@@ -455,7 +489,7 @@ it('review B1 records nine log-gamma shifts for an eagerly evaluated empty-quadr
       'dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts',
       'quadrat-statistics'
     ).reason
-  ).toContain(`LOG_GAMMA_MAXIMUM_SHIFT_COUNT = ${shiftCount} shifts`);
+  ).toMatch(new RegExp(`LOG_GAMMA_MAXIMUM_SHIFT_COUNT = ${shiftCount}\\b`));
 });
 
 it('review B3 distinguishes the bounded default pivot layout from explicit likelihood widths', () => {

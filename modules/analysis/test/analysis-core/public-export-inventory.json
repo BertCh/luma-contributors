@@ -10302,6 +10302,7 @@
   "type GeoParquetFileRowGroup",
   "type GeoParquetGeometryMetadata",
   "type GeoParquetPageSource",
+  "type GeoParquetScanOptions",
   "type GeographicViewportFit",
   "MAXIMUM_GPU_S2_COVERING_MINIMIZATION_INPUT_CAPACITY",
   "MAXIMUM_S2_COVERING_MINIMIZATION_CELLS",
@@ -10356,6 +10357,7 @@
   "readGeoParquetGeometryMetadata",
   "resolveGeoArrowCRS",
   "routeGeoParquetFileUpload",
+  "scanGeoParquetRowGroups",
   "uploadGeoArrowGeometryPort"
  ],
  "./analysis-core": [

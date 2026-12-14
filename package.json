@@ -71,6 +71,7 @@
     "@vitest/browser": "5.0.2",
     "@vitest/browser-playwright": "5.0.2",
     "@webgpu/types": "0.1.69",
+    "@xmldom/xmldom": "^0.8.12",
     "apache-arrow": "^21.2.0",
     "d3-scale": "^4.0.2",
     "earcut": "^3.0.2",

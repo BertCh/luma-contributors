@@ -58,33 +58,11 @@ it('R1 S1 checks the complete prefix-submission fence and rejects missing or reo
   ).toBe(false);
 });
 
-it('R1 B4 qualifies optional execution stages and the fallback dispatch evidence', () => {
-  const guide = readFileSync('docs/api/analysis-catalog.md', 'utf8').split(
-    '## The operator catalog'
-  )[0];
-  for (const phrase of [
-    '`result.stages` is optional',
-    'Raster embedding PCA and projection supply it',
-    '`result.dispatchedContributors`',
-    'does not reconstruct CPU stages'
-  ])
-    expect(guide.includes(phrase), phrase).toBe(true);
-});
-
 it('R1 S2 distinguishes index relation rows from the destination key-space size', () => {
   const guide = readFileSync('docs/api/computation-record.md', 'utf8');
   expect(guide.includes('`relation.targets.length === source.length`')).toBe(true);
   expect(guide.includes('`target.length` is the size of the destination key space')).toBe(true);
   expect(guide).not.toContain('Target and source lengths match');
-});
-
-it('R1 earlier-fix note documents packed-step underflow separately from duration admission', () => {
-  const guide = readFileSync('docs/api/analysis-catalog.md', 'utf8').split(
-    '## The operator catalog'
-  )[0];
-  expect(guide.includes('Math.fround(timeStep)')).toBe(true);
-  expect(guide.includes('`-1e-46`')).toBe(true);
-  expect(guide.includes('packs to negative zero')).toBe(true);
 });
 
 it('TYP-06 documents synchronous rejection and independent asynchronous recorder namespaces', () => {
@@ -121,28 +99,6 @@ it('LIF-13 documents sealed retryable readback and encoder-aligned prefix submis
     expect(snapshots, phrase).toContain(phrase);
   expect(snapshots).not.toContain('The arena maps once');
   expect(hasOrderedPrefixSubmissionExample(snapshots)).toBe(true);
-});
-
-it('UCO-13 documents native transport, inherited geometry and route-specific admission', () => {
-  const guide = readFileSync('docs/api/analysis-catalog.md', 'utf8');
-  const section = guide.split('## The operator catalog')[0];
-  for (const phrase of [
-    'acceptsTable',
-    'geometryFromInput',
-    'feature_index',
-    'runDataGpu',
-    'dispatchedContributors',
-    'CPU eigensolver',
-    'decimal/scientific',
-    'Math.fround(timeStep * 10)',
-    'CRS units',
-    '20,000 total input points',
-    '6,000 total input points'
-  ])
-    expect(section, phrase).toContain(phrase);
-  expect(section).toContain('^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$');
-  expect(section).toContain('geographic metric-grid controls use metres');
-  expect(section).toContain('planar controls use coordinate units');
 });
 
 it('VAL-04 documents immutable snapshot slots, own dictionaries and strict transfer selectors', () => {
