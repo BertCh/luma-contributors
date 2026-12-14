@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+:root {
+  font:14px/1.45 system-ui,sans-serif;color:#172238;
+  --ink:#172238;--muted:#606e83;--accent:#3455dc;--line:#e2e6ec;
+  font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box}
+body,h1 {margin:0}
+#root {height:100dvh}
+button,select,input {color:inherit;font:inherit;accent-color:var(--accent)}
+button,select {cursor:pointer}
+.brand {display:flex;gap:9px;align-items:center;padding:0 22px 0 4px;border-right:1px solid var(--line);margin-right:10px;white-space:nowrap}
+.brand h1 {font-size:22px;letter-spacing:-1px;font-weight:760}
+.brand span {font-size:14px;letter-spacing:-.35px;font-weight:500;color:#47556c}
+.gis-shell .gis-bar {height:62px}
+.gis-statistics {border-top:1px solid #dfe5ef;margin-top:20px;padding-top:18px}
+.gis-statistics [role=alert] {font-size:12px;color:#a53424}
+.analysis-dialog {
+  width:calc(100vw - 44px);height:calc(100dvh - 44px);max-height:none;max-width:1800px;
+  padding:0;border:1px solid var(--line);border-radius:13px;box-shadow:0 24px 92px #07132d40;
+  --bar:100px;color:var(--ink);overflow:hidden;
+}
+.analysis-dialog::backdrop {background:#111e365c;backdrop-filter:blur(2px)}
+.analysis-dialog-bar {display:flex;gap:5px;align-items:center;padding:0 15px;height:54px;border-bottom:1px solid var(--line)}
+.analysis-dialog-bar button {border:0;display:flex;align-items:center;gap:8px;background:white;border-radius:6px;padding:8px 11px;font-weight:550;color:#516178;font-size:13px}
+.analysis-dialog-bar button:first-child {margin-right:auto}
+.analysis-dialog-bar button:first-child svg {transform:rotate(180deg)}
+.analysis-dialog-bar button:hover,.analysis-dialog-bar button[aria-pressed=true] {background:#edf1ff;color:var(--accent)}
+.analysis-dialog>p {padding:24px}
+.analysis-workspace {height:calc(100dvh - var(--bar));--preview-background:#edf1f7;--color-accent:var(--accent);--color-muted:var(--muted);--color-text:var(--ink);--color-background:white;--color-border:var(--line)}
+.analysis-workspace .visually-hidden {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.analysis-workspace .gpu-canvas img {width:100%;height:100%;object-fit:contain}
+@media(max-width:1080px){.brand span{display:none}.brand{padding-right:10px;margin-right:3px}}
+@media(max-width:975px){.gis-shell .gis-bar>button span{display:none}}
+@media(max-width:715px){
+  .analysis-dialog{width:100vw;height:100dvh;border-radius:0;--bar:56px}
+  .analysis-dialog-bar{padding:0 5px;gap:1px}
+  .analysis-dialog-bar button{padding:8px 7px;font-size:12px}
+  .brand h1 {display:none}
+  .brand {padding:0;border:0;margin:0}
+  .brand svg {width:24px}
+  .gis-shell .gis-bar {height:52px;overflow:visible;gap:1px}
+  .gis-shell .gis-bar>button {padding:6px}
+}
+@media(max-width:455px){
+  .gis-shell .gis-bar>button {padding:6px 5px}
+  .gis-shell .gis-bar>button.gis-primary {padding:7px}
+}
+@media(max-width:455px){
+  .brand {display:none}
+  body .gis-shell .gis-bar {gap:1px;padding:0 4px}
+  body .gis-shell .gis-bar>button {padding:7px 5px}
+  body .gis-shell .gis-bar>button.gis-primary {padding:7px 6px;gap:3px}
+}
+@media(max-width:350px){body .gis-shell .gis-bar>button {padding:6px 3px}}
+@media(max-width:375px){.gis-shell .gis-bar>button {padding:5px 3px}.gis-shell .gis-bar>button.gis-primary {padding:6px;font-size:11px;gap:2px}}
+.gis-patterns {
+  & button {display:grid;grid-template-columns:minmax(96px,1fr) minmax(55px,1fr) 36px;align-items:center;gap:8px;width:100%;padding:5px 3px;background:none;border:0;color:#304561;text-align:left;font-size:12px}
+  & button:hover {background:#edf1ff;color:var(--primary)}
+  & button span:nth-child(2) {background:#edf1f8;height:7px;border-radius:3px;overflow:hidden}
+  & i {display:block;background:#5166d9;height:100%;min-width:2px}
+  & b {text-align:right;font-weight:600}
+  & small {display:block;margin-top:7px}
+}
+.atlas-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0;color:#4445a9;font-size:12px}
+.atlas-links button{background:#efefff;color:#413cbd;border:none;border-radius:6px;padding:7px 11px;font:550 12px system-ui,sans-serif}
+.atlas-links button:hover{background:#dedfff}
+@media(max-width:470px){.analysis-dialog .analysis-dialog-bar{overflow-x:auto}.analysis-dialog .analysis-dialog-bar button{white-space:nowrap}}

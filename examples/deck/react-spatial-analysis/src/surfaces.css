@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.surfaces .surface-stage {display:flex;flex-direction:column;min-width:0;min-height:0}
+.surfaces .map {background:#e6eeed;flex:1;min-height:220px}
+.surfaces .surface-drawing {position:absolute;inset:0;cursor:crosshair;touch-action:manipulation}
+.surfaces .surface-section {background:white;border-top:1px solid #e2e6ec;padding:12px 20px;overflow-wrap:anywhere}
+.surfaces .surface-actions {display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.surfaces .surface-actions button {padding:7px 10px;border-color:#e2e6ec}
+.surfaces .surface-actions button:last-child {margin-left:auto;background:#3455dc;color:white}
+.surfaces .surface-actions button:disabled {opacity:.55;cursor:default}
+.surfaces .tools button[aria-expanded=true] {color:white;background:#3455dc}
+.surfaces .terrain-sun {margin:14px 0 10px}
+.surfaces .legend {display:block}
+.surfaces .legend .split {gap:8px; font-size:12px; color:var(--muted)}
+.surfaces .gradient {
+  width:100%;
+  min-width:156px;
+  margin:8px 0 4px;
+  background:linear-gradient(90deg,#0a4252,#9ec77a 45%,#a36330 72%,#f7e3c7)
+}
+.surfaces .gradient[data-band=hillshade] {background:linear-gradient(90deg,#000,#fff)}
+.surfaces .gradient[data-band=aspect] {background:linear-gradient(90deg,#ed5e5c,#8c39df,#2a898c,#8ce038,#ed5e5c)}
+.surfaces .surface-heading {display:flex;align-items:baseline;gap:6px}
+.surfaces .methods button {padding:9px 3px;white-space:nowrap}
+@media(max-width:850px) {
+  .surfaces .map {flex:none;height:clamp(340px,55dvh,530px)}
+  .surfaces .surface-section {padding:12px 14px}
+  .surfaces .surface-actions button {font-size:12px;padding:8px}
+}
+@media(max-width:400px) {
+  .surfaces aside section {padding:18px 16px}
+  .surfaces .gradient {min-width:125px}
+  .surfaces .legend .split {gap:4px}
+  .surfaces .surface-actions {gap:4px}
+  .surfaces .surface-actions button {padding:8px 6px}
+}
+@media(max-width:355px) {
+  .surfaces .legend {max-width:calc(100% - 132px)}
+  .surfaces .legend .split {flex-wrap:wrap}
+}

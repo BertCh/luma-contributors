@@ -1,0 +1,229 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.luma-contributor-flow {
+  --flow-ink: #172238;
+  --flow-blue: #3455dc;
+  --flow-line: #e2e6ec;
+  container-type: inline-size;
+  min-width: 0;
+  color-scheme: light;
+  background: white;
+  color: #606e83;
+  font: 12px/1.45 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+
+  & * {
+    box-sizing: border-box;
+  }
+
+  & strong {
+    color: var(--flow-ink);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  & button,
+  & input {
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
+  & button,
+  & summary,
+  & label {
+    cursor: pointer;
+  }
+
+  & :focus-visible {
+    outline: 2px solid var(--flow-blue);
+    outline-offset: -2px;
+  }
+
+  & .flow-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: clamp(5px, 2.5cqi, 10px);
+    padding: 12px 10px;
+  }
+
+  & .flow-columns > div {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+  }
+
+  & .flow-columns > span,
+  & .flow-link > span:last-child {
+    color: var(--flow-blue);
+    font-size: 16px;
+    line-height: 19px;
+  }
+
+  & .flow-columns details,
+  & label,
+  & input[type='search'] {
+    border: 1px solid var(--flow-line);
+    border-radius: 6px;
+    color: var(--flow-ink);
+  }
+
+  & label,
+  & summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 8px;
+    font-weight: 500;
+  }
+
+  & summary::-webkit-details-marker {
+    display: none;
+  }
+
+  & summary::before {
+    content: '';
+    flex: none;
+    width: 5px;
+    height: 5px;
+    margin: 0 3px 0 1px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+  }
+
+  & details[open] > summary::before {
+    transform: rotate(45deg);
+  }
+
+  & .flow-columns details > div {
+    padding: 0 8px 8px;
+    color: #606e83;
+  }
+
+  & input[type='radio'] {
+    flex: none;
+    accent-color: var(--flow-blue);
+    cursor: pointer;
+  }
+
+  & label:has(:checked),
+  & label:has(:focus-visible) {
+    border-color: var(--flow-blue);
+    background: #f2f5ff;
+    color: var(--flow-blue);
+  }
+
+  & .flow-description {
+    margin: 0 10px 12px;
+    padding-left: 9px;
+    border-left: 2px solid var(--flow-blue);
+  }
+
+  & .flow-description strong {
+    display: block;
+  }
+
+  & .flow-ports,
+  & .flow-matches {
+    display: grid;
+    gap: 6px;
+    padding: 10px;
+    border-top: 1px solid var(--flow-line);
+  }
+
+  & .flow-port > summary {
+    padding: 4px;
+    color: var(--flow-blue);
+  }
+
+  & .flow-port > strong {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+  }
+
+  & .flow-port ul {
+    margin: 2px 0 8px;
+    padding-left: 16px;
+  }
+
+  & .flow-toolbar,
+  & .flow-link {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .flow-toolbar {
+    min-height: 28px;
+    flex-wrap: wrap;
+  }
+
+  & .flow-toolbar span {
+    margin-right: auto;
+  }
+
+  & .flow-toolbar button {
+    width: 28px;
+    height: 28px;
+    padding: 0 0 2px;
+    border: 1px solid var(--flow-line);
+    border-radius: 5px;
+    color: var(--flow-blue);
+    font-size: 18px;
+    line-height: 1;
+    font-weight: 500;
+  }
+
+  & button:disabled {
+    color: #606e83;
+    opacity: 0.65;
+    cursor: default;
+  }
+
+  & input[type='search'] {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 9px;
+  }
+
+  & .flow-link {
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+    border-top: 1px solid var(--flow-line);
+    padding: 6px 4px;
+    overflow-wrap: anywhere;
+  }
+
+  & .flow-link strong {
+    display: block;
+    color: var(--flow-blue);
+    text-wrap: balance;
+  }
+
+  & button:enabled:hover,
+  & summary:hover,
+  & label:hover {
+    background: #f5f7ff;
+  }
+
+  @container (max-width: 320px) {
+    & .flow-columns {
+      padding-inline: 6px;
+      gap: 4px;
+    }
+
+    & label,
+    & summary {
+      padding-inline: 5px;
+      gap: 4px;
+    }
+  }
+}

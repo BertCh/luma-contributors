@@ -1,0 +1,127 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.luma-linked-inspector {
+  width: min(270px, 100%);
+  min-width: 0;
+  background: white;
+  color: #24334a;
+  font: 12px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+
+  & header,
+  & label,
+  & .lli-filter,
+  & .lli-quartiles button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  & header strong {
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  & header span,
+  & .lli-filter button,
+  & .lli-quartiles span {
+    white-space: nowrap;
+  }
+
+  & header span,
+  & p,
+  & dt {
+    color: #58677c;
+  }
+
+  & [role='tablist'] {
+    display: flex;
+    border-bottom: 1px solid #e2e6ec;
+  }
+
+  & button {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #3455dc;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    min-height: 30px;
+  }
+
+  & [role='tab'] {
+    flex: auto;
+    color: #526176;
+    border-bottom: 2px solid transparent;
+    min-height: 35px;
+  }
+
+  & [role='tab'][aria-selected='true'] {
+    color: #3455dc;
+    border-color: currentColor;
+  }
+
+  & button:enabled:hover {
+    background: #f2f5ff;
+  }
+
+  & :focus-visible {
+    outline: 2px solid #3455dc;
+    outline-offset: -2px;
+  }
+
+  & [role='tabpanel'] {
+    margin-block: 8px 12px;
+  }
+
+  & p {
+    margin: 6px 0;
+  }
+
+  & select {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid #e2e6ec;
+    border-radius: 4px;
+    background: white;
+    color: inherit;
+    font: inherit;
+    height: 30px;
+    padding-inline: 5px;
+    text-overflow: ellipsis;
+  }
+
+  & .lli-quartiles button {
+    width: 100%;
+    text-align: right;
+    border-top: 1px solid #e2e6ec;
+  }
+
+  & .lli-quartiles button[aria-pressed='true'] {
+    background: #e9efff;
+    box-shadow: inset 3px 0 #3455dc;
+    padding-inline: 6px;
+  }
+
+  & dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    border-top: 1px solid #e2e6ec;
+    margin: 0;
+    padding-top: 10px;
+  }
+
+  & dd {
+    margin: 2px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+}

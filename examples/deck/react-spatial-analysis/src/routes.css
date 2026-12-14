@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.network-demo .gradient {
+  background: linear-gradient(to right, #0ac4a6, #243085);
+}
+.network-demo .legend i {border-radius:50%}
+.network-demo aside section > .split:first-child {margin-top:0}
+.network-demo .split h2 {margin:0}
+.network-demo #walk-budget {width:100%; display:block}
+.network-demo output {font-size:18px; font-weight:650}
+.network-demo aside .scale {margin:6px 0 0; color:var(--muted); font-size:12px}
+.network-demo .walk-result {margin-top:14px; font-size:13px; color:var(--muted)}
+.network-demo .walk-result strong {font-size:22px; color:var(--ink); margin-right:8px}
+.network-demo .legend {
+  display:flex;
+  align-items:center;
+  gap:18px;
+  left:50%;
+  top:auto;
+  bottom:16px;
+  transform:translateX(-50%);
+  white-space:nowrap;
+  padding:10px 16px;
+}
+.network-demo .legend div {margin:0}
+.network-demo .legend .gradient {margin:3px 0}
+.network-demo .hint {top:20px; bottom:auto; padding:9px 12px}
+@media(max-width:500px) {
+  .network-demo .legend {gap:12px; padding:8px 10px}
+  .network-demo .gradient {width:94px}
+  .network-demo .hint {top:9px; max-width:calc(100% - 122px)}
+}

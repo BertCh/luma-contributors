@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.discovery {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  color: var(--lab-ink);
+  background: white;
+  container: discovery / inline-size;
+  & * {box-sizing:border-box}
+  & button, & select, & input {font: inherit; color: inherit; background: white; border: 0; margin: 0}
+  & button {cursor:pointer}
+  & button:disabled {cursor: default; opacity: .4}
+  & :focus-visible {outline: 2px solid var(--lab-accent); outline-offset: -2px}
+  & svg {flex: none}
+  & small {font: 400 12px/1.45 system-ui, sans-serif; color: var(--lab-muted)}
+  & .discovery-browser {
+    flex: 0 0 clamp(320px, 42%, 440px);
+    display: flex; flex-direction: column;
+    min-width: 0;
+    border-right: 1px solid var(--lab-line);
+  }
+  & .discovery-filters {display: grid; grid-template-columns:minmax(0,1fr); padding: 16px 16px 10px; gap: 9px}
+  & .discovery-pair {display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px}
+  & select, & .discovery-search {
+    display: flex; align-items:center; gap: 8px;
+    min-width:0; width:100%; height:35px; border: 1px solid #cdd3e1; border-radius: 7px;
+    padding: 0 9px; font-size: 12px; text-overflow: ellipsis;
+  }
+  & .discovery-search {height:40px; color: var(--lab-muted)}
+  & .discovery-search:focus-within {border-color: var(--lab-accent); box-shadow:0 0 0 2px var(--lab-wash)}
+  & .discovery-search input {
+    min-width:0; flex:1; padding:0; font-size:13px; height:100%;
+    background:transparent; color:var(--lab-ink); outline:0;
+  }
+  & .discovery-tabs {
+    display: flex; align-items:stretch; background:var(--lab-paper); border-radius:8px; padding:3px;
+  }
+  & .discovery-tabs button {
+    display:flex; flex:1; align-items:center; justify-content:center; flex-wrap:wrap; gap:2px 4px;
+    background:transparent; border-radius:6px; padding:7px 3px;
+    color: var(--lab-muted); font-weight: 550; font-size:12px;
+    & span {font-size:11px; font-weight:450}
+    &:hover {color:var(--lab-accent)}
+    &[aria-pressed=true] {background:white;color:var(--lab-accent);box-shadow:0 1px 3px #131a4326}
+  }
+  & .discovery-list, & .discovery-preview {min-height:0; overflow:auto; flex:1; overscroll-behavior:contain}
+  & .discovery-list {border-top:1px solid var(--lab-line)}
+  & .discovery-list > button {
+    width:100%; display:block; text-align:left; border-bottom:1px solid var(--lab-line);
+    padding:13px 18px; overflow-wrap:anywhere; line-height:1.4;
+    &:hover {background: var(--lab-paper)}
+    &[aria-current=true] {background:var(--lab-wash);box-shadow:inset 3px 0 var(--lab-accent)}
+    & strong {display:block;font-size:13px;font-weight:600;margin-bottom:4px}
+    & small {margin-right:9px}
+  }
+  & .discovery-access {
+    display:inline-flex; align-items:center; gap:5px; color:var(--lab-muted);font-size:11px;
+    &::before {content:"";width:6px;height:6px;background:#8692a6;border-radius:50%}
+    &[data-access=map]::before {background:#13886a}
+    &[data-access=input]::before {background:#c37a1e}
+  }
+  & .discovery-count {
+    display:flex; align-items:center;
+    gap:5px; min-height:46px; border-top:1px solid var(--lab-line); padding:4px 14px;
+    color:var(--lab-muted);font-size:12px;
+    & span {margin-right:auto}
+    & button {padding:7px}
+  }
+  & .discovery-preview {min-width:0}
+  & .discovery-detail {
+    padding:clamp(18px, 3cqi, 34px);
+    max-width:830px; margin-inline:auto; overflow-wrap:anywhere; line-height:1.55;
+    & section {margin-top:20px}
+    & section + section {border-top:1px solid var(--lab-line);padding-top:18px}
+    & h2 {font-size:clamp(20px,2.2cqi,26px);line-height:1.24;letter-spacing:-.025em;margin:5px 0 12px}
+    & h3 {font-size:14px;letter-spacing:-.01em; margin:0 0 8px}
+    & p {margin:7px 0;color:var(--lab-muted)}
+    & code {display:block;font-size:12px;color:var(--lab-muted)}
+    & details {margin-top:12px}
+    & summary {cursor:pointer;color:var(--lab-accent);font-weight:550}
+    & small {display:block}
+  }
+  & .discovery-eyebrow {font-size:12px; font-weight:600;color:var(--lab-accent)}
+  & .discovery-export {display:block;margin-top:3px}
+  & .discovery-context {
+    display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:10px;
+    color:var(--lab-muted); font-size:12px;
+    & span {font-weight:550;color:var(--lab-ink)}
+    & small {margin-left:auto}
+  }
+  & .discovery-inputs {
+    margin:0; padding:0;
+    & li {display:grid;grid-template-columns:76px 1fr;gap:10px;align-items:start;margin-top:9px}
+    & span {background:var(--lab-paper);border-radius:4px;padding:2px 6px;font-weight:500;text-align:center;font-size:12px}
+    & div div {font-size:12px;color:var(--lab-muted)}
+  }
+  & .discovery-contract {
+    display:grid;grid-template-columns:auto 1fr; gap:6px 12px; margin:0;
+    & dt {color:var(--lab-muted)}
+    & dd {margin:0}
+  }
+  & .discovery-tools {
+    display:grid;gap:10px;
+    & > div {border:1px solid var(--lab-line);padding:12px 14px;border-radius:9px}
+    & p {margin:7px 0 0;font-size:12px}
+    & .discovery-need {display:flex;align-items:start;gap:6px;color:#925615}
+    & .discovery-need svg {margin-top:2px}
+    & button {
+      width:100%;display:flex;align-items:center;gap:8px;text-align:left;padding:0;
+      color:var(--lab-accent);font-weight:600;min-height:28px;
+      & span {margin-right:auto}
+      &:hover span {text-decoration:underline}
+    }
+  }
+  & .discovery-bridge {padding:12px;border-radius:7px;background:var(--lab-paper)}
+  & .discovery-actions {display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 6px}
+  & :is(.discovery-actions button,.discovery-count button,.discovery-empty button,.discovery-back) {
+    display:inline-flex;justify-content:center;align-items:center;gap:6px;background:white;
+    border:1px solid var(--lab-line);border-radius:7px;font-weight:550;
+    &:enabled:hover {color:var(--lab-accent);background:var(--lab-wash)}
+  }
+  & .discovery-actions button, & .discovery-empty button, & .discovery-back {padding:8px 11px;font-size:12px}
+  & .discovery-empty {padding:32px 20px;text-align:center;color:var(--lab-muted)}
+  & button.discovery-back {display:none}
+}
+@container discovery (max-width:680px) {
+  .discovery .discovery-browser {flex:1;border:0}
+  .discovery button.discovery-back {display:inline-flex; margin-bottom:18px}
+  .discovery[data-detail=false] .discovery-preview, .discovery[data-detail=true] .discovery-browser {display:none}
+  .discovery .discovery-filters {padding:10px;gap:7px}
+  .discovery .discovery-tabs button {padding-inline:2px}
+}
+@media(pointer:coarse) {
+  .discovery :is(.discovery-search, select, button, .discovery-tools button) {min-height:44px}
+  .discovery .discovery-search input {font-size:16px}
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "noPropertyAccessFromIndexSignature": false,
+    "allowImportingTsExtensions": true,
+    "types": ["@webgpu/types", "node", "vite/client"]
+  },
+  "include": ["src", "vite.config.ts", "../../../website/src/env.d.ts"]
+}

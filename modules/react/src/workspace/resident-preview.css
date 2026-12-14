@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.lab-resident {
+  margin-block:12px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr);
+  overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+  & .gis-viewport {height:clamp(230px,36dvh,400px);border-radius:8px;border:1px solid var(--lab-line)}
+  & .gis-viewport .gis-toolbar {display:none}
+  & .lab-resident-scale {flex:1;height:8px;border-radius:5px}
+  & .lab-row {justify-content:space-between}
+  & small {color:var(--lab-muted)}
+  & table {border-collapse:collapse;table-layout:fixed}
+  & th,& td {text-align:right;padding:4px 8px;border-bottom:1px solid var(--lab-line)}
+  & [data-selected=true] {background:var(--lab-wash)}
+}

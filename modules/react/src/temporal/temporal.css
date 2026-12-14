@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.luma-time-brush {
+  min-width: 0;
+  color: #25334a;
+  background: white;
+  font: 12px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+
+  & .ltb-heading,
+  & .ltb-controls,
+  & label,
+  & button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  & .ltb-heading {
+    justify-content: space-between;
+    margin-bottom: 4px;
+    border-bottom: 1px solid #e2e6ec;
+  }
+
+  & strong {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  & .ltb-heading span {
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  & button {
+    min-height: 30px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #3455dc;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  & .ltb-controls {
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+
+  & .ltb-controls button {
+    justify-content: center;
+    width: 76px;
+    border-radius: 5px;
+    background: #3455dc;
+    color: white;
+  }
+
+  & button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  & label {
+    flex: 1 1 180px;
+    white-space: nowrap;
+  }
+
+  & input {
+    flex: 1;
+    min-width: 48px;
+    height: 28px;
+    margin: 0;
+    accent-color: #3455dc;
+  }
+}

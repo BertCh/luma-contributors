@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-shell .gis-right.atlas-chat-panel {width:clamp(340px,28vw,425px);overflow:hidden}
+.gis-shell .atlas-chat {
+  --chat-accent:#4c46ce;--chat-rule:#dde2ec;
+  height:100%;width:100%;min-height:0;min-width:0;display:flex;flex-direction:column;
+  color:#182039;font:13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;container:chat / inline-size;
+  &>header,&>footer,&>.chat-context,&>.chat-log {padding:14px 18px;width:100%;max-width:760px;margin:0 auto}
+  & header,.chat-key,.chat-compose {display:flex;gap:8px;align-items:center}
+  & header h2 {margin:0 auto 0 0;font-size:17px;letter-spacing:-.5px}
+  & header {border-bottom:1px solid var(--chat-rule);flex-wrap:wrap}
+  & .chat-context {background:#f5f6fc;font-size:12px;padding-block:10px}
+  & small {display:block;color:#5f6b84;font-size:11.5px;line-height:1.5}
+  & button {display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px;font:550 12px/1.4 system-ui,sans-serif;background:white;border:1px solid var(--chat-rule);color:var(--chat-accent);border-radius:7px}
+  & button:enabled:hover {background:#eeefff;border-color:#b6bbee}
+  & .chat-log {flex:1;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+  & .chat-start h3 {margin:8px 0;font-size:17px}
+  & .chat-start p {color:#5f6b84;margin:6px 0 12px}
+  & .chat-start button {display:flex;justify-content:start;text-align:left;margin:6px 0;padding:9px 12px}
+  & article {margin:0 0 24px}
+  & article>small {text-align:right}
+  & p {margin:10px 0;white-space:pre-wrap}
+  & .chat-user {margin:4px 0 14px auto;padding:10px 13px;max-width:90%;width:fit-content;border-radius:13px 13px 3px 13px;background:#ecebff;color:#34308c}
+  & .chat-tool {border-left:3px solid var(--chat-accent);padding:7px 12px;background:#f7f8fb}
+  & .chat-tool small {margin:4px 0 8px}
+  & .chat-tool details {margin:8px 0}
+  & .chat-tool dl {margin:6px 0}
+  & .chat-tool dl div {display:flex;gap:8px;justify-content:space-between;padding:3px 0}
+  & .chat-tool dd {margin:0;text-align:right;font-weight:600}
+  & [role=alert] {color:#9c2a32}
+  & footer {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;max-height:56%;overflow:auto;border-top:1px solid var(--chat-rule)}
+  & footer select {justify-self:start;max-width:100%;background:white;color:var(--chat-accent);border:1px solid var(--chat-rule);border-radius:6px;padding:5px;font:550 12px system-ui,sans-serif}
+  & .chat-settings[open] {display:grid;gap:8px}
+  & details[open] {max-height:140px;overflow:auto;font-size:12px}
+  & summary {color:var(--chat-accent);cursor:pointer;font-size:12px}
+  & pre {white-space:pre-wrap;overflow-wrap:anywhere}
+  & input,& textarea {display:block;min-width:0;flex:1;background:white;color:inherit;border:1px solid #ccd3e1;border-radius:8px;font:inherit;padding:8px 10px}
+  & textarea {padding:0;border:0;resize:none}
+  & .chat-compose {border:1px solid #bfc6dc;padding:10px;border-radius:10px;align-items:end}
+  & .chat-compose:focus-within {border-color:var(--chat-accent)}
+  & .chat-compose textarea:focus-visible {outline:none}
+  & button.chat-send {background:var(--chat-accent);color:white;border:0}
+  & button.chat-send:enabled:hover {background:#3733b7}
+}
+@container gis (min-width:716px) and (max-width:1340px) {
+  .gis-shell .gis-bar[role=group]>.atlas-chat-button span {display:none}
+}
+@container chat (max-width:460px) {
+  .gis-shell .atlas-chat>header {padding:9px 12px;gap:4px}
+  .gis-shell .atlas-chat>header h2 {font-size:15px}
+  .gis-shell .atlas-chat>header button {font-size:11px;padding:6px}
+}
+.gis-shell .atlas-chat {
+  & .chat-context select {display:block;width:100%;padding:5px 8px;margin-bottom:4px;border:1px solid var(--chat-rule);border-radius:6px;background:white;color:inherit;font:600 13px system-ui}
+  & .chat-access {display:flex;align-items:center;gap:6px;font-size:12px}
+  & .chat-access input {flex:none;margin:0;accent-color:var(--chat-accent)}
+}
+
+@container gis (max-width:715px) {
+  .gis-shell .atlas-chat {
+    &>footer {padding:8px 12px;gap:5px;max-height:48%}
+    &>.chat-context {padding:6px 12px}
+    &>.chat-context small {display:none}
+    & .chat-key input {padding:5px}
+    & .chat-compose {padding:6px}
+    & .chat-compose textarea {max-height:52px}
+    & footer small {font-size:10px;line-height:1.2}
+  }
+}

@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-profile {
+  --layer-bar: #9eb2cb;
+  --selection-bar: var(--primary);
+  container: profile / inline-size;
+  color: #172238;
+  font: 13px/1.45 system-ui,sans-serif;
+  font-variant-numeric: tabular-nums;
+  max-height: 85dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+
+  & header, & .gp-title, & .gp-legend, & .gp-quality, & .gp-foot, & .gp-pages, & .gp-values, & .gp-axis {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  & header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--edge);
+    gap: 18px;
+  }
+  & header > div:first-child {flex: 1; min-width: 0}
+  & header small {display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+  & .gp-count {color: #52647c; font-size: 12px; max-width: 45%; text-align: right}
+  & .gp-count strong {color: var(--primary); font-size: 15px}
+  & .gp-main {display: grid; grid-template-columns: 26% minmax(0,1fr); min-height: min(565px,65dvh)}
+  & .gp-main > p {padding: 15px}
+  & .gp-fields {
+    display: flex;
+    flex-direction: column;
+    padding: 15px 10px;
+    gap: 12px;
+    border-right: 1px solid var(--edge);
+    background: #f7f9fc;
+    max-height: calc(85dvh - 74px);
+    position: sticky;
+    top: 0;
+  }
+  & .gp-fields .gis-search {background: white; padding: 5px 10px; flex: none}
+  & .gp-fields [role=group] {overflow: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 2px}
+  & .gp-fields button, & .gp-quality > button, & .gp-bins button, & .gp-value {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    overflow-wrap: anywhere;
+    padding: 0;
+  }
+  & .gp-fields button {display: grid; padding: 8px 10px; border-radius: 6px; font-weight: 550}
+  & .gp-fields small {font-size: 11px; font-weight: 400}
+  & .gp-fields button:hover, & .gp-value:hover:enabled, & .gp-quality > button:hover:enabled {background: #edf1ff}
+  & .gp-fields [aria-pressed=true] {box-shadow: inset 3px 0 var(--primary); background: #e7edff; color: var(--primary)}
+  & .gp-detail {padding: 18px 24px}
+  & .gp-title {justify-content: space-between; min-height: 34px}
+  & .gp-title h3 {margin: 0; font-size: 18px}
+  & .gp-title small {flex: none; color: var(--primary)}
+  & .gp-quality {flex-wrap: wrap; gap: 8px; margin: 10px 0}
+  & .gp-quality > button {display: grid; border-radius: 6px; padding: 5px 8px}
+  & .gp-quality > button:first-child {padding-left: 0}
+  & .gp-quality > button:disabled, & .gp-value:disabled {opacity: 1; color: var(--muted)}
+  & .gp-quality > button:enabled b {color: var(--primary); text-decoration: underline; text-underline-offset: 3px}
+  & .gp-quality .gis-switch {margin: 0 0 0 auto}
+  & .gp-legend {font-size: 12px; padding: 12px 0; flex-wrap: wrap; gap: 6px 12px}
+  & .gp-legend strong {margin-right: auto}
+  & .gp-legend span {display: inline-flex; gap: 5px; align-items: center}
+  & .gp-legend span::before {content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--layer-bar)}
+  & .gp-legend span:last-child::before {background: var(--selection-bar)}
+  & .gp-bins {
+    display: flex;
+    height: 116px;
+    border-bottom: 1px solid #bdd0e4;
+    background: repeating-linear-gradient(0deg, transparent 0 28px, #ebeff5 28px 29px);
+  }
+  & .gp-bins button {
+    flex: 1; display: flex; gap: 1px; padding: 0 0.6%; align-items: flex-end; justify-content: center;
+    border-radius: 4px 4px 0 0;
+  }
+  & .gp-bins button:hover, & .gp-bins button:focus-visible {background: #edf1ff}
+  & .gp-bins [aria-disabled=true] {cursor: default}
+  & .gp-bins button span {flex: 1; max-width: 64px; background: var(--layer-bar); border-radius: 3px 3px 0 0}
+  & .gp-bins button:only-child {justify-content: start}
+  & .gp-bins button span:last-child {background: var(--selection-bar)}
+  & .gp-axis {justify-content: space-between; margin-top: 5px; font-size: 11px; color: #536780}
+  & .gp-axis span + span {text-align: right}
+  & .gp-help {font-size: 12px; color: #536780; margin: 8px 0 12px}
+  & table {width: 100%; table-layout: fixed; border-collapse: collapse; text-align: right; font-size: 12px}
+  & :is(th, td) {padding: 6px 7px; border-bottom: 1px solid #e8edf3}
+  & :is(th, td):first-child {text-align: left}
+  & th {font-weight: 550; color: #516178}
+  & thead {background: #f4f6fa}
+  & :is(th,td):nth-child(3) {font-weight: 600; color: var(--primary)}
+  & .gp-foot {margin-top: 9px; flex-wrap: wrap; gap: 4px 10px}
+  & .gp-foot button {padding-left: 0}
+  & .gp-values {justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--edge); padding-top: 14px}
+  & .gp-values .gis-search {max-width: 100%}
+  & .gp-value {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.1fr) 50px 50px minmax(42px,auto);
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+    font-size: 12px;
+    padding: 10px 5px;
+    border-bottom: 1px solid #e8edf3;
+    text-align: right;
+  }
+  & .gp-value > span:first-child {text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis}
+  & .gp-value > span:nth-child(4) {color: var(--primary)}
+  & .gp-value.gp-head {font-weight: 550; color: #516178; background: #f4f6fa; padding-block: 6px}
+  & .gp-value.gp-head > span:first-child {grid-column: span 2}
+  & .gp-track {display: grid; gap: 3px; grid-template-columns: 100%}
+  & .gp-track span {background: var(--layer-bar); height: 5px; border-radius: 0 3px 3px 0}
+  & .gp-track span + span {background: var(--selection-bar)}
+  & .gp-pages {justify-content: end; margin-top: 8px; font-size: 12px}
+}
+@container profile (max-width: 680px) {
+  .gis-profile {
+    & header {padding: 10px 12px; gap: 8px}
+    & .gp-main {display: block; min-height: 0}
+    & .gp-fields {position: static; padding: 10px 12px; gap: 7px; border: 0; border-bottom: 1px solid var(--edge); max-height: none}
+    & .gp-fields [role=group] {flex-direction: row}
+    & .gp-fields button {min-width: max-content; padding: 5px 9px}
+    & .gp-fields button span {max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+    & .gp-detail {padding: 12px}
+    & .gp-title h3 {font-size: 16px}
+    & .gp-quality {gap: 3px}
+    & .gp-quality .gis-switch {margin: 4px 0; width: 100%}
+    & .gp-value {gap: 4px; grid-template-columns: minmax(0,1.5fr) minmax(0,1fr) 42px 42px minmax(24px,auto); font-size: 11px}
+    & table {font-size: 11px}
+    & :is(th,td) {padding: 6px 2px}
+  }
+}

@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.terrain-sun, .terrain-profile {
+  color:#293449;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.terrain-sun {display:grid;grid-template-columns:min(40%,116px) 1fr;align-items:center;gap:16px}
+.terrain-sun svg {width:100%;cursor:crosshair;touch-action:none;user-select:none}
+.terrain-sun text {font-size:12px;fill:#52607a;font-weight:600;text-anchor:middle}
+.terrain-sun[aria-disabled=true] {opacity:.65}
+.terrain-sun[aria-disabled=true] svg {pointer-events:none}
+.terrain-sun > div {min-width:0}
+.terrain-sun > div > div {display:grid;grid-template-columns:1fr auto;align-items:center}
+.terrain-sun > div > div + div {margin-top:8px}
+.terrain-sun input[type=range] {grid-column:1/-1;width:100%;min-width:0;height:26px;margin:0;accent-color:#3455dc}
+.terrain-sun output, .terrain-profile output {color:#3455dc;font-weight:600}
+.terrain-profile > div:not(.terrain-profile-plot) {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.terrain-profile > div:last-child {color:#606e83;font-size:12px}
+.terrain-profile-plot {
+  position:relative;
+  margin:7px 0;
+  height:82px;
+  border-block:1px solid #e2e6ec;
+  background:linear-gradient(#f5f8ff,#fff);
+  cursor:crosshair;
+  touch-action:pan-y;
+}
+.terrain-profile-plot svg {display:block;width:100%;height:100%;overflow:visible}
+.terrain-profile-plot > div {position:absolute;inset-block:0;border-left:1px dashed #172238}
+.terrain-profile-plot span {position:absolute;transform:translate(-50%,-50%);width:4px;height:4px;background:#3455dc;border-radius:50%}
+.terrain-profile-plot span[data-selected=true] {z-index:1;width:11px;height:11px;background:#ffbe44;border:2px solid #172238}

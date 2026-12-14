@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.luma-input-draft {
+  color:#273650;font:13px/1.5 system-ui,sans-serif;container:draft / inline-size;
+  & p {margin:12px 0;color:#5e6d84}
+  & .draft-actions {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 4px}
+  & .draft-field {display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,40%);align-items:center;gap:5px 14px;border-top:1px solid #e2e6ec;padding:12px 0;overflow-wrap:anywhere}
+  & label {font-weight:550}
+  & label span, & a {color:#3455dc}
+  & code {display:block;font-size:11px;color:#5c6f89}
+  & input, & select {box-sizing:border-box;width:100%;padding:8px 10px;min-width:0;border:1px solid #d6dce6;border-radius:6px;color:inherit;background:white;font:inherit}
+  & input {cursor:text}
+  & small {grid-column:1/-1;font-size:12px;color:#5e6d84}
+  & details {padding:10px 0;border-top:1px solid #e2e6ec}
+  & summary {cursor:pointer;font-weight:550}
+  & pre {padding:12px;background:#f6f8fc;overflow:auto}
+  & a {display:inline-block;margin-top:10px;font-weight:550}
+}
+@container draft (max-width:360px) {
+  .luma-input-draft .draft-field {grid-template-columns:minmax(0,1fr);gap:7px}
+  .luma-input-draft .draft-actions {flex-wrap:wrap}
+  .luma-input-draft :is(input,select) {font-size:16px}
+}

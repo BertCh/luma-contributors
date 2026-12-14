@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-viewport {
+  position:relative;min-height:0;min-width:0;overflow:hidden;isolation:isolate;user-select:none;
+  font:12px/1.45 system-ui,sans-serif;color:#172238;container:gis-map / inline-size;
+  &>canvas, & .gis-guide {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+  &>canvas[aria-hidden], & .gis-guide {pointer-events:none}
+  &>canvas:focus-visible {outline:3px solid #3455dc;outline-offset:-3px}
+  & .gis-sr-only {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+  & .gis-crosshair {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:20px;height:20px;filter:drop-shadow(0 0 1px white) drop-shadow(0 0 1px white)}
+  & .gis-crosshair::before,& .gis-crosshair::after {content:'';position:absolute;inset:9px 0;background:#172238}
+  & .gis-crosshair::after {inset:0 9px}
+  &[data-tool=pan]>canvas {cursor:grab}
+  &[data-tool=pan]>canvas:active {cursor:grabbing}
+  & .gis-float {position:absolute;background:#fffffff7;border:1px solid #2339621f;border-radius:9px;box-shadow:0 2px 6px #172d4912,0 5px 20px #172d490b;display:flex;align-items:center;padding:4px}
+  & .gis-float button {display:grid;place-items:center;padding:0;min-width:32px;height:32px;color:#344662;border-radius:6px;border:0;background:transparent;cursor:pointer}
+  & .gis-float button:hover, & .gis-float button[aria-pressed=true] {background:#e8edff;color:#3455dc}
+  & .gis-float :is(button,select):focus-visible {outline:2px solid #3455dc;outline-offset:1px}
+  & .gis-float button:disabled {opacity:.5;cursor:default}
+  & .gis-toolbar {top:16px;left:50%;transform:translateX(-50%);gap:2px;z-index:2}
+  & .gis-toolbar button:nth-child(4),& .gis-toolbar button:nth-child(7) {margin-left:7px;position:relative}
+  & .gis-toolbar button:nth-child(4)::before,& .gis-toolbar button:nth-child(7)::before {position:absolute;left:-5px;content:"";height:20px;width:1px;background:#dde2ec}
+  & .gis-guidebar {top:68px;left:50%;transform:translateX(-50%);white-space:nowrap;gap:7px;padding-left:10px;z-index:2}
+  & .gis-guidebar button {font-size:12px;padding:0 5px}
+  & .gis-guidebar select {font:inherit;padding:4px;background:white;border:1px solid #bcc5d3;border-radius:5px;color:inherit}
+  & .gis-tooltip {padding:6px 10px;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;max-width:178px;font-weight:550}
+  & .gis-mapfoot {position:absolute;display:flex;align-items:center;justify-content:space-between;bottom:0;left:0;right:0;padding:5px 12px;color:#485872;background:#ffffffea;gap:8px;font-size:10px;font-variant-numeric:tabular-nums;pointer-events:none}
+  & .gis-mapfoot span:first-child {flex:none;box-sizing:border-box;line-height:1.05;text-align:center;border:solid #475568;border-width:0 1px 2px;padding-bottom:1px;white-space:nowrap}
+  & .gis-swipe {position:absolute;height:100%;top:0;width:2px;background:white;box-shadow:0 0 4px #11223a88;pointer-events:none}
+  & .gis-swipe input[type=range] {position:absolute;pointer-events:none;appearance:none;background:transparent;margin:0;top:50%;height:0;border:0;padding:0}
+  & .gis-swipe input::-webkit-slider-thumb {pointer-events:auto;appearance:none;width:34px;height:34px;cursor:ew-resize;border-radius:50%;background:linear-gradient(90deg,white 39%,#3455dc 39% 45%,white 45% 55%,#3455dc 55% 61%,white 61%);box-shadow:0 2px 8px #15265840}
+  & .gis-swipe input::-moz-range-thumb {pointer-events:auto;width:32px;height:32px;cursor:ew-resize;border-radius:50%;background:white}
+  & .gis-swipe input:focus-visible::-webkit-slider-thumb {outline:3px solid #3455dc}
+  & .gis-zoom {right:15px;top:16px;flex-direction:column;z-index:2;max-height:calc(100% - 50px);overflow:auto;scrollbar-width:thin}
+  & .gis-zoom button {flex:none}
+  & .gis-zoom button:last-child {margin-top:4px;position:relative}
+  & .gis-zoom button:last-child::before {position:absolute;content:"";top:-3px;left:5px;right:5px;height:1px;background:#dde2ec}
+  & .gis-zoom button[aria-expanded=true] {background:#e8edff;color:#3455dc}
+  & .gis-navigation {
+    z-index:3;top:16px;right:65px;display:block;width:min(316px,calc(100% - 75px));
+    max-height:calc(100% - 52px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+    background:white;box-sizing:border-box;padding:10px 14px 14px;box-shadow:0 5px 24px #172d4926;
+    font-variant-numeric:tabular-nums;color-scheme:light;
+    & * {box-sizing:border-box}
+    & button, & input {font:inherit}
+    & button {font-weight:550}
+    & label, & strong {display:block;font-weight:630}
+    & strong {font-size:15px;letter-spacing:-.02em;margin-right:auto}
+    & small {font-size:11px;color:#53657f}
+    & .gis-navigation-row {display:flex;align-items:center;gap:4px}
+    & .gis-navigation-center {
+      display:flex;align-items:center;gap:10px;background:#f0f4fa;border-radius:7px;
+      color:#445673;margin:6px 0 10px;padding:7px;
+      & b {font-size:11.5px;font-weight:600;color:#172238;user-select:all}
+      & button {color:#2647ca;padding:0 7px;margin-left:-7px}
+    }
+    & .gis-overview {
+      position:relative;width:76px;height:76px;flex:none;overflow:hidden;border-radius:5px;
+      & canvas, & svg {position:absolute;inset:0;width:100%;height:100%}
+    }
+    & form {margin-top:12px}
+    & form + div[role=status]:empty {display:none}
+    & div[role=status] {margin-top:8px;color:#334ebc;overflow-wrap:anywhere}
+    & form:last-of-type {padding-top:12px;border-top:1px solid #dfe5ef}
+    & input {
+      flex:1;min-width:0;background:white;color:#172238;user-select:text;padding:7px;
+      margin:4px 0;border-radius:6px;border:1px solid #bcc5d3;
+      &:focus-visible {outline:2px solid #3455dc;outline-offset:-1px}
+    }
+    & form button {background:#3455dc;color:white;min-width:50px}
+    & form button:hover:enabled {background:#2243bf;color:white}
+    & .gis-bookmark {margin-top:6px}
+    & .gis-bookmark button:first-child {
+      flex:1;display:flex;align-items:center;gap:8px;padding:0 8px;min-width:0;
+      & span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;flex:1}
+      &[aria-current=true] {color:#2647ca;background:#edf1ff}
+    }
+  }
+}
+
+@container gis-map (max-width:465px) {
+  .gis-viewport .gis-zoom {top:75px;right:10px;max-height:calc(100% - 110px)}
+  .gis-viewport .gis-mapfoot span:nth-child(2) {display:none}
+  .gis-viewport .gis-guidebar {top:66px;left:9px;transform:none}
+  .gis-viewport:not([data-tool=pan]) .gis-zoom {top:116px;max-height:calc(100% - 151px)}
+  .gis-viewport .gis-navigation {right:10px;top:10px;width:min(316px,calc(100% - 20px));max-height:calc(100% - 20px)}
+  .gis-viewport .gis-toolbar {top:10px;gap:0;max-width:calc(100% - 16px);overflow:auto;scrollbar-width:thin}
+}
+@container gis-map (max-width:340px) {
+  .gis-viewport .gis-guidebar {max-width:calc(100% - 32px);white-space:normal;gap:3px}
+  .gis-viewport .gis-navigation .gis-overview {display:none}
+}

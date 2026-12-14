@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.luma-workbench .catalog-notebook {
+  width:min(820px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 32px);
+  border:1px solid var(--wb-line);border-radius:14px;padding:0;background:white;
+  color:var(--wb-ink);font:13px/1.5 system-ui,sans-serif;box-shadow:0 20px 100px #1026473d;
+  overflow-wrap:anywhere;overscroll-behavior:contain;
+  &::backdrop {background:#14213d66;backdrop-filter:blur(3px)}
+  & header, & .notebook-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  & header {justify-content:space-between;padding:16px 20px 12px}
+  &>.notebook-actions {padding:0 20px 14px}
+  & footer {border-top:1px solid var(--wb-line);padding:12px 20px;font-size:12px;color:var(--wb-muted)}
+  & :is(button,input,select,textarea) {
+    font:inherit;color:inherit;background:white;border:1px solid #d6dce6;
+    border-radius:7px;min-width:0;padding:7px 10px;
+  }
+  & :is(button,select) {cursor:pointer}
+  & textarea {resize:vertical}
+  & button {font-weight:550;font-size:12px}
+  & button.notebook-recall {color:white;background:var(--wb-blue);border-color:var(--wb-blue)}
+  & button.notebook-recall:hover:enabled {background:#213aaa;color:white}
+  & [role=alert] {padding:8px 20px;background:#fff2ee;color:#a53424}
+  & .notebook-empty {padding:24px 20px;background:#f5f8fd;border-top:1px solid var(--wb-line)}
+  & .notebook-empty p {margin-top:6px}
+  & .notebook-body {display:grid;grid-template-columns:minmax(185px,32%) minmax(0,1fr);border-top:1px solid var(--wb-line)}
+  & .notebook-list, & .notebook-details {max-height:60dvh;overflow:auto}
+  & .notebook-list {padding:10px;background:#f6f8fc;border-right:1px solid var(--wb-line)}
+  & .notebook-list button {width:100%;text-align:left;display:grid;gap:3px;padding:12px;background:transparent;border-color:transparent;white-space:normal}
+  & .notebook-list button:hover:enabled {background:white}
+  & .notebook-list button[aria-pressed=true] {color:var(--wb-blue);background:white;border-color:#93a5ee;box-shadow:0 1px 3px #25449319}
+  & .notebook-list strong {font-size:14px;font-weight:620}
+  & .notebook-list small {font-weight:420}
+  & .notebook-details {padding:20px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+  & .notebook-details h3 {font-size:17px;margin-bottom:-8px}
+  & label {display:grid;gap:5px;font-weight:570}
+  & label :is(input,select,textarea) {width:100%;font-weight:400}
+  & .notebook-readout {display:grid;gap:4px;background:#f1f5ff;padding:10px 12px;border-radius:7px}
+  & .notebook-readout b {font-size:11px;color:#3455dc}
+}
+.luma-workbench .catalog-filters .catalog-notebook-button {
+  display:flex;align-items:center;gap:7px;justify-content:flex-start;color:var(--wb-blue);
+  background:#f2f5ff;border-color:#e0e7ff;
+  & span {margin-left:auto;font-weight:600}
+}
+@media(max-width:600px) {
+  .luma-workbench .catalog-notebook {
+    & .notebook-body {display:block}
+    & .notebook-list {display:flex;gap:7px;border-right:0}
+    & .notebook-list button {flex:0 0 175px;max-height:135px;overflow:auto;padding:8px}
+    & .notebook-details {max-height:none;padding:16px}
+    & label :is(input,select,textarea) {font-size:16px}
+  }
+}

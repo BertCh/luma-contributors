@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-shell {
+  --primary:#4c46ce;--edge:#e2e6ef;
+  & .luma-map-layers,& .luma-map-style {--primary:#4c46ce}
+  & .gis-bar[role=group] {background:#171a38;color:#fff;padding:0 16px;gap:5px;height:60px;border:0}
+  & .gis-bar .brand {border-color:#ffffff30;padding-right:18px;margin-right:7px}
+  & .gis-bar .brand span {font-size:19px;letter-spacing:-.7px;color:#b9bcff;font-weight:450}
+  & .gis-bar[role=group]>button {color:#e2e5ff;background:transparent;padding:9px;gap:7px;font-weight:500;border-radius:7px}
+  & .gis-bar[role=group]>button:is([aria-pressed=true],[aria-expanded=true],:hover:enabled) {color:#fff;background:#ffffff21}
+  & .gis-bar[role=group]>button.atlas-tools {background:#6861e8;color:white;padding-inline:13px;font-weight:650}
+  & .gis-bar[role=group]>button.atlas-tools:hover {background:#7972eb}
+  & .gis-bar[role=group]>button.gis-primary {background:#ffffff0c;border:1px solid #ffffff49;font-weight:600;color:#fff;padding:8px 10px}
+  & .gis-bar[role=group]>button.gis-quick {background:#ffffff0e;border:1px solid #ffffff28;color:#ced3ea}
+  & .gis-bar[role=group]>button.gis-quick kbd {background:#ffffff10;border:0}
+  & .gis-bar[role=group] .gis-menu {color:#172238}
+  & .gis-bar[role=group]>button:focus-visible {outline-color:#90f4e6}
+  & .gis-bar[role=group]>.atlas-api {padding-inline:7px}
+  & .gis-bar[role=group]>.atlas-api+button.atlas-api span {display:none}
+  & .gis-bar[role=group]>.gis-spacer {display:none}
+  & .gis-left .luma-map-layers li[data-active=true] {border-color:#665de5;background:#f0efff;border-radius:4px 9px 9px 4px}
+  & .gis-left .luma-map-style :is(select,input) {border-radius:6px}
+  & .gis-panel>.gis-block {padding:18px}
+  & .gis-panel>.atlas-suggest {padding:15px 18px}
+  & .atlas-suggest h3 {margin:0;font-size:13px;letter-spacing:-.15px}
+  & .atlas-suggest>.gis-line:first-child {margin-bottom:5px}
+  & .atlas-suggest>button {display:flex;align-items:center;width:100%;padding:8px 3px;gap:10px;font:500 12px/1.35 system-ui,sans-serif;background:none;color:#303855;border:none;text-align:left;border-radius:7px}
+  & .atlas-suggest>button:hover {background:#f3f3ff;color:var(--primary)}
+  & .atlas-suggest>button svg:first-child {color:#5851ce}
+  & .atlas-suggest>button svg:last-child {margin-left:auto;color:#7784a1}
+  & .gis-dock {background:#fbfbfe}
+  & .gis-panel .gis-switch {background:#f0f1f7}
+}
+@container gis (max-width:1350px){
+  .gis-shell .gis-bar[role=group]>.atlas-api span {display:none}
+}
+@container gis (max-width:1240px){
+  .gis-shell .gis-bar[role=group] .gis-quick {background:none;border:0}
+}
+@container gis (max-width:1140px){
+  .gis-shell .gis-bar[role=group]>button:not(.atlas-tools) span {display:none}
+}
+@container gis (max-width:865px){
+  .gis-shell .gis-bar[role=group] {gap:2px;padding-inline:7px;height:53px}
+  .gis-shell .gis-bar[role=group]>button {padding:7px}
+  .gis-shell .gis-bar[role=group] .brand {margin-right:0;padding-right:6px}
+  .gis-shell .gis-bar[role=group]>.atlas-tools span {display:none}
+}
+@container gis (max-width:715px){
+  .gis-shell .gis-bar[role=group] {gap:4px;padding-inline:6px;height:54px}
+  .gis-shell .gis-bar[role=group]>.brand {display:none}
+  .gis-shell .gis-bar[role=group]>button {min-width:40px;min-height:40px}
+  .gis-shell .gis-bar[role=group]>button.atlas-tools {padding:8px 10px;gap:5px}
+  .gis-shell .gis-bar[role=group]>button.atlas-tools span {display:inline}
+  .gis-shell .gis-bar[role=group]>button.gis-primary {padding:8px;gap:4px}
+  .gis-shell .gis-bar[role=group]>.gis-spacer {display:block}
+  .gis-shell .gis-bar .atlas-more {width:232px}
+  .gis-shell .gis-bar .atlas-more button {display:flex;gap:12px;min-height:42px;align-items:center;justify-content:flex-start;margin:0;width:auto;padding:8px 14px;font-size:13px}
+  .gis-shell .gis-bar .atlas-more button span {display:inline}
+  .gis-shell .gis-bar .atlas-more kbd {display:none}
+  .gis-shell .gis-bar .atlas-more .gis-spacer {height:1px;background:var(--edge);width:100%;margin:2px 0}
+}
+@container gis (max-width:383px){
+  .gis-shell .gis-bar[role=group] {gap:1px;padding-inline:4px}
+  .gis-shell .gis-bar[role=group]>button.gis-primary svg {display:none}
+  .gis-shell .gis-bar[role=group]>button.atlas-tools {padding-inline:6px}
+}
+@container gis (max-width:335px){
+  .gis-shell .gis-bar[role=group]>button.atlas-tools svg {display:none}
+}

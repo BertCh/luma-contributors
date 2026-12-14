@@ -1,0 +1,141 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-shell .gis-lab {
+  --lab-ink:#182039;--lab-muted:#606c85;--lab-line:#dde2ec;--lab-paper:#f6f7fb;--lab-wash:#efefff;--lab-accent:#4c46ce;
+  background:white;color:var(--lab-ink);width:clamp(370px,31vw,500px);min-height:0;
+  border-left:1px solid var(--lab-line);overflow:hidden;font:13px/1.45 system-ui,sans-serif;
+  flex:none;display:flex;flex-direction:column;color-scheme:light;container:lab / inline-size;
+  & :focus-visible {outline:2px solid var(--lab-accent);outline-offset:-2px}
+  & button,& select,& input {accent-color:var(--lab-accent)}
+  & .lab-header {display:flex;align-items:center;border-bottom:1px solid var(--lab-line);height:61px;flex:none;gap:26px;padding:0 17px 0 24px}
+  & .lab-title {display:flex;gap:9px;align-items:center;font-weight:700;font-size:18px;letter-spacing:-.55px}
+  & .lab-title svg {color:var(--lab-accent)}
+  & .lab-header nav {display:flex;min-width:0;height:100%;gap:6px;overflow-x:auto;scrollbar-width:none}
+  & .lab-header button,& .lab-directory button,& .lab-error button,& .lab-issue button,& .lab-source button {
+    display:flex;align-items:center;gap:7px;color:var(--lab-muted);border:0;background:none;font:550 13px/1.4 system-ui,sans-serif;padding:9px 12px;
+    &:hover:enabled {color:var(--lab-accent);background:var(--lab-paper)}
+  }
+  & .lab-header button {white-space:nowrap}
+  & .lab-header nav button[aria-pressed=true] {color:var(--lab-accent);box-shadow:inset 0 -3px var(--lab-accent)}
+  & .lab-header small {background:var(--lab-paper);padding:1px 6px;border-radius:4px}
+  & .lab-header .lab-dismiss {margin-left:auto;border-radius:7px;padding:8px}
+  & .lab-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  & .lab-tools {flex:1;display:flex;min-height:0}
+  & .lab-tools[hidden] {display:none}
+  & .lab-list {display:flex;min-width:0;width:48%;max-width:644px}
+  & .lab-directory {display:flex;width:100%;min-width:0}
+  & .lab-caption {display:block;font-size:11px;font-weight:650;letter-spacing:1px;color:var(--lab-muted);text-transform:uppercase}
+  & .lab-directory nav {width:40%;max-width:240px;flex:none;overflow:auto;padding:22px 10px;background:var(--lab-paper);border-right:1px solid var(--lab-line);scrollbar-width:thin}
+  & .lab-directory nav .lab-caption {margin:0 12px 12px}
+  & .lab-directory nav button {text-align:left;gap:10px;width:100%;font-weight:500;font-size:12.5px;border-radius:7px;margin-bottom:2px}
+  & .lab-directory nav button svg {flex:none}
+  & .lab-directory nav button small {margin-left:auto;font-size:11px}
+  & .lab-directory nav button:nth-child(3) {margin-bottom:16px}
+  & .lab-directory nav button:hover {background:white}
+  & .lab-directory nav button[aria-pressed=true] {background:#e6e6ff;color:#433ac0;font-weight:650}
+  & .lab-index {border-right:1px solid var(--lab-line);display:flex;min-width:0;flex:1;flex-direction:column}
+  & .lab-search {display:grid;gap:10px;padding:18px 17px 14px;border-bottom:1px solid var(--lab-line)}
+  & .lab-search .lab-help {color:var(--lab-muted);font-size:12px}
+  & .lab-search label {display:flex;align-items:center;color:var(--lab-muted);gap:6px;font-size:12px}
+  & .lab-search>label {border:1px solid #ced4e1;padding:9px 10px;border-radius:8px;gap:9px}
+  & .lab-search input[type=search] {padding:0;font:inherit;font-size:13px;flex:1;min-width:0;border:0;background:none;color:var(--lab-ink);outline:none}
+  & .lab-search>label:focus-within {border-color:var(--lab-accent)}
+  & .lab-row select {min-width:0;max-width:100%;padding:6px;border:1px solid var(--lab-line);background:white;font-size:12px;color:var(--lab-ink);border-radius:6px}
+  & .lab-search .lab-row {justify-content:space-between}
+  & .lab-items {overflow:auto;flex:1;padding:4px 10px;scrollbar-width:thin;overscroll-behavior:contain}
+  & .lab-items>.lab-caption {padding:10px 10px 7px}
+  & .lab-items button[data-tool] {display:grid;gap:4px;width:100%;text-align:left;font-weight:400;padding:12px;border-radius:8px;font-size:12.5px;overflow-wrap:anywhere}
+  & .lab-items strong {font-size:14px;font-weight:610;color:var(--lab-ink)}
+  & .lab-items small {display:block;font-size:11.5px;margin-top:2px;color:#946432}
+  & .lab-items small[data-available=true] {color:#147565}
+  & .lab-items button[aria-pressed=true] {background:var(--lab-wash)}
+  & .lab-items button[aria-pressed=true] strong {color:var(--lab-accent)}
+  & .lab-index .lab-more {border-top:1px solid var(--lab-line);color:var(--lab-accent);justify-content:space-between;padding:15px 20px}
+  & .lab-settings,& .lab-review {display:flex;flex-direction:column;min-width:0;flex:1}
+  & .lab-config {flex:1;overflow:auto;scrollbar-width:thin;padding:clamp(20px,2.3vw,36px);overscroll-behavior:contain}
+  & .lab-config>* {max-width:740px;margin-inline:auto}
+  & .lab-group {font-size:12.5px;color:var(--lab-accent);font-weight:600;margin-bottom:12px}
+  & .lab-group span {color:var(--lab-muted);font-size:11px;padding:3px 6px;border-radius:4px;background:var(--lab-paper)}
+  & .lab-group .lab-button {margin-left:auto;padding:7px}
+  & .lab-group .lab-button[aria-pressed=true] {color:var(--lab-accent);background:var(--lab-wash)}
+  & .lab-group [aria-pressed=true] svg {fill:currentColor}
+  & .lab-config h2, & .lab-history h2 {font-size:23px;line-height:1.25;letter-spacing:-.7px}
+  & .lab-config p,& .lab-history p {color:var(--lab-muted);margin-block:9px 19px;line-height:1.6}
+  & .lab-source {display:flex;align-items:center;gap:14px;background:var(--lab-paper);border-bottom:1px solid var(--lab-line);padding:10px 22px;flex:none}
+  & .lab-source label {display:flex;align-items:center;gap:9px;font-weight:600;font-size:12.5px;min-width:0}
+  & .lab-source label span,& .lab-source svg {flex:none}
+  & .lab-source svg {color:var(--lab-accent)}
+  & .lab-source select {width:clamp(215px,26vw,410px);min-width:0;background:white;border:1px solid #ccd3e1;padding:8px;border-radius:7px;font:inherit;color:inherit}
+  & .lab-source small {font-size:12px;white-space:nowrap;color:var(--lab-muted)}
+  & .lab-source button,& .lab-issue button {color:var(--lab-accent);padding:5px;white-space:nowrap}
+  & .lab-prepared {background:var(--lab-wash);color:#393491;border-radius:8px;padding:10px 14px;margin-bottom:16px;justify-content:space-between;font-size:12px;font-weight:550}
+  & .lab-prepared button {font-size:12px;padding:6px 9px}
+  & .lab-output {border-top:1px solid var(--lab-line);padding-top:16px;margin-top:22px;color:var(--lab-muted)}
+  & .lab-output b {display:block;color:var(--lab-ink);margin-bottom:4px}
+  & .lab-batch {margin-top:19px}
+  & .lab-batch label {display:flex;gap:7px;align-items:center;margin-bottom:8px}
+  & .lab-issue,& .lab-error {padding:13px 16px;display:flex;align-items:center;gap:9px;border-radius:8px;margin-top:16px;background:#fff5df;color:#815212}
+  & .lab-issue button {margin-left:auto;padding:0;flex:none;max-width:48%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  & .lab-issue span {min-width:0;overflow-wrap:anywhere}
+  & .lab-error {margin:0;border-radius:0;color:#892e3d;background:#ffeded}
+  & .lab-error button {margin-left:auto;padding:2px}
+  & .lab-settings footer {border-top:1px solid var(--lab-line);padding:15px 24px;justify-content:space-between}
+  & .lab-settings progress {display:block;width:100%;accent-color:var(--lab-accent)}
+  & .lab-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:9px 13px;background:white;color:var(--lab-ink);border:1px solid #d5d9e6;border-radius:7px;font:550 13px/1.3 system-ui,sans-serif}
+  & .lab-button:hover:enabled {color:var(--lab-accent);background:var(--lab-wash)}
+  & .lab-run {background:var(--lab-accent);color:white;border-color:transparent;padding:11px 22px}
+  & .lab-run:enabled:hover {background:#3733b7;color:white}
+  & .lab-review-bar {padding:12px 18px;border-bottom:1px solid var(--lab-line)}
+  & .lab-review-bar select {margin-left:auto;max-width:min(280px,100%)}
+  & .lab-empty {padding:32px 18px;text-align:center;color:var(--lab-muted);display:grid;gap:14px;place-items:center}
+  & .lab-history {overflow:auto;padding:26px;width:min(100%,940px);margin-inline:auto}
+  & .lab-history article {display:flex;justify-content:space-between;align-items:start;border-top:1px solid var(--lab-line);gap:14px;flex-wrap:wrap;padding:18px 0}
+  & .lab-history article strong {font-size:15px}
+  & .lab-history article p {margin:3px 0}
+  & .lab-history details {margin-top:8px}
+  & .lab-history dl {display:grid;grid-template-columns:auto auto;gap:6px 15px}
+  & .lab-history dd {margin:0;color:var(--lab-muted)}
+  & .lab-back,& .lab-category {display:none}
+}
+@container lab (max-width:1140px){
+ .gis-shell .gis-lab {
+  & .lab-source small span {display:none}
+  & .lab-category {display:block;flex:1 1 100%}
+  & .lab-directory nav {display:none}
+  & .lab-list {width:37%}
+ }
+}
+@container lab (max-width:800px){
+ .gis-shell .gis-lab {
+
+  & .lab-title {display:none}
+  & .lab-source {padding:8px 14px;flex-wrap:wrap;gap:5px 12px}
+  & .lab-source label {flex:1 1 100%}
+  & .lab-source select {flex:1}
+  & .lab-source button {padding:2px 0;margin-left:auto;font-size:12px}
+  & .lab-header {gap:3px;padding:0 6px;height:52px}
+  & .lab-header nav {gap:0}
+  & .lab-header nav button {font-size:12px;padding:6px 8px}
+  & .lab-header .lab-dismiss {flex:none}
+  & .lab-tools[data-detail=false] .lab-settings,& .lab-tools[data-detail=true] .lab-list {display:none}
+  & .lab-list {width:100%;max-width:none}
+  & .lab-back {display:flex;margin:0 0 12px}
+  & .lab-settings footer {padding:10px 12px}
+  & .lab-review-bar {padding:8px 10px;font-size:12px}
+  & .lab-review-bar .lab-button {padding:7px 9px;font-size:12px}
+  & .lab-review-bar select {margin-left:0}
+  & .lab-config {padding:14px 16px}
+ }
+}
+
+@container gis (max-width:1000px){
+  .gis-shell .gis-body:has(>.gis-lab) .gis-left {display:none}
+}
+@container gis (max-width:715px){
+  .gis-shell .gis-body:has(>.gis-lab,>.atlas-chat-panel) {flex-direction:column}
+  .gis-shell .gis-body .gis-lab,.gis-shell .gis-body .atlas-chat-panel {
+    position:relative;inset:auto;width:100%;max-width:none;height:65%;border:0;border-top:1px solid var(--edge);box-shadow:none
+  }
+  .gis-shell .gis-body:has(>.gis-lab,>.atlas-chat-panel) .gis-stage {min-height:0}
+}

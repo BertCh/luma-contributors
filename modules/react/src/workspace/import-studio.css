@@ -1,0 +1,153 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-import {
+  display: flex;
+  flex-direction: column;
+  max-height: 85dvh;
+  container: import-studio / inline-size;
+  font: 13px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #172238;
+  overflow-wrap: anywhere;
+
+  & > header, & > footer {
+    display: flex;
+    align-items: center;
+    padding: 16px 22px;
+    gap: 12px;
+    flex: none;
+  }
+  & > header {border-bottom: 1px solid var(--edge); align-items: start}
+  & > header > div, & > footer small {margin-right: auto}
+  & > header small {display: block; margin-top: 3px}
+  & > footer {border-top: 1px solid var(--edge)}
+  & .gis-import-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    gap: 14px;
+    padding: 18px 22px;
+  }
+  & .gis-import-queue {
+    display: flex;
+    gap: 6px;
+    overflow: auto;
+    padding-bottom: 3px;
+  }
+  & .gis-import-queue button {
+    display: grid;
+    font: inherit;
+    text-align: left;
+    border-radius: 8px;
+    padding: 6px 12px;
+    background: white;
+    border: 1px solid var(--edge);
+    color: #172238;
+    min-width: 108px;
+    max-width: 180px;
+    flex: none;
+  }
+  & .gis-import-queue button[aria-pressed=true] {
+    background: #edf1ff;
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+  & .gis-import-queue span {white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+  & .gis-import-fields {grid-template-columns: minmax(0, 1fr) minmax(110px, 30%)}
+  & .gis-import-fields label:only-child {grid-column: 1 / -1}
+  & .gis-import-coordinates {grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end}
+  & .gis-import-coordinates button {min-height: 34px}
+  & .gis-form label, & .gis-import-label {min-width: 0; font-size: 12px; font-weight: 550}
+  & .gis-import-warning {
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    color: #764500;
+    background: #fff5df;
+  }
+  & .gis-import-warning ul {margin: 0; padding-left: 16px}
+  & .gis-import-warning label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 9px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  & .gis-import-warning input {margin: 0; width: 16px; height: 16px}
+  & .gis-import-preview {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    align-items: center;
+    background: #f5f7fb;
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 10px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  & .gis-import-preview canvas {width: 100%; height: auto; display: block; border-radius: 5px}
+  & .gis-import-preview small {font-size: 10px}
+  & .gis-import-preview strong {color: #172238; font-size: 15px; font-weight: 650}
+  & .gis-import-preview dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+    margin: 9px 0 0;
+  }
+  & .gis-import-preview dd {margin: 0; color: #172238}
+  & .gis-import-table {overflow: auto; margin-top: 6px; border: 1px solid var(--edge); border-radius: 8px}
+  & table {border-collapse: collapse; width: 100%; text-align: left; font-size: 12px}
+  & :is(th,td) {padding: 6px 10px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 180px}
+  & th {font-weight: 550; background: #f5f7fb}
+  & th[data-mapped=true] {background: #edf1ff; color: var(--primary)}
+  & td {border-top: 1px solid var(--edge)}
+}
+
+@container import-studio (max-width: 490px) {
+  .gis-import > header, .gis-import > footer, .gis-import .gis-import-body {padding: 12px; gap: 9px}
+  .gis-import .gis-import-preview {grid-template-columns: minmax(0, 1fr); gap: 8px}
+  .gis-import .gis-import-preview canvas {max-width: 260px; margin: auto}
+  .gis-import .gis-import-coordinates {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px}
+  .gis-import .gis-import-coordinates button {grid-column: 1 / -1; justify-self: end}
+}
+
+.gis-import-progress, .gis-import-info {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f5f7fb;
+  font-size: 12px;
+}
+.gis-import-progress progress {
+  width: 100%;
+  accent-color: var(--primary);
+}
+.gis-import-info label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.gis-import-info input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.gis-import .gis-import-crs {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.gis-import-crs small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.gis-import-crs button {
+  min-height: 34px;
+}

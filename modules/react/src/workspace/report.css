@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+.gis-report {
+  display:flex;flex-direction:column;max-height:85dvh;overflow:hidden;container:report / inline-size;
+  & > .gis-line {padding:14px 18px;border-bottom:1px solid var(--edge)}
+  & .gis-report-body {display:grid;grid-template-columns:265px minmax(0,1fr);min-height:0}
+  & .gis-report-options {display:flex;flex-direction:column;gap:15px;padding:20px;overflow:auto;overflow-wrap:anywhere}
+  & .gis-report-options label {display:grid;gap:6px;font-weight:570}
+  & :is(input,textarea,select) {width:100%;min-width:0;background:white;color:inherit;border:1px solid #d5dce7;border-radius:6px;padding:8px;font:400 13px/1.45 system-ui,sans-serif}
+  & textarea {resize:vertical}
+  & details {font-size:12px}
+  & table {width:100%;border-collapse:collapse;margin:8px 0}
+  & caption {font-weight:600;text-align:left;padding:6px 0}
+  & :is(th,td) {padding:4px 0;border-top:1px solid var(--edge);font-weight:400;text-align:left}
+  & td {text-align:right;padding-left:8px}
+  & strong, & [role=alert] {font-size:12px;background:#fff5da;color:#764400;border-radius:6px;padding:8px}
+  & .gis-report-preview {display:flex;flex-direction:column;background:#edf1f7;min-height:0}
+  & .gis-report-preview .gis-line {padding:10px 16px}
+  & .gis-report-frame {overflow:auto;padding:5px 16px 16px;height:calc(85dvh - 110px)}
+  & .gis-report-sheet:not([hidden]) {display:block;width:auto;max-width:100%;max-height:100%;margin:auto;box-shadow:0 2px 12px #1e345022}
+  & [data-enlarged=true] .gis-report-sheet {max-height:none;max-width:none;width:960px}
+}
+@container report (max-width:695px) {
+  .gis-report .gis-report-body {display:flex;flex-direction:column;overflow:auto}
+  .gis-report .gis-report-options {flex:none;padding:15px;gap:10px}
+  .gis-report .gis-report-preview {order:-1;flex:none}
+  .gis-report .gis-report-frame {height:40dvh}
+}
