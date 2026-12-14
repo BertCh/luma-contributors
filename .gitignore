@@ -21,11 +21,5 @@ website/.output/
 # Website run reports
 website/.reports/
 
-# Kepler sample datasets downloaded at runtime (third-party licences; never commit)
-examples/deck/kepler-compute/scripts/kepler-demo-cache/
-
-# Workbench acceptance script screenshots
-examples/deck/kepler-compute/workflow-screenshots/
-
 # Gridlight display rasters, generated from live sources by website/scripts/prepare-display-rasters.mjs
 website/public/data/display/
