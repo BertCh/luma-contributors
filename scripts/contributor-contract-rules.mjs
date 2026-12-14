@@ -1,4 +1,3 @@
-// luma.gl contributors
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
@@ -21,6 +20,8 @@ import {
 
 export function runContributorContract({implementationFingerprint, readImplementationFingerprint}) {
   const SOURCE_ROOT = 'modules/analysis/src';
+  const REACT_SOURCE_ROOT = path.join('modules', 'react', 'src');
+  const isReactSource = file => file.startsWith(`${REACT_SOURCE_ROOT}${path.sep}`);
   const BASELINE_PATH = 'scripts/contributor-contract-baseline.json';
   const SKIPPED_DIRECTORIES = new Set(['testing', 'computation-record']);
   // These public entries organize infrastructure rather than contributor families.
@@ -44,12 +45,12 @@ export function runContributorContract({implementationFingerprint, readImplement
   }
 
   // Root coverage also inventories declaration files and wildcard target directories.
-  function listExportSourceFiles(directory) {
+  function listExportSourceFiles(directory, extension = SOURCE_EXTENSION_PATTERN) {
     return fs.readdirSync(directory, {withFileTypes: true}).flatMap(entry => {
       if (entry.name === 'node_modules' || entry.name === 'dist') return [];
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) return listExportSourceFiles(file);
-      return entry.isFile() && SOURCE_EXTENSION_PATTERN.test(entry.name) ? [file] : [];
+      if (entry.isDirectory()) return listExportSourceFiles(file, extension);
+      return entry.isFile() && extension.test(entry.name) ? [file] : [];
     });
   }
 
@@ -126,6 +127,7 @@ export function runContributorContract({implementationFingerprint, readImplement
   // Rules reported as one finding per file with an occurrence count. The rest are one per symbol.
   const COUNT_RULES = new Set([
     'bare-assert',
+    'react-compute-kernel',
     'single-invocation-data-loop',
     'shader-analysis-limit',
     'luma-reexport',
@@ -135,6 +137,7 @@ export function runContributorContract({implementationFingerprint, readImplement
   ]);
   const RULE_IDENTIFIERS = [
     'bare-assert',
+    'react-compute-kernel',
     'missing-producer-declaration',
     'single-invocation-data-loop',
     'duplicate-wgsl-declaration',
@@ -152,6 +155,7 @@ export function runContributorContract({implementationFingerprint, readImplement
   // explicitly reviewed pre-pass internal exports; their site, owner and revision must all match.
   const STRICT_RULES = new Set([
     'bare-assert',
+    'react-compute-kernel',
     'missing-producer-declaration',
     'internal-export',
     'luma-reexport',
@@ -248,7 +252,13 @@ export function runContributorContract({implementationFingerprint, readImplement
     findings.push({rule, file, ...details, sites});
   };
 
-  const sourceFiles = listExportSourceFiles(SOURCE_ROOT);
+  const reactFiles = fs.existsSync(REACT_SOURCE_ROOT)
+    ? listExportSourceFiles(REACT_SOURCE_ROOT, /\.(?:[cm]?[jt]s|[jt]sx|wgsl)$/)
+    : [];
+  const sourceFiles = [
+    ...listExportSourceFiles(SOURCE_ROOT),
+    ...reactFiles.filter(file => !file.endsWith('.wgsl'))
+  ];
   const sourceHashes = new Map();
   const fileTexts = new Map(
     sourceFiles.map(file => {
@@ -628,6 +638,7 @@ export function runContributorContract({implementationFingerprint, readImplement
     return (declaration.heritageClauses ?? []).some(clause =>
       clause.types.some(
         type =>
+          isNamedReference(type.expression, 'GPUCommandGraphNodeProducer') ||
           isNamedReference(type.expression, 'GPUCommandNodeProducer') ||
           (clause.token === typeScript.SyntaxKind.ExtendsKeyword &&
             isProducerClass(resolveDeclaration(type.expression), visiting))
@@ -2090,6 +2101,78 @@ export function runContributorContract({implementationFingerprint, readImplement
     return hasRowStorage ? firstUncheckedDeclaration : null;
   };
 
+  const COMPUTE_ENTRY = /@\s*compute\b/;
+  const KERNEL_FACTORY = 'createWGSLKernelNode';
+  const getComputeEntries = text =>
+    COMPUTE_ENTRY.test(text) ? [...maskWGSLComments(text).matchAll(/@\s*compute\b/g)] : [];
+
+  const isKernelFactory = expression => {
+    const declaration = resolveDeclaration(expression);
+    if (!declaration) return false;
+    if (typeScript.isImportSpecifier(declaration))
+      return (declaration.propertyName ?? declaration.name).text === KERNEL_FACTORY;
+    if (typeScript.isFunctionDeclaration(declaration))
+      return declaration.name?.text === KERNEL_FACTORY;
+    if (
+      typeScript.isBindingElement(declaration) &&
+      typeScript.isObjectBindingPattern(declaration.parent)
+    ) {
+      const object = resolveDeclaration(declaration.parent.parent.initializer);
+      return (
+        (declaration.propertyName ?? declaration.name).text === KERNEL_FACTORY &&
+        object &&
+        typeScript.isNamespaceImport(object)
+      );
+    }
+    if (
+      !typeScript.isPropertyAccessExpression(declaration) &&
+      !typeScript.isElementAccessExpression(declaration)
+    )
+      return false;
+    const member = typeScript.isPropertyAccessExpression(declaration)
+      ? declaration.name
+      : resolveDeclaration(declaration.argumentExpression);
+    if (member?.text !== KERNEL_FACTORY) return false;
+    const object = resolveDeclaration(declaration.expression);
+    return object && typeScript.isNamespaceImport(object);
+  };
+
+  const checkReactComputeKernels = (file, text, sourceTree) => {
+    const lines = [];
+    const siteDescriptions = [];
+    visitNodes(sourceTree, node => {
+      if (typeScript.isCallExpression(node) && isKernelFactory(node.expression)) {
+        lines.push(getLineNumber(text, node.getStart()));
+        siteDescriptions.push(KERNEL_FACTORY);
+      } else if (typeScript.isStringLiteralLike(node) || typeScript.isTemplateExpression(node)) {
+        const shader = typeScript.isTemplateExpression(node)
+          ? [node.head.text, ...node.templateSpans.map(span => span.literal.text)].join('\u0000')
+          : node.text;
+        for (const _entry of getComputeEntries(shader)) {
+          lines.push(getLineNumber(text, node.getStart()));
+          siteDescriptions.push('WGSL @compute entry point');
+        }
+      }
+    });
+    if (lines.length)
+      addFinding('react-compute-kernel', file, {count: lines.length, lines, siteDescriptions});
+  };
+
+  if (!selectedRule || selectedRule === 'react-compute-kernel') {
+    for (const file of reactFiles) {
+      if (!file.endsWith('.wgsl') || !matchesSelectedPath(file)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const lines = getComputeEntries(text).map(entry => getLineNumber(text, entry.index));
+      if (lines.length) {
+        addFinding('react-compute-kernel', file, {
+          count: lines.length,
+          lines,
+          siteDescriptions: lines.map(() => 'WGSL @compute entry point')
+        });
+      }
+    }
+  }
+
   const checkFileRules = (file, text, sourceTree, classMatches, contributorClasses) => {
     // 1. bare-assert: assert imported from @luma.gl/core, under any local name or through a
     // namespace import, and called (TOOL-117: `import {assert as check}` used to pass).
@@ -2130,6 +2213,26 @@ export function runContributorContract({implementationFingerprint, readImplement
     });
     if (assertLines.length)
       addFinding('bare-assert', file, {count: assertLines.length, lines: assertLines});
+
+    const reexportLines = findLumaReExportSites(text, file).map(site => site.line);
+    if (reexportLines.length) {
+      addFinding('luma-reexport', file, {count: reexportLines.length, lines: reexportLines});
+    }
+
+    if (classMatches.length > 1) {
+      addFinding('multiple-classes', file, {
+        count: classMatches.length,
+        lines: classMatches.map(declaration => getLineNumber(text, declaration.getStart()))
+      });
+    }
+
+    // React uses analysis contributors through adapters. The remaining file rules assume an
+    // analysis producer, its storage bindings, or an authored analysis kernel.
+    if (isReactSource(file)) {
+      if (!selectedRule || selectedRule === 'react-compute-kernel')
+        checkReactComputeKernels(file, text, sourceTree);
+      return;
+    }
 
     // 2. missing-producer-declaration.
     for (const declaration of contributorClasses) {
@@ -2295,20 +2398,6 @@ export function runContributorContract({implementationFingerprint, readImplement
         addFinding('duplicate-wgsl-declaration', file, {symbol, lines: duplicateLines});
       }
     }
-
-    // 5. luma-reexport.
-    const reexportLines = findLumaReExportSites(text, file).map(site => site.line);
-    if (reexportLines.length) {
-      addFinding('luma-reexport', file, {count: reexportLines.length, lines: reexportLines});
-    }
-
-    // 6. multiple-classes.
-    if (classMatches.length > 1) {
-      addFinding('multiple-classes', file, {
-        count: classMatches.length,
-        lines: classMatches.map(declaration => getLineNumber(text, declaration.getStart()))
-      });
-    }
   };
 
   for (const file of checkedFiles) {
@@ -2348,7 +2437,8 @@ export function runContributorContract({implementationFingerprint, readImplement
       }
     }
 
-    // Caller evidence and catalog membership are repository-wide properties.
+    if (isReactSource(file)) continue;
+    // Caller evidence and catalog membership are analysis-wide properties.
     const selfFormatLines = [];
     if (checksSelfFormats)
       visitNodes(sourceTree, node => {

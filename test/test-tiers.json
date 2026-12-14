@@ -297,24 +297,6 @@
       "project": "headless",
       "seconds": 8.4,
       "reason": "many cases: 22 tests, longest 3.8 s"
-    },
-    {
-      "file": "modules/kepler/test/catalog-platform5-weights-chunked.spec.ts",
-      "project": "headless",
-      "seconds": 18,
-      "reason": "dominant case: longest of 4 tests takes 17.1 s"
-    },
-    {
-      "file": "modules/kepler/test/curated/curated-analyses.node.spec.ts",
-      "project": "node",
-      "seconds": 65.3,
-      "reason": "many cases: 53 tests, longest 23.7 s; measured under load 2026-11-20"
-    },
-    {
-      "file": "modules/kepler/test/profile/dataset-profile-gpu.spec.ts",
-      "project": "headless",
-      "seconds": 8.4,
-      "reason": "dominant case: longest of 6 tests takes 7.6 s"
     }
   ]
 }

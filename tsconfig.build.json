@@ -5,10 +5,10 @@
       "path": "./modules/analysis"
     },
     {
-      "path": "./modules/lenses"
+      "path": "./modules/acoustics"
     },
     {
-      "path": "./modules/kepler"
+      "path": "./modules/lenses"
     }
   ]
 }

@@ -1,4 +1,3 @@
-// luma.gl contributors
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
@@ -6,7 +5,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-// Report departures from dev-docs/contributor-contract.md across modules/analysis/src.
+// Report analysis contributor departures and shared source rules in modules/react/src.
 //
 //   node scripts/check-contributor-contract.mjs                  new findings only; exit 1 if any
 //   node scripts/check-contributor-contract.mjs --all            every finding

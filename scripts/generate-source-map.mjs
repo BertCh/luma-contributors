@@ -82,7 +82,9 @@ function getDeclarationKind(declaration, name) {
       return 'producer';
     if (
       bases?.some(base =>
-        ['GPUContributorOperation', 'GPUCPUOperation', 'GPUCommandOperation'].includes(base)
+        ['GPUContributorOperation', 'CPUAnalysisOperation', 'AnalysisCommandOperation'].includes(
+          base
+        )
       )
     )
       return 'operation class';

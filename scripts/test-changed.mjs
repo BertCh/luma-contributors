@@ -31,6 +31,7 @@ import {
 import {getSlowFiles} from './test-selection/tiers.mjs';
 import {
   getChildNodeOptions,
+  isReactSpatialAnalysisNodeSpec,
   listCommandGroupProcesses,
   listTestFiles,
   matchProcessIdentities,
@@ -634,8 +635,9 @@ async function selectTypecheckRoots(root, specFiles, ruleRoots, changed) {
         exclusions.push({file, reason: 'typecheck-tests --source-roots not available'});
       else sources.push(file);
     } else if (
-      (TEST_FAMILY_PATTERN.test(file) || PERCEPTION_EXAMPLE_PATTERN.test(file)) &&
-      SPEC_PATTERN.test(file)
+      isReactSpatialAnalysisNodeSpec(file) ||
+      ((TEST_FAMILY_PATTERN.test(file) || PERCEPTION_EXAMPLE_PATTERN.test(file)) &&
+        SPEC_PATTERN.test(file))
     ) {
       if (plannedSpecs.has(file)) specs.push(file);
     } else if (MODULE_TEST_HELPER_PATTERN.test(file)) {
@@ -1099,7 +1101,7 @@ function reconcileLint({stdout, stderr}) {
 function getPrintedTypecheckDrops(root, stdout) {
   const drops = [...stdout.matchAll(/^typecheck-tests: excluded from typecheck: (.+)$/gm)];
   if (!drops.length) return [];
-  const exclusionsFile = join(root, 'test/kepler-compute-example-specs.json');
+  const exclusionsFile = join(root, 'test/spec-exclusions.json');
   const exclusionReasons = existsSync(exclusionsFile)
     ? (JSON.parse(readFileSync(exclusionsFile, 'utf8')).excludedFromTypecheck ?? {})
     : {};

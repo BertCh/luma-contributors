@@ -207,7 +207,7 @@ function preparePackageWorkspace(project, runDirectory, compiler) {
   for (const file of ['package.json', 'tsconfig.json', 'tsconfig.build.json']) {
     cpSync(join(ROOT, file), join(workspace, file));
   }
-  for (const packageName of ['analysis', 'lenses', 'kepler']) {
+  for (const packageName of ['analysis', 'acoustics', 'lenses']) {
     const target = join(workspace, 'modules', packageName);
     mkdirSync(target, {recursive: true});
     for (const file of ['package.json', 'tsconfig.json', 'src']) {

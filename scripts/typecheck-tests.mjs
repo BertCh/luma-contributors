@@ -3,9 +3,7 @@
 
 // Typechecks tests sequentially (see vitest.config.ts for the separate runtime exclusions):
 // 1. ordinary test roots grouped by package/family, with a separate incremental cache per group;
-// 2. those example-backed specs, with the example's tsconfig settings (jsx react-jsx, vite/client
-//    types), because one program over the specs and the example sources runs
-//    out of memory at 8 GB under the root settings;
+// 2. React workbench specs and the full React example, in separate JSX/bundler projects;
 // 3. perception example workspaces, with one stage per example tsconfig;
 // 4. website-backed specs (their imports reach website/src), with the website's settings and its
 //    virtual-module declarations, because website sources are not written for the root settings.
@@ -42,13 +40,18 @@ import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:
 import {setImmediate as yieldToEventLoop, setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import typeScript from 'typescript';
-import {resolveNodeHeapOptions} from './verification-policy.mjs';
+import {
+  isReactSpatialAnalysisNodeSpec,
+  REACT_SPATIAL_ANALYSIS_EXAMPLE,
+  resolveNodeHeapOptions
+} from './verification-policy.mjs';
 
 const rootDirectory = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const TYPECHECK_DIRECTORY = '.typecheck';
 const SCOPED_DIRECTORY = '.typecheck/scoped';
 const IMPORT_CACHE_DIRECTORY = 'test-imports';
-const SHIM_PATH = '.typecheck/shims/untyped-modules.d.ts';
+const WEBSITE_DECLARATIONS = 'website/src/env.d.ts';
+const REACT_EXAMPLE_CONFIGURATION = `${REACT_SPATIAL_ANALYSIS_EXAMPLE}/tsconfig.json`;
 const STAGE_INVENTORY = 'test-family-stages.json';
 const FULL_SUMMARY = 'typecheck-tests-summary.json';
 const SCOPED_SUMMARY = 'summary.json';
@@ -206,64 +209,18 @@ function getPathsBase(options) {
   return options.baseUrl ?? options.pathsBasePath ?? rootDirectory;
 }
 
-// A test file is example-backed when it mentions examples/deck/kepler-compute or imports (by a
-// relative path) another example-backed test file, such as a shared harness. The specs left out of
-// runs are example-backed too.
-function listTestFiles(directory, includeJavaScriptAndDeclarations = false) {
+function listTestFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory, {withFileTypes: true})) {
     const entryPath = join(directory, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules' && entry.name !== 'dist')
-        files.push(...listTestFiles(entryPath, includeJavaScriptAndDeclarations));
-    } else if (
-      includeJavaScriptAndDeclarations
-        ? /\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name)
-        : /\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts')
-    ) {
+        files.push(...listTestFiles(entryPath));
+    } else if (/\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name)) {
       files.push(entryPath);
     }
   }
   return files;
-}
-
-function listExampleBackedTestFiles(excludedFromRuns) {
-  const testDirectories = [join(rootDirectory, 'test')];
-  for (const moduleName of readdirSync(join(rootDirectory, 'modules'))) {
-    testDirectories.push(join(rootDirectory, 'modules', moduleName, 'test'));
-  }
-  const sources = new Map();
-  for (const directory of testDirectories) {
-    if (!existsSync(directory)) continue;
-    for (const file of listTestFiles(directory)) sources.set(file, readFileSync(file, 'utf8'));
-  }
-  const importPattern = /(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
-  const marked = new Set(
-    [...sources].filter(([, text]) => text.includes('kepler-compute')).map(([file]) => file)
-  );
-  for (const specPath of Object.keys(excludedFromRuns)) {
-    marked.add(join(rootDirectory, specPath));
-  }
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const [file, text] of sources) {
-      if (marked.has(file)) continue;
-      for (const match of text.matchAll(importPattern)) {
-        const base = join(dirname(file), match[1].replace(/\.js$/, ''));
-        if (
-          [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].some(candidate =>
-            marked.has(candidate)
-          )
-        ) {
-          marked.add(file);
-          changed = true;
-          break;
-        }
-      }
-    }
-  }
-  return [...marked].map(file => formatPath(relative(rootDirectory, file))).sort();
 }
 
 async function listWebsiteBackedTestFiles(candidates, exampleBackedFiles, scoped) {
@@ -293,7 +250,7 @@ function listFamilyCandidates() {
     .filter(directory => existsSync(join(rootDirectory, directory)))
     .map(directory => ({
       directory,
-      files: listTestFiles(join(rootDirectory, directory), true).map(file =>
+      files: listTestFiles(join(rootDirectory, directory)).map(file =>
         formatPath(relative(rootDirectory, file))
       )
     }));
@@ -340,10 +297,10 @@ function assignFamilyRoots(candidates, excluded) {
       groups.get(key).files.push(file);
     }
   }
-  const packageOrder = ['analysis', 'lenses', 'kepler', 'shared'];
+  const packageOrder = ['analysis', 'lenses', 'acoustics', 'shared'];
   function sortKey(key) {
     const packageIndex = packageOrder.findIndex(name => key.startsWith(`${name}-`));
-    return `${packageIndex < 0 ? 4 : packageIndex}-${key.startsWith('analysis-analysis-core') ? 0 : 1}-${key}`;
+    return `${packageIndex < 0 ? packageOrder.length : packageIndex}-${key.startsWith('analysis-analysis-core') ? 0 : 1}-${key}`;
   }
   return [...groups.values()]
     .sort((left, right) => sortKey(left.key).localeCompare(sortKey(right.key)))
@@ -352,11 +309,20 @@ function assignFamilyRoots(candidates, excluded) {
 
 async function listStageRoots(scoped) {
   const exclusions = JSON.parse(
-    readFileSync(join(rootDirectory, 'test/kepler-compute-example-specs.json'), 'utf8')
+    readFileSync(join(rootDirectory, 'test/spec-exclusions.json'), 'utf8')
   );
   const excluded = new Set(Object.keys(exclusions.excludedFromTypecheck ?? {}));
-  const exampleFiles = listExampleBackedTestFiles(exclusions.excludedFromRuns);
   const candidates = listFamilyCandidates();
+  // The full example stage already includes its specs. A scoped run accepts them explicitly.
+  const exampleSourceDirectory = join(rootDirectory, REACT_SPATIAL_ANALYSIS_EXAMPLE, 'src');
+  const exampleFiles = [
+    ...(candidates.find(({directory}) => directory === 'modules/react/test')?.files ?? []),
+    ...(scoped && existsSync(exampleSourceDirectory)
+      ? listTestFiles(exampleSourceDirectory)
+          .map(file => formatPath(relative(rootDirectory, file)))
+          .filter(isReactSpatialAnalysisNodeSpec)
+      : [])
+  ].sort();
   const {files: websiteFiles, saveCache: saveWebsiteImportCache} = await listWebsiteBackedTestFiles(
     candidates,
     new Set(exampleFiles),
@@ -491,14 +457,10 @@ function mergeOrdinaryFamilies(families, directory) {
   );
 }
 
-// The full example-backed program always contains @types/node, because some of its many roots
-// reference Node APIs, although the example tsconfig lists only browser types. A scoped program
-// with a few roots would see Node types only when a root happens to pull them in, so its result
-// would depend on which other roots were selected. Scoped example stages therefore name the
-// example's own types plus node explicitly; the full stage is left as it is.
+// A scoped spec must be able to use Node APIs without relying on another root to import them.
 function readScopedExampleTypes() {
   const settings = typeScript.getParsedCommandLineOfConfigFile(
-    join(rootDirectory, 'examples/deck/kepler-compute/tsconfig.json'),
+    join(rootDirectory, REACT_EXAMPLE_CONFIGURATION),
     {},
     CONFIGURATION_HOST
   );
@@ -526,18 +488,44 @@ function createStages(roots, testOptions, scoped, perFamily) {
   if (!scoped || roots.exampleFiles.length) {
     stages.push(
       createStage(directory, 'tsconfig.example-specs', 'example-backed specs', roots.exampleFiles, {
-        extends: `${prefix}examples/deck/kepler-compute/tsconfig.json`,
+        extends: `${prefix}${REACT_EXAMPLE_CONFIGURATION}`,
         compilerOptions: {
           ...commonOptions,
           ...(scoped ? {types: readScopedExampleTypes()} : {}),
           tsBuildInfoFile: './example-specs.tsbuildinfo'
         },
         include: [
-          formatPath(relative(directory, SHIM_PATH)),
+          formatPath(relative(directory, WEBSITE_DECLARATIONS)),
           ...roots.exampleFiles.map(file => prefix + file)
         ],
         exclude
       })
+    );
+  }
+  if (!scoped && existsSync(join(rootDirectory, REACT_SPATIAL_ANALYSIS_EXAMPLE, 'package.json'))) {
+    const settings = typeScript.getParsedCommandLineOfConfigFile(
+      join(rootDirectory, REACT_EXAMPLE_CONFIGURATION),
+      {},
+      CONFIGURATION_HOST
+    );
+    if (!settings?.fileNames.length)
+      throw new UsageError(`No typecheck roots for ${REACT_SPATIAL_ANALYSIS_EXAMPLE}`);
+    const files = settings.fileNames.map(file => formatPath(relative(rootDirectory, file))).sort();
+    stages.push(
+      createStage(
+        familyDirectory,
+        'react-spatial-analysis',
+        'React spatial analysis example',
+        files,
+        {
+          extends: `../../${REACT_EXAMPLE_CONFIGURATION}`,
+          compilerOptions: {
+            noEmit: true,
+            incremental: true,
+            tsBuildInfoFile: './react-spatial-analysis.tsbuildinfo'
+          }
+        }
+      )
     );
   }
   for (const {configuration, name, files} of roots.perceptionExamples) {
@@ -564,7 +552,7 @@ function createStages(roots, testOptions, scoped, perFamily) {
           noImplicitOverride: false
         },
         include: [
-          `${prefix}website/src/env.d.ts`,
+          formatPath(relative(directory, WEBSITE_DECLARATIONS)),
           ...roots.websiteFiles.map(file => prefix + file)
         ],
         exclude
@@ -628,14 +616,11 @@ function checkStageNames(stages) {
 
 function writeStages(stages, scoped) {
   checkStageNames(stages);
-  // A shared program file lives apart from generated configurations, caches and records.
-  if (stages.some(stage => basename(stage.configuration) === 'tsconfig.example-specs.json'))
-    writeGeneratedFile(SHIM_PATH, "declare module 'd3-dsv';\n");
   for (const {configuration, settings} of stages)
     writeGeneratedFile(configuration, formatJson(settings));
   validateStageRoots(stages);
   const directory = scoped ? SCOPED_DIRECTORY : TYPECHECK_DIRECTORY;
-  // The full inventory lists the family and perception stages; the two legacy supplemental
+  // The full inventory lists the family and example stages; the two legacy supplemental
   // projects retain their root lists in their own configurations.
   const inventory = scoped
     ? stages

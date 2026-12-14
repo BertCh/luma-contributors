@@ -277,15 +277,15 @@ diff --git a/dist/delta-bundled.cjs b/dist/delta-bundled.cjs
 @@ -16509,7 +16509,7 @@
  function hasStandardNestedCollection(field, arrowType) {
    var _a, _b, _c, _d, _e, _f, _g, _h;
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
 -    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
 +    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
    }
-   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
 @@ -16534,15 +16534,17 @@
    }
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
      const listField = field.fields.list;
 -    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
 -    if (!listField || !elementField) {
@@ -302,11 +302,11 @@ diff --git a/dist/delta-bundled.cjs b/dist/delta-bundled.cjs
 -    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
 +    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
    }
-   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      const entryField = field.fields.key_value;
 @@ -16598,7 +16600,8 @@
    let valueField = parquetField;
-   while (valueType instanceof arrow5.List) {
+   while (valueType instanceof arrow6.List) {
      const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
 -    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
 +    const listFields = Object.values(repeated?.fields ?? {});
@@ -458,15 +458,15 @@ diff --git a/dist/parquet/delta-loader.cjs b/dist/parquet/delta-loader.cjs
 @@ -16505,7 +16505,7 @@
  function hasStandardNestedCollection(field, arrowType) {
    var _a, _b, _c, _d, _e, _f, _g, _h;
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
 -    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
 +    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
    }
-   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
 @@ -16530,15 +16530,17 @@
    }
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
      const listField = field.fields.list;
 -    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
 -    if (!listField || !elementField) {
@@ -483,11 +483,11 @@ diff --git a/dist/parquet/delta-loader.cjs b/dist/parquet/delta-loader.cjs
 -    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
 +    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
    }
-   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      const entryField = field.fields.key_value;
 @@ -16594,7 +16596,8 @@
    let valueField = parquetField;
-   while (valueType instanceof arrow5.List) {
+   while (valueType instanceof arrow6.List) {
      const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
 -    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
 +    const listFields = Object.values(repeated?.fields ?? {});
@@ -639,15 +639,15 @@ diff --git a/dist/hudi/index.cjs b/dist/hudi/index.cjs
 @@ -16506,7 +16506,7 @@
  function hasStandardNestedCollection(field, arrowType) {
    var _a, _b, _c, _d, _e, _f, _g, _h;
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
 -    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
 +    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
    }
-   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
 @@ -16531,15 +16531,17 @@
    }
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
      const listField = field.fields.list;
 -    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
 -    if (!listField || !elementField) {
@@ -664,11 +664,11 @@ diff --git a/dist/hudi/index.cjs b/dist/hudi/index.cjs
 -    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
 +    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
    }
-   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      const entryField = field.fields.key_value;
 @@ -16595,7 +16597,8 @@
    let valueField = parquetField;
-   while (valueType instanceof arrow5.List) {
+   while (valueType instanceof arrow6.List) {
      const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
 -    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
 +    const listFields = Object.values(repeated?.fields ?? {});
@@ -820,15 +820,15 @@ diff --git a/dist/iceberg/index.cjs b/dist/iceberg/index.cjs
 @@ -17499,7 +17499,7 @@
  function hasStandardNestedCollection(field, arrowType) {
    var _a, _b, _c, _d, _e, _f, _g, _h;
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow6.List) {
 -    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
 +    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
    }
-   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow6.Map_) {
      return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
 @@ -17524,15 +17524,17 @@
    }
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow6.List) {
      const listField = field.fields.list;
 -    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
 -    if (!listField || !elementField) {
@@ -845,11 +845,11 @@ diff --git a/dist/iceberg/index.cjs b/dist/iceberg/index.cjs
 -    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
 +    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
    }
-   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow6.Map_) {
      const entryField = field.fields.key_value;
 @@ -17588,7 +17590,8 @@
    let valueField = parquetField;
-   while (valueType instanceof arrow6.List) {
+   while (valueType instanceof arrow7.List) {
      const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
 -    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
 +    const listFields = Object.values(repeated?.fields ?? {});
@@ -1191,15 +1191,15 @@ diff --git a/dist/delta/metadata-entry.cjs b/dist/delta/metadata-entry.cjs
 @@ -18148,7 +18148,7 @@
  function hasStandardNestedCollection(field, arrowType) {
    var _a, _b, _c, _d, _e, _f, _g, _h;
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
 -    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
 +    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
    }
-   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
      return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
 @@ -18175,8 +18175,10 @@
    }
-   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
      const listField = field.fields.list;
 -    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
 -    if (!listField || !elementField) {
@@ -1221,7 +1221,7 @@ diff --git a/dist/delta/metadata-entry.cjs b/dist/delta/metadata-entry.cjs
        )
 @@ -18260,7 +18262,8 @@
    let valueField = parquetField;
-   while (valueType instanceof arrow5.List) {
+   while (valueType instanceof arrow6.List) {
      const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
 -    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
 +    const listFields = Object.values(repeated?.fields ?? {});

@@ -30,7 +30,7 @@ import {
 } from './verification-policy.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const MODULES = ['analysis', 'lenses', 'kepler'];
+const MODULES = ['analysis', 'acoustics', 'lenses'];
 const ROOT_FILES = ['package.json', 'tsconfig.json', 'tsconfig.build.json'];
 
 function includePackageFile(moduleDirectory, file) {

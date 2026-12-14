@@ -8,7 +8,7 @@
       "reason": "Dependency or toolchain change"
     },
     {
-      "glob": ["vitest.config.ts", "scripts/verification-policy.mjs", "scripts/verify.mjs", "test/utils/**", "test/kepler-compute-example-specs.json"],
+      "glob": ["vitest.config.ts", "scripts/verification-policy.mjs", "scripts/verify.mjs", "test/utils/**", "test/spec-exclusions.json"],
       "tier": "full",
       "reason": "Test runner or verification configuration"
     },
@@ -42,8 +42,7 @@
         "modules/analysis/test/analysis-core/{analysis-layering,analysis-runtime-boundaries,analysis-vocabulary,contributor-contract-checker,doc-parameters,no-bare-directory-imports,public-export-inventory,release-declarations,upstream-first-guard}.node.spec.ts",
         "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-experience/{data-kind-vocabulary,website-inventory}.node.spec.ts",
         "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-operator-catalog.node.spec.ts",
-        "modules/analysis/test/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts",
-        "modules/kepler/test/curated/curated-analyses.node.spec.ts"
+        "modules/analysis/test/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts"
       ],
       "checks": ["check-upstream-first", "check-contributor-contract"],
       "reason": "Analysis entry points, package boundaries, and catalogue structure"
@@ -80,7 +79,7 @@
       "glob": ["modules/analysis/src/{dataframe-analysis/column-profile,gpu-spatial-analysis/spatial-weights}/**"],
       "when": "always",
       "specs": ["modules/analysis/test/analysis-core/analysis-layering.node.spec.ts"],
-      "reason": "Extracted analysis families are checked for Kepler host references in source text"
+      "reason": "Extracted analysis families are checked for application host references in source text"
     },
     {
       "glob": ["modules/analysis/src/**/*-operation.ts"],
@@ -95,13 +94,13 @@
       "reason": "Contributor-contract regression pins the checked-in multiscale inference host bounds"
     },
     {
-      "glob": ["modules/analysis/src/*/index.ts", "modules/*/src/index.ts"],
+      "glob": ["modules/analysis/src/*/index.ts", "modules/acoustics/src/*/index.ts", "modules/*/src/index.ts"],
       "when": "always",
       "tier": "affected",
       "reason": "Public entry point"
     },
     {
-      "glob": ["modules/lenses/src/**", "modules/kepler/src/**"],
+      "glob": ["modules/acoustics/src/**", "modules/lenses/src/**", "modules/react/src/**"],
       "when": "structural",
       "checks": ["check-upstream-first"],
       "specsMatching": [
@@ -289,7 +288,6 @@
       "glob": [
         "package.json",
         "yarn.lock",
-        "modules/kepler/test/duckdb-wasm.node.spec.ts",
         "modules/analysis/test/dataframe/partition-windows/partition-window-oracle.ts"
       ],
       "when": "always",
@@ -404,39 +402,6 @@
       "reason": "Dataframe computation pack formula identifiers in source kernels"
     },
     {
-      "glob": ["modules/kepler/src/analysis/**", "modules/kepler/src/curated/**", "modules/kepler/test/curated/**"],
-      "when": "always",
-      "specsMatching": [
-        "modules/kepler/test/weights6-chunked-consumers.node.spec.ts",
-        "modules/kepler/test/curated/curated-template-gates.node.spec.ts"
-      ],
-      "reason": "Kepler binding and curated fixture sources read by computed name"
-    },
-    {
-      "glob": ["examples/deck/kepler-compute/{src,gpu-layers}/**", "yarn.lock", ".yarn/patches/*.patch"],
-      "when": "always",
-      "specsMatching": ["modules/kepler/test/{icon-source,point-position-source}.node.spec.ts"],
-      "reason": "Kepler example and installed renderer source assertions"
-    },
-    {
-      "glob": ["examples/deck/kepler-compute/{src,gpu-layers}/**"],
-      "when": "wgsl",
-      "specsMatching": [
-        "modules/kepler/test/{editor-dash-extension,resident-heatmap}.node.spec.ts",
-        "modules/kepler/test/gpu-layers/{gpu-globe,gpu-highlight,gpu-vector-selection,wgsl-shadow}.node.spec.ts"
-      ],
-      "reason": "Kepler example renderer WGSL contracts"
-    },
-    {
-      "glob": ["yarn.lock", ".yarn/patches/*.patch"],
-      "when": "always",
-      "specsMatching": [
-        "modules/kepler/test/{editor-dash-extension,resident-heatmap}.node.spec.ts",
-        "modules/kepler/test/gpu-layers/{gpu-globe,gpu-highlight,gpu-vector-selection,wgsl-shadow}.node.spec.ts"
-      ],
-      "reason": "Installed renderer shader source fixtures"
-    },
-    {
       "glob": [
         "modules/lenses/src/computation-lenses/{data,scenarios}/**",
         "examples/deck/spatial-analysis-showcase/**"
@@ -454,15 +419,33 @@
       "when": "always",
       "specs": ["modules/lenses/test/computation-docs/lens-package.node.spec.ts"],
       "reason": "Lens package checks enumerate embedded dataset filenames and compare their contents"
-    }
-  ],
-  "hubs": [
+    },
     {
-      "module": "modules/kepler/src/analysis/catalog-bindings.ts",
-      "focusedReplacement": ["modules/kepler/test/catalog-*.node.spec.ts"],
-      "reason": "Kepler catalog aggregator reached by hundreds of inventory specs"
+      "glob": ["modules/react/src/workbench/{draft.ts,index.ts,contributor-inputs.tsx}"],
+      "when": "always",
+      "specs": ["modules/react/test/contributor-inputs.node.spec.ts"],
+      "reason": "The workbench spec reads SPDX headers from a fixed list of entry points"
+    },
+    {
+      "glob": [
+        "modules/react/src/planner/{index.tsx,plan.ts,stage-inputs.tsx}",
+        "modules/react/test/planner.spec.ts"
+      ],
+      "when": "always",
+      "specs": ["modules/react/test/planner.node.spec.ts"],
+      "reason": "The planner Node spec reads SPDX headers from a fixed list of sources and the browser spec"
+    },
+    {
+      "glob": [
+        "modules/react/src/statistics/{descriptive,numeric,relationship,spatial-lag}.ts",
+        "modules/react/test/relationship.node.spec.ts"
+      ],
+      "when": "always",
+      "specs": ["modules/react/test/statistics.node.spec.ts"],
+      "reason": "The statistics spec reads SPDX headers from a fixed list of host statistics sources and the relationship spec"
     }
   ],
+  "hubs": [],
   "ignore": [],
   "fsSelfContained": [
     {
@@ -496,7 +479,6 @@
     },
     {
       "glob": [
-        "modules/kepler/test/descriptors/{applicability,engine-situations}.node.spec.ts",
         "modules/lenses/test/computation-views/{registry/default-registry,packs/gpu-core/gpu-core-array-result-view}.node.spec.ts"
       ],
       "reason": "Filesystem operations write optional reports to caller-provided output paths"

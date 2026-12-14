@@ -38,7 +38,7 @@ function readOwner() {
 const captureInputs = () =>
   captureTypeScriptProjectInputs(
     path.join(ROOT, 'tsconfig.check-src.json'),
-    ['analysis', 'lenses', 'kepler'].map(name => path.join(ROOT, 'modules', name, 'src'))
+    ['analysis', 'acoustics', 'lenses'].map(name => path.join(ROOT, 'modules', name, 'src'))
   );
 
 async function queryOwner(owner) {

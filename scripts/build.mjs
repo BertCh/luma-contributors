@@ -30,7 +30,7 @@ import {
   writeFileAtomicAsync
 } from './build-record.mjs';
 
-const MODULES = ['analysis', 'lenses', 'kepler'];
+const MODULES = ['analysis', 'acoustics', 'lenses'];
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 
 /** Build one workspace; clean release snapshots supply their own root and the installed compiler. */

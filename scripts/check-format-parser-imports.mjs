@@ -23,7 +23,6 @@ const GENERATED_DIRECTORIES = new Set([
   '.typecheck',
   'coverage',
   'dist',
-  'kepler-demo-cache',
   'node_modules'
 ]);
 const DEPENDENCY_SECTIONS = [

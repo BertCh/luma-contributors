@@ -6,7 +6,7 @@
 // origin overwritten) against the published route (planProjection + GPUProjectionProgram).
 import {Buffer, type Device} from '@luma.gl/core';
 import {it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph} from '@luma.gl/graph/api';
 import {
   GPUProjection,
   GPUProjectionProgram,

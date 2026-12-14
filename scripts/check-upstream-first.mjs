@@ -336,11 +336,13 @@ function runUpstreamFirst(arguments_) {
   }
   const roots = [
     'modules/analysis/src',
+    'modules/acoustics/src',
     'modules/lenses/src',
-    'modules/kepler/src',
+    'modules/react/src',
     'modules/analysis/test',
+    'modules/acoustics/test',
     'modules/lenses/test',
-    'modules/kepler/test',
+    'modules/react/test',
     'examples/deck',
     'examples/perception',
     'examples/splat'

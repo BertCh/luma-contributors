@@ -63,7 +63,7 @@ jobs:
         run: |
           npx tsc --noEmit -p examples/deck/spatial-analysis-showcase
           npx tsc --noEmit -p examples/deck/spatial-analysis-explorer
-          npx tsc --noEmit -p examples/deck/kepler-compute
+          npx tsc --noEmit -p examples/deck/react-spatial-analysis
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 

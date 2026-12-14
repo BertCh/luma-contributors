@@ -29,11 +29,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": false,
     "paths": {
+      "@luma-contributors/acoustics": [
+        "./modules/acoustics/src/index.ts"
+      ],
+      "@luma-contributors/acoustics/*": [
+        "./modules/acoustics/src/*"
+      ],
       "@luma-contributors/analysis": [
         "./modules/analysis/src/index.ts"
-      ],
-      "@luma-contributors/kepler": [
-        "./modules/kepler/src/index.ts"
       ],
       "@luma-contributors/lenses": [
         "./modules/lenses/src/index.ts"
@@ -50,9 +53,6 @@
       "@luma-contributors/analysis/geospatial-analysis": ["./modules/analysis/src/geospatial-analysis/index.ts"],
       "@luma-contributors/analysis/analysis-core": ["./modules/analysis/src/analysis-core/index.ts"],
       "@luma-contributors/analysis/testing/inverse-problem": ["./modules/analysis/src/testing/inverse-problem/index.ts"],
-      "@luma-contributors/kepler/*": [
-        "./modules/kepler/src/*"
-      ],
       "@luma-contributors/lenses/*": [
         "./modules/lenses/src/*"
       ],

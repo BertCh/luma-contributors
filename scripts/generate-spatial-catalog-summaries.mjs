@@ -11,7 +11,7 @@ const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../modules/
 const names = new Set();
 for (const path of [
   'gpu-spatial-analysis/ontology/spatial-analysis-catalog.ts',
-  'gpu-spatial-analysis/ontology/kepler-analysis-catalog.ts',
+  'gpu-spatial-analysis/ontology/spatial-recipes-catalog.ts',
   'gpu-spatial-analysis/ontology/coverage-expansion-catalog.ts',
   'gpu-spatial-analysis/spatial-validation/spatial-validation-descriptors.ts'
 ]) {

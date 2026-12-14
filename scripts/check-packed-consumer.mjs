@@ -550,10 +550,10 @@ async function checkCrossFormatContracts(manifest) {
   const requiredSpatial = require(`${manifest.name}/gpu-spatial-analysis`);
   const importedRaster = await import(`${manifest.name}/raster-analysis`);
   const requiredRaster = require(`${manifest.name}/raster-analysis`);
-  const importedGraph = await import('@luma.gl/graph/gpu-core');
-  const requiredGraph = require('@luma.gl/graph/gpu-core');
-  const importedData = await import('@luma.gl/graph/gpu-data');
-  const requiredData = require('@luma.gl/graph/gpu-data');
+  const importedGraph = await import('@luma.gl/graph/api');
+  const requiredGraph = require('@luma.gl/graph/api');
+  const importedData = await import('@luma.gl/graph/api');
+  const requiredData = require('@luma.gl/graph/api');
   const importedDevice = await import('@luma.gl/core/test-utils');
   const requiredDevice = require('@luma.gl/core/test-utils');
   function createDevice(deviceEntry) {
@@ -753,28 +753,27 @@ async function checkCrossFormatContracts(manifest) {
               maximumCommandNodeCount: 1,
               addTileToGraph(tileGraph, tile) {
                 for (const view of [tile.input, tile.prediction]) {
-                  assert.ok(view instanceof consumerGraph.GraphDataView);
-                  assert.ok(!(view instanceof graphEntry.GraphDataView));
+                  assert.ok(view instanceof consumerGraph.GPUGraphDataView);
+                  assert.ok(!(view instanceof graphEntry.GPUGraphDataView));
                 }
-                tileGraph.add(
-                  consumerGraph.createGPUCopyCommandNode({
-                    id: `${tile.id}-identity`,
-                    resources: [
-                      {buffer: tile.input, usage: 'copy-source'},
-                      {buffer: tile.prediction, usage: 'copy-destination'}
-                    ],
-                    compile: () => ({
-                      encode: ({commandEncoder, getBuffer}) =>
-                        commandEncoder.copyBufferToBuffer({
-                          sourceBuffer: getBuffer(tile.input),
-                          sourceOffset: tile.input.byteOffset,
-                          destinationBuffer: getBuffer(tile.prediction),
-                          destinationOffset: tile.prediction.byteOffset,
-                          size: 4
-                        })
-                    })
+                tileGraph.add({
+                  type: 'copy',
+                  id: `${tile.id}-identity`,
+                  resources: [
+                    {buffer: tile.input, usage: 'copy-source'},
+                    {buffer: tile.prediction, usage: 'copy-destination'}
+                  ],
+                  compile: () => ({
+                    encode: ({commandEncoder, getBuffer}) =>
+                      commandEncoder.copyBufferToBuffer({
+                        sourceBuffer: getBuffer(tile.input),
+                        sourceOffset: tile.input.byteOffset,
+                        destinationBuffer: getBuffer(tile.prediction),
+                        destinationOffset: tile.prediction.byteOffset,
+                        size: 4
+                      })
                   })
-                );
+                });
               }
             },
             output: {

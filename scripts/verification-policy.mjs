@@ -127,13 +127,26 @@ export function listCommandGroupProcesses(records, leader, exitedAt) {
   return originalGroup ? members : [];
 }
 
-export const BENCHMARK_PATTERNS = [
-  'modules/**/*-bench.spec.{ts,js}',
-  'modules/**/*-benchmark.spec.{ts,js}',
-  'examples/perception/**/*-bench.spec.{ts,js}',
-  'examples/perception/**/*-benchmark.spec.{ts,js}'
+export const REACT_SPATIAL_ANALYSIS_EXAMPLE = 'examples/deck/react-spatial-analysis';
+const NODE_SPEC_PATTERN = /\.node\.spec\.[jt]sx?$/;
+export const isReactSpatialAnalysisNodeSpec = file =>
+  file.startsWith(`${REACT_SPATIAL_ANALYSIS_EXAMPLE}/src/`) && NODE_SPEC_PATTERN.test(file);
+export const NODE_TEST_PATTERNS = [
+  'modules/**/*.node.spec.{ts,tsx,js,jsx}',
+  'examples/perception/**/*.node.spec.{ts,tsx,js,jsx}',
+  `${REACT_SPATIAL_ANALYSIS_EXAMPLE}/src/**/*.node.spec.{ts,tsx,js,jsx}`
 ];
-export const isBenchmark = file => /-(?:bench|benchmark)\.spec\.(?:ts|js)$/.test(file);
+export const BROWSER_TEST_PATTERNS = [
+  'modules/**/*.spec.{ts,tsx,js,jsx}',
+  'examples/perception/**/*.spec.{ts,tsx,js,jsx}'
+];
+export const BENCHMARK_PATTERNS = [
+  'modules/**/*-bench.spec.{ts,tsx,js,jsx}',
+  'modules/**/*-benchmark.spec.{ts,tsx,js,jsx}',
+  'examples/perception/**/*-bench.spec.{ts,tsx,js,jsx}',
+  'examples/perception/**/*-benchmark.spec.{ts,tsx,js,jsx}'
+];
+export const isBenchmark = file => /-(?:bench|benchmark)\.spec\.[jt]sx?$/.test(file);
 
 const OPT_IN_TEST_JOBS = [
   {
@@ -263,7 +276,7 @@ export function getChildNodeOptions(
 
 /** Same exclusions as vitest.config.ts, without starting Vite or a browser. */
 export function listTestFiles(rootDirectory, kind = 'headless', environment = process.env) {
-  const exclusionFile = join(rootDirectory, 'test/kepler-compute-example-specs.json');
+  const exclusionFile = join(rootDirectory, 'test/spec-exclusions.json');
   const excluded = [
     ...getOptInTestExclusions(environment),
     ...(environment.LUMA_CONTRIBUTORS_RUN_EXCLUDED_SPECS === 'true' || !existsSync(exclusionFile)
@@ -276,28 +289,26 @@ export function listTestFiles(rootDirectory, kind = 'headless', environment = pr
       const path = `${directory}/${entry.name}`;
       if (['node_modules', 'dist', '.git'].includes(entry.name)) return [];
       if (entry.isDirectory()) return visit(path);
-      if (
-        !/\.spec\.(?:ts|js)$/.test(path) ||
-        path.includes('.disabled.') ||
-        excluded.includes(path)
-      )
+      if (!/\.spec\.[jt]sx?$/.test(path) || path.includes('.disabled.') || excluded.includes(path))
         return [];
       if (kind === 'benchmarks') return isBenchmark(path) ? [path] : [];
-      if (kind === 'node')
-        return path.endsWith('.node.spec.ts') || path.endsWith('.node.spec.js') ? [path] : [];
-      return !/\.node\.spec\.(?:ts|js)$/.test(path) && !isBenchmark(path) ? [path] : [];
+      const isNodeSpec = NODE_SPEC_PATTERN.test(path);
+      if (kind === 'node') return isNodeSpec ? [path] : [];
+      return !isNodeSpec && !isBenchmark(path) ? [path] : [];
     });
   }
-  return [...visit('modules'), ...visit('examples/perception')].sort();
+  return [
+    ...visit('modules'),
+    ...visit('examples/perception'),
+    ...(kind === 'node' ? visit(`${REACT_SPATIAL_ANALYSIS_EXAMPLE}/src`) : [])
+  ].sort();
 }
 
-// One Chromium page runs a whole chunk, and its renderer grows about 60 MB per Kepler file. At 24
-// files, Kepler chunks closed the browser connection in about half of runs (2026-12-04, peak about
-// 1.7 GB renderer RSS); 16 and 20 file groups were stable.
+// Bound renderer memory across files sharing a Chromium page.
 const MAXIMUM_HEADLESS_CHUNK_FILES = 16;
 
 // Use 2 only where the measured single-worker peak is under about 4 GiB. Source: r19 final
-// area runs 2026-11-20: GSA 4.6, raster + network 5.8, analysis rest 4.8, Kepler 4.4, lenses 3.7 GiB.
+// area runs 2026-11-20: GSA 4.6, raster + network 5.8, analysis rest 4.8, lenses 3.7 GiB.
 export const NODE_TEST_AREAS = [
   {name: 'perception-examples', from: '', maxWorkers: 1},
   {name: 'analysis-core-dataframe', from: 'modules/', maxWorkers: 1},
@@ -309,8 +320,13 @@ export const NODE_TEST_AREAS = [
     maxWorkers: 1
   },
   {name: 'analysis-terrain-utils', from: 'modules/analysis/test/gpu-terrain/', maxWorkers: 1},
-  {name: 'kepler', from: 'modules/kepler/', maxWorkers: 1},
-  {name: 'lenses', from: 'modules/lenses/', maxWorkers: 2}
+  {name: 'lenses', from: 'modules/lenses/', maxWorkers: 2},
+  {
+    name: 'react',
+    from: 'modules/react/',
+    additionalRoot: `${REACT_SPATIAL_ANALYSIS_EXAMPLE}/`,
+    maxWorkers: 1
+  }
 ];
 
 function validateSortedFiles(files) {
@@ -321,7 +337,7 @@ function validateSortedFiles(files) {
 }
 
 /**
- * Partition the sorted Node inventory using each area's worker policy.
+ * Partition the sorted Node inventory by source range and any additional root in an area.
  * @param {string[]} files
  * @returns {{name: string, files: string[], maxWorkers: number}[]}
  */
@@ -343,17 +359,18 @@ export function planNodeChunks(files, areas = NODE_TEST_AREAS) {
       throw new Error('Invalid Node test area table');
     names.add(area.name);
   }
-  let start = 0;
-  const chunks = [];
-  for (const [index, area] of areas.entries()) {
-    let end = start;
-    const nextBound = areas[index + 1]?.from;
-    while (end < files.length && (nextBound === undefined || files[end] < nextBound)) end++;
-    if (end > start)
-      chunks.push({name: area.name, files: files.slice(start, end), maxWorkers: area.maxWorkers});
-    start = end;
+  const filesByArea = areas.map(() => []);
+  for (const file of files) {
+    const additionalArea = areas.findIndex(
+      ({additionalRoot}) => additionalRoot && file.startsWith(additionalRoot)
+    );
+    const area =
+      additionalArea >= 0 ? additionalArea : areas.findLastIndex(({from}) => file >= from);
+    filesByArea[area].push(file);
   }
-  return chunks;
+  return areas.flatMap(({name, maxWorkers}, index) =>
+    filesByArea[index].length ? [{name, files: filesByArea[index], maxWorkers}] : []
+  );
 }
 
 function getHeadlessChunkDirectories(files) {
@@ -597,6 +614,7 @@ export const VERIFICATION_STEPS = [
   'check-upstream-first',
   'check-format-parser-imports',
   'check-contributor-contract',
+  'check-contributor-chart-fields',
   'typecheck',
   'typecheck-tests',
   'build',
@@ -633,6 +651,8 @@ export function buildTypecheckTestsArguments(summaryFile) {
 }
 
 export function buildVerificationStepArguments(step) {
+  if (step === 'check-contributor-chart-fields')
+    return ['exec', 'node', 'scripts/generate-contributor-chart-fields.mjs', '--check'];
   return step === 'check-contributor-contract' ? [step, '--no-cache'] : [step];
 }
 
@@ -816,7 +836,7 @@ function readResolvedVersion(rootDirectory, packageName) {
 /** Peers actually resolved by each package, including package-local installations. */
 export function captureResolvedWorkspaceDependencies(rootDirectory) {
   return Object.fromEntries(
-    ['analysis', 'lenses', 'kepler']
+    ['analysis', 'acoustics', 'lenses']
       .filter(name => existsSync(join(rootDirectory, 'modules', name, 'package.json')))
       .map(name => [
         name,
@@ -828,6 +848,47 @@ export function captureResolvedWorkspaceDependencies(rootDirectory) {
         )
       ])
   );
+}
+
+function findInstalledPackageManifest(require, name) {
+  // Look up metadata even when the package has only an ESM entry point.
+  return require.resolve
+    .paths(name)
+    ?.map(directory => join(directory, name, 'package.json'))
+    .find(manifest => existsSync(manifest));
+}
+
+function readInstalledVersion(manifest) {
+  return manifest ? (readOptionalJson(manifest)?.version ?? null) : null;
+}
+
+// Source consumers have their own resolution identity. Release staging compares only the
+// workspaces returned by captureResolvedWorkspaceDependencies.
+function captureResolvedReactDependencies(rootDirectory) {
+  /** @type {Record<string, Record<string, string | null>>} */
+  const resolvedReactDependencies = {};
+  /** @type {Record<string, string | null>} */
+  const resolvedReactRasterGeoTIFF = {};
+  for (const workspace of ['modules/react', REACT_SPATIAL_ANALYSIS_EXAMPLE]) {
+    const workspaceManifest = join(rootDirectory, workspace, 'package.json');
+    const metadata = readOptionalJson(workspaceManifest);
+    if (!metadata) continue;
+    const runtimeDependencies = {...metadata.dependencies, ...metadata.peerDependencies};
+    const names = [...new Set([...Object.keys(runtimeDependencies), 'geotiff'])]
+      .filter(name => !name.startsWith('@types/'))
+      .sort();
+    const require = createRequire(workspaceManifest);
+    resolvedReactDependencies[workspace] = Object.fromEntries(
+      names.map(name => [name, readInstalledVersion(findInstalledPackageManifest(require, name))])
+    );
+    // Loaders.gl imports the compatibility decoder's peer from its own installed package.
+    const rasterManifest = findInstalledPackageManifest(require, '@loaders.gl/raster');
+    const decoderPeer = rasterManifest
+      ? findInstalledPackageManifest(createRequire(realpathSync(rasterManifest)), 'geotiff')
+      : undefined;
+    resolvedReactRasterGeoTIFF[workspace] = readInstalledVersion(decoderPeer);
+  }
+  return {resolvedReactDependencies, resolvedReactRasterGeoTIFF};
 }
 
 function readExecutableVersion(executable, rootDirectory) {
@@ -957,7 +1018,7 @@ function captureSlowHeadlessFilesSha256(rootDirectory) {
   for (const entry of manifest.slow) {
     if (
       typeof entry?.file !== 'string' ||
-      !/^modules\/.+\.spec\.(?:ts|js)$/.test(entry.file) ||
+      !/^modules\/.+\.spec\.[jt]sx?$/.test(entry.file) ||
       !['headless', 'node'].includes(entry.project) ||
       !Number.isFinite(entry.seconds) ||
       entry.seconds <= 0 ||
@@ -1011,7 +1072,7 @@ export function captureQualificationIdentity(
     files = listInputFiles(rootDirectory);
   }
   // Git ignores are not a test-input policy. Include source/spec/fixture trees regardless of
-  // local excludes, including optional Kepler cached Arrow/config inputs when present.
+  // local excludes.
   for (const directory of ['modules', 'examples', 'test', 'scripts', 'website'])
     files.push(...listInputFiles(rootDirectory, directory));
   files = [...new Set(files)]
@@ -1044,12 +1105,16 @@ export function captureQualificationIdentity(
     ? createHash('sha256').update(readFileSync(lockfile)).digest('hex')
     : null;
   const resolvedWorkspaceDependencies = captureResolvedWorkspaceDependencies(rootDirectory);
+  const {resolvedReactDependencies, resolvedReactRasterGeoTIFF} =
+    captureResolvedReactDependencies(rootDirectory);
   const yarnVersion = readExecutableVersion('yarn', rootDirectory);
   const npmVersion = readExecutableVersion('npm', rootDirectory);
   const browserDriver = captureBrowserDriver(rootDirectory);
   const identity = {
     revision,
     resolvedWorkspaceDependencies,
+    resolvedReactDependencies,
+    resolvedReactRasterGeoTIFF,
     yarnVersion,
     npmVersion,
     browserDriver,
@@ -1182,11 +1247,7 @@ function readExpectedTypecheckStages(rootDirectory) {
   // The full inventory currently lists only ordinary families. The supplemental stage configs
   // retain the explicit root paths and one compiler helper that is outside W4's accounting.
   for (const [label, configuration, helper] of [
-    [
-      'example-backed specs',
-      '.typecheck/tsconfig.example-specs.json',
-      'shims/untyped-modules.d.ts'
-    ],
+    ['example-backed specs', '.typecheck/tsconfig.example-specs.json', '../website/src/env.d.ts'],
     ['website-backed specs', '.typecheck/tsconfig.website-specs.json', '../website/src/env.d.ts']
   ]) {
     if (stages.has(label)) {
@@ -1216,7 +1277,7 @@ function validateTypecheckRootAccounting(summary, expectedRoots, rootDirectory) 
   validateSortedFiles(acceptedRoots);
   if (!isDeepStrictEqual(acceptedRoots, expectedRoots))
     throw new Error('typecheck-tests accepted roots do not match the stage inventory');
-  const exclusionFile = join(rootDirectory, 'test/kepler-compute-example-specs.json');
+  const exclusionFile = join(rootDirectory, 'test/spec-exclusions.json');
   const accepted = new Set(acceptedRoots);
   const exclusions = existsSync(exclusionFile)
     ? Object.keys(JSON.parse(readFileSync(exclusionFile, 'utf8')).excludedFromTypecheck ?? {})

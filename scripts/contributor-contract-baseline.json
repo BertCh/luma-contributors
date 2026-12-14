@@ -116,6 +116,18 @@
         "description": "export class GPURasterMedialAxis implements GPUCommandNodeProducer {",
         "reason": "Pre-review legacy departure retained for a separate contributor fix; site identity is now frozen, without claiming scalability."
       }
+    ],
+    "modules/react/src/core/pipeline.ts": [
+      {
+        "id": "35179821a8b35ae18cf8a99087bc821419fb0f9b9e90cb9fb4ca0993d944ebb5:1",
+        "description": "export class AnalysisDeviceLostError extends Error {",
+        "reason": "The existing pipeline module co-locates the public device-loss error with the runtime that raises it."
+      },
+      {
+        "id": "d2238655f25ef12ea3b2c0400488734a895e2c5f7fd273730536ffdbad6ef5d4:1",
+        "description": "export class PipelineRuntime {",
+        "reason": "The existing pipeline module co-locates the public device-loss error with the runtime that raises it."
+      }
     ]
   },
   "root-file": {
@@ -314,44 +326,6 @@
         "reason": "CORE-118 audit: Brute-force route only: serial mark moments over rows, construction rejects rows above MAXIMUM_BRUTE_FORCE_ROWS = 16384; indexed route uses parallel moment reductions."
       }
     ],
-    "modules/analysis/src/dataframe-analysis/pair-statistics/gpu-point-pattern-indices.ts": [
-      {
-        "id": "9e86b42ba7ed5cee817dd71366064cbdee17a885df0b859b07d557ffd905c889:1",
-        "description": "GPUPointPatternIndices.getCommandNodes: kernel [\"\\u0000-quadrat-area-totals\",\"\\u0000-quadrat-area-totals\",\"\\u0000-quadrat-area-totals\"] shader 3bd4afa37f94396f73130e1f35fca603177018ef6698d44eb695e97242b81c07",
-        "reason": "CORE-118 audit: Quadrat route: serial area total over quadrats, construction validates quadrat count <= GPU_QUADRAT_MAXIMUM_COUNT = 65536 via point-pattern-indices parameters."
-      },
-      {
-        "id": "e23fa78116c838776c362c6b8630972a3e8183b6d850e1fcd67e286826ec9f9d:1",
-        "description": "GPUPointPatternIndices.getCommandNodes: kernel [\"\\u0000-quadrat-statistics\",\"\\u0000-quadrat-statistics\"] shader fbaa60f58835ca5bb27ea96cf337af8f450e6c138ff53c2e5b62d6f236f6ade1",
-        "reason": "CORE-118 audit: Quadrat statistics scan GPU_QUADRAT_MAXIMUM_COUNT = 65536 quadrats, enforced by the quadratGrid product check in the constructor. Gamma tails use GAMMA_MAXIMUM_ITERATIONS = 500 and GAMMA_CENTERED_SERIES_MAXIMUM_ITERATIONS = 2048. The centered-log polynomial runs from order 3 through GAMMA_CENTERED_LOG_MAXIMUM_ORDER = 20. Log-gamma increments the shape up to LOG_GAMMA_SHIFT_TARGET = 8 or above, requiring at most LOG_GAMMA_MAXIMUM_SHIFT_COUNT = 9 shifts when eager WGSL select evaluates shape -0.5 for an empty active-quadrat set."
-      }
-    ],
-    "modules/analysis/src/dataframe-analysis/pair-statistics/gpu-ripley-envelope.ts": [
-      {
-        "id": "066d1686fd0e8f27ec0dfcfae48b4af640414235fd0cee07df472fd3522653ca:1",
-        "description": "GPURipleyEnvelope.getCommandNodes: kernel [\"\\u0000-summary\"] shader 4a6949b04941ad63e8305c0efc85595e9372f110701b6ab4a42d690c900f42ee",
-        "reason": "CORE-118 audit: Envelope summary: radius/simulation rank loops are bounded at construction by MAXIMUM_RADIUS_COUNT = 256 and GPU_RIPLEY_ENVELOPE_MAXIMUM_SIMULATION_COUNT = 199, including nested rank comparisons."
-      }
-    ],
-    "modules/analysis/src/dataframe-analysis/pair-statistics/gpu-space-time-diggle-test.ts": [
-      {
-        "id": "fb4080806cf0d5ea813ceaf5ebe2c0aaeb478993dfcab185a056884652572e77:1",
-        "description": "GPUSpaceTimeDiggleTest.getCommandNodes: kernel [\"\\u0000-summary\"] shader 764fa945c2ace5c2eeead6e5c4f6a01ca39ed618d09bbb59a6531e85467f1b24",
-        "reason": "CORE-118 audit: Diggle summary: permutation scan bounded by GPU_SPACE_TIME_DIGGLE_MAXIMUM_PERMUTATIONS = 999; distance and time class axes each bounded by GPU_SPACE_TIME_K_MAXIMUM_CLASS_COUNT = 64, so at most 4096 bins. All three props are checked at construction."
-      }
-    ],
-    "modules/analysis/src/dataframe-analysis/pair-statistics/gpu-spatial-correlogram.ts": [
-      {
-        "id": "dfd69127d6da746a54d2f5276213cb3ca4c509ea096c4c46e425bc9749651fca:1",
-        "description": "GPUSpatialCorrelogram.getCommandNodes: kernel [\"\\u0000-overflow\"] shader 6f6347fe73671897f3c861848d51aea8973946b15d5fc86ea8bcbfb22d55cd36",
-        "reason": "CORE-118 audit: Overflow publication: visit band/channel counters; constructor MAXIMUM_BAND_COUNT = 64 bounds bands, four channels are fixed in the shader."
-      },
-      {
-        "id": "46f4182a72f1a1e797478cda29ab672a09064f3afbd801ff5698636cad8e486c:1",
-        "description": "GPUSpatialCorrelogram.getCommandNodes: kernel [\"\\u0000-peaks\"] shader 391a91cc36ab94a6e348b88fce0d4d532bc82a0a5502403c0d576737f17519b4",
-        "reason": "CORE-118 audit: Peak selection: scan bands, constructor MAXIMUM_BAND_COUNT = 64 bounds this axis."
-      }
-    ],
     "modules/analysis/src/dataframe-analysis/temporal-reduction/temporal-reduction-sorted-range.ts": [
       {
         "id": "a2935548e809d9001a119d90c71ec641c8487df9a5dc55ea18fcf4553c729002:1",
@@ -371,20 +345,6 @@
         "id": "f8a500fe26e55b760a90db34b11b4c8f26c0ca96d3681a30e71fa4ce2bd7c5d6:1",
         "description": "createCentralityConvergedNode: kernel [\"\\u0000\"] shader 25ca0e590510ef39e9e62793954503fbc521ec38e0e4f38de87943bc8352b30b",
         "reason": "CORE-118 audit: Centrality convergence publication scans batch status records. Constructor validates fixedNodes + batchCount * nodeCountPerBatch <= GPU_MAXIMUM_COMMAND_NODE_COUNT = 32768, with fixedNodes >= 1 and nodeCountPerBatch >= 3. Thus batchCount <= floor((32768 - 1) / nodeCountPerBatch) <= 10922; the command budget is an enforced bound on this serial axis."
-      }
-    ],
-    "modules/analysis/src/gpu-network/network-optimization/gpu-network-louvain.ts": [
-      {
-        "id": "fe33b9c7f183e5712b5463dd9e62ac9ed2a5be2a8421498053a0d1818d30a4f9:1",
-        "description": "GPUNetworkLouvain.getCommandNodes: kernel [\"\\u0000\"] shader df1c638f4293ac9e3e0e983f1750146ea0aad7b2aa2b9e86b8b2b81dbc3559b8",
-        "reason": "CORE-118 audit: Louvain dense reference route: nodes and matrix axes bounded by constructor MAXIMUM_NODE_COUNT = 32; level and round budget views are allocated from constructor-validated MAXIMUM_LEVELS = 32 and MAXIMUM_ITERATIONS = 64, including trace initialization."
-      }
-    ],
-    "modules/analysis/src/gpu-network/network-optimization/gpu-network-rational-access.ts": [
-      {
-        "id": "764139df85f76b08fd573eddabd6277a0f58337ea0e3850ade8cf0a30c425c1f:1",
-        "description": "GPUNetworkRationalAccess.getCommandNodes.nodes: kernel [\"\\u0000\"] shader 0f3c182e604058a4b22e3017ff429a8625a6d617e883fb9d1efee3911faad503",
-        "reason": "CORE-118 audit: Rational-access reference initialization visits origin/facility assignments; constructor MAXIMUM_ORIGIN_COUNT = 64 and MAXIMUM_FACILITY_COUNT = 32 bound both axes (2048 pairs)."
       }
     ],
     "modules/analysis/src/gpu-network/network-point-process/gpu-network-inhomogeneous-k.ts": [
@@ -425,9 +385,9 @@
     ],
     "modules/analysis/src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample.ts": [
       {
-        "id": "1e8778ff74507c9d931473875e09c6c5f6c34d4de8158ed2050cf40f4bbab15d:1",
-        "description": "GPUSpatialBalancedSample.getCommandNodes: kernel [\"\\u0000-select-\\u0000\"] shader c7336204271794a875c5bd237740d068b782150cf803826f303808fb28d6b7d3",
-        "reason": "CORE-118 audit: Balanced-sample reference selection scans rows once per allocation, and once per selected sample when strata or inclusion tickets are supplied; constructor MAXIMUM_ROW_COUNT = 4096 bounds rows and validates each allocation sampleCount <= rows. Candidate retry loop is a fixed literal 128 iterations."
+        "id": "68954741a4f8fbed2e2dcc503c304c8326040af4bc8367021ea7e589bf5c54dc:1",
+        "description": "GPUSpatialBalancedSample.getCommandNodes: kernel [\"\\u0000-select-\\u0000\"] shader 794abf0dd7b39adf5d5c67d051efe5dd65c8936568a7651010eefbd1866fddf5",
+        "reason": "CORE-118 audit: The reference-tier circular-systematic kernel validates rows once per allocation. Unit-mass draws index the sorted permutation directly. The weighted cursor only advances, visiting each row of the stratum at most once across all draws. The constructor enforces MAXIMUM_ROW_COUNT = 4096 and bounds combined sample and oversample counts by rows. The random shift has 128 attempts."
       }
     ],
     "modules/analysis/src/gpu-spatial-analysis/space-time-tests/gpu-jacquez-test.ts": [
@@ -599,13 +559,6 @@
         "id": "3f6d4ce67046a44d7eaa2305f4ab6f059063f8ccc417dbd265c2447ac1a421dc:1",
         "description": "createDistanceFieldJumpFloodNodes: kernel [\"\\u0000-jump-flood-steps\"] shader 6afce38c99a34f5382947e68f512d9cb75eec6f9561ce2fcfd38c3069519b9d7",
         "reason": "CORE-118 audit: Jump-flood dispatch preparation visits at most 17 steps: ceil(log2(GPU_DISTANCE_FIELD_MAXIMUM_DIMENSION = 32768)) = 15 plus GPU_DISTANCE_FIELD_MAXIMUM_REFINEMENT_COUNT = 2 refinement passes. GPUDistanceField validates both axes and the refinement count at construction; the shader loops over the derived step list."
-      }
-    ],
-    "modules/analysis/src/raster-analysis/gpu-raster-watershed-segmentation.ts": [
-      {
-        "id": "8db97b0157080c4633592909f658f57f883df6a37483ef13e94b352b08cccd6b:1",
-        "description": "GPURasterWatershedSegmentation.getCommandNodes: kernel [\"\\u0000\"] shader db84ed46ee49f7c0a30304f8767592a0dca56d18e965cf56b38be903d42165a1",
-        "reason": "CORE-118 audit: FIFO watershed reference route: constructor MAXIMUM_FIFO_CELLS = 16384 bounds initialization and cell/step traversal; step budget is clamped to cell count. Forest mode has separate kernels."
       }
     ],
     "modules/analysis/src/raster-analysis/raster-stretch/gpu-raster-stretch.ts": [

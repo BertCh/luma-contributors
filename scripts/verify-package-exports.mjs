@@ -126,7 +126,7 @@ function expandEntries(key, target, directory) {
     .map(replacement => [key.replaceAll('*', replacement), replaceTargets(target, replacement)]);
 }
 
-for (const moduleName of ['analysis', 'lenses', 'kepler']) {
+for (const moduleName of ['analysis', 'acoustics', 'lenses']) {
   const directory = fileURLToPath(new URL(`../modules/${moduleName}/`, import.meta.url));
   const packageJson = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'));
   const project = getTypeScriptProjectInputs(path.join(directory, 'tsconfig.json'), [

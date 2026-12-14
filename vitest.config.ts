@@ -4,166 +4,69 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {getVitestConfig} from '@vis.gl/dev-tools';
-import {
-  createKeplerComputeDeckCompatPlugin,
-  createKeplerComputeFilterPlugin
-} from './examples/deck/kepler-compute/kepler-compute-transform';
 import {serveShowcaseFixtures} from './test/utils/vite-showcase-fixtures.mjs';
 import {
   BENCHMARK_PATTERNS,
+  BROWSER_TEST_PATTERNS,
   getOptInBrowserDefines,
   getOptInTestExclusions,
-  getVerificationBrowserConfiguration
+  getVerificationBrowserConfiguration,
+  NODE_TEST_PATTERNS
 } from './scripts/verification-policy.mjs';
 
-// Kepler specs that exercise examples/deck/kepler-compute run against the example sources in
-// place. Those whose imports reach deck.gl, other undeclared packages or luma.gl APIs that are
-// not published stay out of the runs; the JSON gives each one's reason.
-// LUMA_CONTRIBUTORS_RUN_EXCLUDED_SPECS=true lifts the exclusion so the listed specs can be
-// retried (for example after an example change) without editing the JSON.
-const keplerComputeExampleSpecs: string[] =
+const runtimeExclusions: string[] =
   process.env['LUMA_CONTRIBUTORS_RUN_EXCLUDED_SPECS'] === 'true'
     ? []
     : Object.keys(
-        JSON.parse(
-          readFileSync(new URL('./test/kepler-compute-example-specs.json', import.meta.url), 'utf8')
-        ).excludedFromRuns
+        JSON.parse(readFileSync(new URL('./test/spec-exclusions.json', import.meta.url), 'utf8'))
+          .excludedFromRuns
       );
 
-const excludePatterns = [
-  '**/*.disabled.*',
-  ...keplerComputeExampleSpecs,
-  ...getOptInTestExclusions()
-];
+const excludePatterns = ['**/*.disabled.*', ...runtimeExclusions, ...getOptInTestExclusions()];
 
 // Benchmarks stay out of correctness runs; LUMA_CONTRIBUTORS_BENCHMARKS=true runs only these.
 const browserBenchmarkTestPatterns = BENCHMARK_PATTERNS;
 const runBrowserBenchmarks = process.env['LUMA_CONTRIBUTORS_BENCHMARKS'] === 'true';
 
-const nodeTestPatterns = [
-  'modules/**/*.node.spec.{ts,js}',
-  'examples/perception/**/*.node.spec.{ts,js}'
-];
-const browserTestPatterns = ['modules/**/*.spec.{ts,js}', 'examples/perception/**/*.spec.{ts,js}'];
 const browserExcludePatterns = [
-  ...nodeTestPatterns,
+  ...NODE_TEST_PATTERNS,
   ...browserBenchmarkTestPatterns,
   ...excludePatterns
 ];
 
 const browserConfiguration = getVerificationBrowserConfiguration();
 
-// Kepler's legacy `@luma.gl/shadertools` imports (Kepler 3.3 still ships Deck 9.4) map onto
-// luma.gl 10 `@luma.gl/shaders`. No other importer reaches shadertools: the showcase and the root
-// run on Deck 10.
-function resolveShadertools() {
-  return {
-    name: 'resolve-shadertools',
-    enforce: 'pre' as const,
-    resolveId(
-      this: {resolve(source: string, importer?: string, options?: object): Promise<unknown>},
-      source: string,
-      importer?: string
-    ) {
-      if (source !== '@luma.gl/shadertools') return null;
-      return this.resolve('@luma.gl/shaders', importer, {skipSelf: true});
-    }
-  };
-}
-
-// Root math.gl 5 has no "." export (its matrix API lives in `@math.gl/core/matrix`), while Kepler's
-// legacy imports use the bare math.gl 4 root. Serve only the bare imports that cannot resolve
-// from the importer; copies with their own nested math.gl 4 keep it.
-function resolveBareMathCore() {
-  return {
-    name: 'resolve-bare-math-core',
-    enforce: 'pre' as const,
-    async resolveId(
-      this: {resolve(source: string, importer?: string, options?: object): Promise<unknown>},
-      source: string,
-      importer?: string
-    ) {
-      if (source !== '@math.gl/core' || !importer) return null;
-      try {
-        if (await this.resolve(source, importer, {skipSelf: true})) return null;
-      } catch {
-        // Fall through to the matrix entry.
-      }
-      return this.resolve('@math.gl/core/matrix', rootImporter, {skipSelf: true});
-    }
-  };
-}
-const rootImporter = fileURLToPath(new URL('./package.json', import.meta.url));
-
 const browserProject = {
-  plugins: [
-    serveShowcaseFixtures(),
-    resolveShadertools(),
-    resolveBareMathCore(),
-    createKeplerComputeFilterPlugin(),
-    createKeplerComputeDeckCompatPlugin()
-  ],
-  // Specs that mount the kepler-compute example reach Kepler 3.3, which is built on Deck 9 and
-  // math.gl 4. Resolve it the way the example's own vite.config.ts does: one root Deck 10 and
-  // luma.gl 9 packages mapped onto luma.gl 10 (math.gl 4's root import: see resolveBareMathCore).
+  plugins: [serveShowcaseFixtures()],
   resolve: {
-    alias: [
-      {
-        find: /^@luma\.gl\/(webgl\/constants|constants)$/,
-        replacement: '@luma.gl/core/webgl-constants'
-      },
-      {find: /^@luma\.gl\/webgl$/, replacement: '@luma.gl/core/webgl'},
-      {find: /^@luma\.gl\/effects$/, replacement: '@luma.gl/engine/effects'},
-      {find: /^@luma\.gl\/gltf$/, replacement: '@luma.gl/engine/gltf'},
-      // Kepler imports the default DeckGL component, which Deck 10 keeps in its legacy entry.
-      {find: /^@deck\.gl\/react$/, replacement: '@deck.gl/react/legacy'}
-    ],
-    dedupe: [
-      ...[
-        'core',
-        'react',
-        'layers',
-        'extensions',
-        'aggregation-layers',
-        'geo-layers',
-        'mesh-layers',
-        'mapbox',
-        'widgets'
-      ].map(name => `@deck.gl/${name}`),
-      '@deck.gl-community/editable-layers',
-      'react',
-      'react-dom',
-      'react-redux',
-      'styled-components'
-    ]
+    dedupe: ['@deck.gl/core', '@deck.gl/layers', '@deck.gl/react', 'react', 'react-dom']
   },
   define: getOptInBrowserDefines(),
   // Discover these entry points before the browser loads any test. Re-optimizing mid-run
   // can give the tests and their dependencies different Arrow, luma.gl and deck.gl class identities.
-  // The dependency scan stops at the website's virtual catalog modules, so list every entry point
-  // that browser tests reach (collected from the "dependencies optimized" lines of real runs).
   optimizeDeps: {
-    // The pre-bundler runs its own plugin list, so the example's source patches are repeated here.
-    rolldownOptions: {
-      plugins: [
-        resolveShadertools(),
-        resolveBareMathCore(),
-        createKeplerComputeFilterPlugin(),
-        createKeplerComputeDeckCompatPlugin()
-      ]
-    },
+    // Vitest scans the entire browser inventory even for a single spec. The website's
+    // build plugin generates this virtual module, so it has no package to pre-bundle.
+    exclude: ['virtual:catalog-summaries'],
     include: [
-      '@deck.gl/aggregation-layers',
+      // Worker-only imports need prebundling before the first GIS spec starts.
+      '@loaders.gl/core/arrow-geometry/geojson-table',
+      '@loaders.gl/core/wkt',
+      '@loaders.gl/pointclouds/las/parser',
+      '@loaders.gl/pointclouds/pcd/parser',
+      '@loaders.gl/pointclouds/ply/parser',
+      '@loaders.gl/raster/geotiff/raster-parser',
+      '@loaders.gl/tables/arrow/parser',
+      '@loaders.gl/tables/json/ndjson-parser',
+      '@math.gl/sql/arrow',
+      '@math.gl/sql/math-functions',
+      '@math.gl/sql/parser',
+      '@math.gl/sql/query',
+      '@turf/buffer',
+      'jsts',
       '@deck.gl/core',
-      '@deck.gl/extensions',
-      '@deck.gl/geo-layers',
       '@deck.gl/layers',
-      '@deck.gl/mesh-layers',
       '@duckdb/duckdb-wasm',
-      '@kepler.gl/charts',
-      '@kepler.gl/components',
-      '@kepler.gl/components/charts',
-      '@kepler.gl/utils',
       '@loaders.gl/core',
       '@loaders.gl/core/api',
       '@loaders.gl/core/arrow-geometry',
@@ -195,7 +98,7 @@ const browserProject = {
       '@loaders.gl/tiles-3d/copc',
       '@loaders.gl/tiles-3d/copc/bundled',
       '@luma.gl/core',
-      '@luma.gl/core/dynamic',
+      '@luma.gl/core/api',
       '@luma.gl/core/test-utils',
       '@luma.gl/core/webgl',
       '@luma.gl/core/webgl-constants',
@@ -207,31 +110,32 @@ const browserProject = {
       '@luma.gl/engine/models',
       '@luma.gl/engine/splats',
       '@luma.gl/engine/text',
-      '@luma.gl/engine/text-experimental',
-      '@luma.gl/engine/text-fonts',
-      '@luma.gl/graph',
+      '@luma.gl/engine/text/experimental',
+      '@luma.gl/engine/text/fonts',
+      '@luma.gl/graph/api',
+      '@luma.gl/graph/api/diagnostics',
       '@luma.gl/graph/arrow',
+      '@luma.gl/graph/arrow/adapters',
       '@luma.gl/graph/experimental-simulation',
-      '@luma.gl/graph/geospatial',
-      '@luma.gl/graph/gpu-core',
+      '@luma.gl/graph/gpu-geospatial',
       '@luma.gl/graph/gpu-crossfilter',
-      '@luma.gl/graph/gpu-data',
       '@luma.gl/graph/gpu-dataframe',
       '@luma.gl/graph/gpu-dggs',
       '@luma.gl/graph/gpu-geometry',
-      '@luma.gl/graph/gpu-graph',
       '@luma.gl/graph/gpu-graph-algorithms',
       '@luma.gl/graph/gpu-parse',
       '@luma.gl/graph/gpu-physics',
       '@luma.gl/graph/gpu-pointcloud',
       '@luma.gl/graph/gpu-project',
       '@luma.gl/graph/gpu-project-crs',
+      '@luma.gl/graph/gpu-primitives',
       '@luma.gl/graph/gpu-raster',
-      '@luma.gl/graph/gpu-simple-graph',
-      '@luma.gl/graph/gpu-simple-graph-cpu',
+      '@luma.gl/graph/gpu-scene',
+      '@luma.gl/graph/gpu-sfm',
+      '@luma.gl/graph/gpu-spatial-index',
       '@luma.gl/graph/gpu-sql',
-      '@luma.gl/graph/gpu-tables',
       '@luma.gl/graph/gpu-vector-search',
+      '@luma.gl/graph/gpu-volume',
       '@luma.gl/shaders',
       '@luma.gl/shaders/wgsl',
       '@math.gl/core/arrow',
@@ -246,15 +150,16 @@ const browserProject = {
       '@math.gl/geospatial/geographic-cuts',
       '@math.gl/geospatial/projection',
       '@math.gl/geospatial/web-mercator',
-      '@flowmap.gl/data',
       '@tanstack/react-router',
+      '@turf/boolean-point-in-polygon',
+      '@turf/meta',
       'a5-js',
       'apache-arrow',
       'cdt2d',
       'd3-scale',
-      'd3-time',
       'earcut',
       'h3-js',
+      'kdbush',
       'katex',
       'maplibre-gl',
       'markdown-it',
@@ -264,9 +169,6 @@ const browserProject = {
       'react-dom',
       'react-dom/client',
       'react/jsx-dev-runtime',
-      'styled-components',
-      's2-geometry',
-      'supercluster',
       'typescript',
       'wgsl_reflect'
     ]
@@ -279,7 +181,7 @@ const browserProject = {
       './test/utils/browser-process-shim.mjs',
       './test/utils/verification-opt-in-env.mjs'
     ],
-    include: runBrowserBenchmarks ? browserBenchmarkTestPatterns : browserTestPatterns,
+    include: runBrowserBenchmarks ? browserBenchmarkTestPatterns : BROWSER_TEST_PATTERNS,
     exclude: runBrowserBenchmarks ? excludePatterns : browserExcludePatterns
   }
 };
@@ -306,7 +208,7 @@ export default getVitestConfig({
         maxWorkers: 1,
         isolate: false,
         allowOnly: false,
-        include: nodeTestPatterns,
+        include: NODE_TEST_PATTERNS,
         exclude: excludePatterns
       }
     },

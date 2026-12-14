@@ -14,9 +14,16 @@ if (!exportsPath || !usagePath || !reportPath)
 const exportsByEntry = JSON.parse(readFileSync(exportsPath, 'utf8'));
 const areas = {
   'analysis-src': ['modules/analysis/src'],
+  'acoustics-src': ['modules/acoustics/src'],
   'lenses-src': ['modules/lenses/src'],
-  'kepler-src': ['modules/kepler/src'],
-  tests: ['modules/analysis/test', 'modules/lenses/test', 'modules/kepler/test', 'test'],
+  'react-src': ['modules/react/src'],
+  tests: [
+    'modules/analysis/test',
+    'modules/acoustics/test',
+    'modules/lenses/test',
+    'modules/react/test',
+    'test'
+  ],
   website: ['website/src'],
   examples: ['examples'],
   docs: ['docs']
@@ -89,7 +96,7 @@ writeFileSync(usagePath, JSON.stringify({usage, specifierCounts}));
 console.log('SPECIFIERS (import statements per area)');
 for (const [specifier, counts] of Object.entries(specifierCounts).sort())
   console.log(' ', specifier.padEnd(44), JSON.stringify(counts));
-// Usage is joined by (entry, name): an import of `GPUScan` from `@luma.gl/graph/gpu-core` counts for
+// Usage is joined by (entry, name): an import of `GPUScan` from `@luma.gl/graph/api` counts for
 // that entry only, even when the graph root re-exports the same declaration. A name imported only
 // through another entry that exports the same declaration file is listed separately as
 // `usedThroughOtherEntries` instead of being credited to this entry.

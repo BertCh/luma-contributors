@@ -1,0 +1,5 @@
+{
+  "description": "excludedFromRuns is runtime only. The test typecheck processes these specs unless also listed in excludedFromTypecheck. The default heap is 8192 MiB.",
+  "excludedFromRuns": {},
+  "excludedFromTypecheck": {}
+}
